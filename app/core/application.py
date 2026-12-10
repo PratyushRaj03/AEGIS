@@ -1,0 +1,89 @@
+"""Application bootstrap and lifecycle coordination for AEGIS."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from app.config.logging_config import configure_logging, get_logger
+from app.config.settings import AppSettings, load_settings
+from app.core.exceptions import InitializationError
+from app.core.paths import AppPaths
+from app.database.database import DatabaseManager
+from app.services.system_status import SystemStatusService
+
+
+@dataclass(slots=True)
+class ApplicationContext:
+    """Holds initialized core dependencies passed into the desktop UI shell."""
+
+    settings: AppSettings
+    paths: AppPaths
+    database: DatabaseManager
+    status_service: SystemStatusService
+    log_file: Path
+
+
+def bootstrap_application(
+    *,
+    root_dir: Path | None = None,
+    env_file: Path | str | None = None,
+    enable_console_logging: bool = True,
+) -> ApplicationContext:
+    """Initialize configuration, directories, logging, SQLite, and services."""
+    settings = load_settings(env_file=env_file)
+    paths = AppPaths.from_root(root_dir=root_dir, database_path=settings.database_path)
+    paths.ensure_directories()
+
+    log_file = configure_logging(
+        settings=settings,
+        logs_dir=paths.logs_dir,
+        enable_console=enable_console_logging,
+    )
+    logger = get_logger("core.application")
+    logger.info("Bootstrapping AEGIS %s (%s)", settings.app_version, settings.phase_label)
+    logger.debug("Loaded safe configuration summary: %s", settings.safe_summary())
+
+    database = DatabaseManager(paths.database_file)
+    try:
+        database.initialize(
+            workspace_name=settings.workspace_name,
+            app_version=settings.app_version,
+        )
+        database.record_system_event(
+            level="INFO",
+            source="core.application",
+            title="Workstation Foundation Initialized",
+            detail=(
+                f"AEGIS {settings.app_version} ({settings.environment}) initialized "
+                f"with SQLite store at {paths.database_file.name}."
+            ),
+            is_demo=False,
+        )
+    except Exception as exc:
+        database.dispose()
+        logger.exception("Application bootstrap failed during database initialization")
+        raise InitializationError(f"Bootstrap failed: {exc}") from exc
+
+    status_service = SystemStatusService(
+        settings=settings,
+        paths=paths,
+        database=database,
+        log_file=log_file,
+    )
+    logger.info("AEGIS core services ready")
+
+    return ApplicationContext(
+        settings=settings,
+        paths=paths,
+        database=database,
+        status_service=status_service,
+        log_file=log_file,
+    )
+
+
+def shutdown_application(context: ApplicationContext) -> None:
+    """Gracefully dispose database connections and log application shutdown."""
+    logger = get_logger("core.application")
+    logger.info("Shutting down AEGIS workstation")
+    context.database.dispose()
