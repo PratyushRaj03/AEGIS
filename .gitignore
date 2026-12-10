@@ -1,0 +1,87 @@
+# Python bytecode and packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+env.bak/
+venv.bak/
+
+# Environment variables & secrets (keep .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+secrets/
+credentials/
+
+# Databases & runtime data
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+data/
+!data/.gitkeep
+
+# Logs (keep directory placeholder)
+logs/*.log
+logs/*.log.*
+*.log
+
+# Testing, linting & coverage caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Temporary datasets, captures & ML artifacts
+*.pcap
+*.pcapng
+*.csv
+*.parquet
+*.pt
+*.pth
+*.onnx
+*.safetensors
+*.pkl
+*.joblib
+tmp/
+temp/
+
+# IDEs & editors
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
