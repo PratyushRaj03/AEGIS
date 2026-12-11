@@ -2,65 +2,72 @@
 
 ## 1. Architectural Principles
 
-AEGIS is structured as a layered, modular native desktop application designed to grow from a Phase 1 shell into a multi-agent autonomous cybersecurity workstation without tangling UI code with ML, database, or AI orchestration logic.
+AEGIS is a layered, local-first native desktop cybersecurity workstation designed to scale cleanly from Phase 1 shell foundations through Phase 2 telemetry/dataset pipelines into Phase 3–5 ML and multi-agent AI capabilities:
 
-Core design principles:
-1. **Strict UI/Logic Separation:** `app/ui/` imports immutable snapshots and service interfaces from `app/services/` and never embeds raw SQL queries, file-parsing logic, or future ML inference code.
-2. **Honest Telemetry Provenance:** Every metric card and event record carries explicit provenance (`is_demo` / `LIVE` vs `PLACEHOLDER`), preventing accidental confusion between real diagnostics and unimplemented features.
-3. **Fail-Safe Configuration & Redacted Observability:** Configuration is validated on startup via Pydantic (`AppSettings`), and every log line passes through `SensitiveDataFilter` before reaching disk or stdout.
-4. **Local-First Persistence:** Application metadata, events, and future investigation state are persisted locally in SQLite (`data/aegis.db`) using SQLAlchemy 2.0.
+1. **Strict UI/Logic Separation:** `app/ui/` delegates ingestion, database persistence, and analysis to `app/services/` and `app/workers/`.
+2. **Privacy & Provenance Guarantees:** PCAP ingestion extracts L3/L4 header metadata only (never storing payloads), live interface capture requires explicit non-promiscuous authorization, and UI telemetry cards distinguish `LIVE`/`IMPORTED` data from `DEMO`/`PLACEHOLDER` modules.
+3. **Source-Independent Feature Standardization:** `StandardFlowFeatures` separates raw source fields, normalized numeric/categorical features, provenance metadata, and ground-truth labels so models never accidentally train on labels.
+4. **Non-Blocking Desktop Responsiveness:** Heavy PCAP parsing and CSV normalization run inside `QThread` workers coordinated by `WorkerCoordinator`.
 
 ---
 
 ## 2. Application Layers & Module Responsibilities
 
 ```text
-+-------------------------------------------------------------------+
-|                        Presentation Layer                         |
-|   app/ui/main_window.py, components/, pages/, dialogs/, themes/   |
-+-------------------------------------------------------------------+
-                                  |
-                                  v  (consumes SystemStatusSnapshot)
-+-------------------------------------------------------------------+
-|                       Service & Domain Layer                      |
-|               app/services/system_status.py (+ future             |
-|       network_service, detection_service, agent_bridge)           |
-+-------------------------------------------------------------------+
-          |                                         |
-          v                                         v
-+--------------------------+        +-------------------------------+
-|    Persistence Layer     |        |      Core & Config Layer      |
-|  app/database/           |        |  app/core/ (paths, lifecycle, |
-|  (DatabaseManager, ORM)  |        |  exceptions) & app/config/    |
-+--------------------------+        +-------------------------------+
++-----------------------------------------------------------------------+
+|                          Presentation Layer                           |
+|  app/ui/: MainWindow, CommandCenterPage, NetworkMonitorPage (PyQtGraph),|
+|           SystemLogsPage, SettingsPage, ModulePlaceholderPage         |
++-----------------------------------------------------------------------+
+             |                                      ^
+             v (triggers jobs)                      | (progress/results)
++-----------------------------------------------------------------------+
+|                       Background Worker Layer                         |
+|  app/workers/: PcapImportWorker, DatasetImportWorker, WorkerCoordinator|
++-----------------------------------------------------------------------+
+             |
+             v
++-----------------------------------------------------------------------+
+|                       Service & Domain Layer                          |
+|  app/services/: SystemStatusService, TelemetryService, DatasetService |
+|  app/telemetry/: PcapIngestor, BidirectionalFlowExtractor, Policy     |
+|  app/datasets/: Catalog, DatasetInspector, DatasetNormalizer          |
+|  app/schemas/: StandardFlowFeatures & source mapping adapters         |
++-----------------------------------------------------------------------+
+             |                                      |
+             v                                      v
++-------------------------------+    +----------------------------------+
+|      Persistence Layer        |    |       Core & Config Layer        |
+|  app/database/:               |    |  app/core/ & app/config/:        |
+|  DatabaseManager (WAL SQLite) |    |  AppPaths, AppSettings,          |
+|  + Phase 1/2 ORM Models       |    |  Rotating Redacted Logger        |
++-------------------------------+    +----------------------------------+
 ```
-
-### Layer Breakdown
-- **`app/main.py` & `run.py`:** Application entrypoints responsible for creating `QApplication`, applying the Fusion dark theme stylesheet, bootstrapping `ApplicationContext`, and ensuring clean shutdown.
-- **`app/core/`:**
-  - `paths.py`: Resolves `PROJECT_ROOT`, `data/`, `logs/`, `assets/`, and database paths (`AEGIS_BASE_DIR` overridable for tests).
-  - `exceptions.py`: Domain exception hierarchy (`AegisError`, `ConfigurationError`, `DatabaseError`, `InitializationError`, `ServiceError`).
-  - `application.py`: Coordinates startup sequence (`load_settings` -> `ensure_directories` -> `configure_logging` -> `DatabaseManager.initialize` -> `SystemStatusService`).
-- **`app/config/`:**
-  - `settings.py`: `AppSettings(BaseSettings)` loading `.env` and `AEGIS_*` environment variables with `safe_summary()` redaction.
-  - `logging_config.py`: `RotatingFileHandler` + `SensitiveDataFilter` supporting `DEBUG`, `INFO`, `WARNING`, and `ERROR`.
-- **`app/database/`:**
-  - `database.py`: `DatabaseManager` managing SQLAlchemy engine, WAL pragmas, transactional `session_scope()`, metadata upsert, and event logging.
-  - `models/metadata.py`: `AppMetadata` and `SystemEventRecord` ORM models.
-- **`app/services/`:**
-  - `system_status.py`: Defines `MODULES` (the 10 navigation descriptors), `SystemStatusSnapshot`, and `SystemStatusService`.
-- **`app/ui/`:**
-  - `themes/dark_theme.py`: Centralized color palette (`COLORS`) and Qt Style Sheet (`build_dark_stylesheet()`).
-  - `resources/icons.py`: High-DPI `QtSvg` vector icon generator.
-  - `components/`: Reusable `SidebarNav`, `TopHeader`, `MetricCard`, `SectionPanel`, `StatusBadge`, `EmptyStateWidget`.
-  - `pages/`: `CommandCenterPage`, `SystemLogsPage`, `SettingsPage`, `ModulePlaceholderPage`.
-  - `dialogs/`: `AboutDialog`.
 
 ---
 
-## 3. Future AI & Telemetry Architecture (Phases 2–5)
+## 3. Phase 2 Subsystem Architecture
 
-In upcoming phases, the service layer will expand without altering the UI shell contract:
-- **Telemetry Ingestion (Phase 2):** Authorized `Scapy` packet/flow workers running in dedicated background threads/workers emitting structured flow records into SQLite and `PyQtGraph` buffers.
-- **ML Detection Pipeline (Phase 3):** `PyTorch` and `Scikit-learn` inference services wrapped behind a local `DetectionService`, publishing scored anomalies and model metrics into `Threat Detection` and `Model Laboratory`.
-- **Internal AI Service & Multi-Agent Graph (Phase 5):** A local `FastAPI` bridge connecting the PySide6 desktop client to `LangGraph` agent workflows backed by local `Ollama` LLMs, streaming auditable investigation steps into `Investigation Lab` and `AI Agents` while logging every tool invocation to the rotating audit log.
+### Network Ingestion & Flow Extraction (`app/telemetry/`)
+1. **Validation (`validate_capture_file`):** Checks file existence, `.pcap`/`.pcapng` extension, minimum header length (24 bytes), and magic bytes before opening.
+2. **Streaming Parsing (`PcapIngestor`):** Uses Scapy `PcapReader` / `PcapNgReader` to read packets one by one without loading full capture files into memory. Each packet is wrapped in an isolated try/except block so malformed or non-IP frames increment `packets_malformed` without halting ingestion.
+3. **Bidirectional Flow Aggregation (`BidirectionalFlowExtractor`):** Maps endpoints to a canonical undirected 5-tuple key, tracking forward (initiator -> responder) and reverse packets/bytes, TCP flag counts, Welford online packet-size & inter-arrival time statistics, idle (`60s`) and active (`300s`) timeouts, bounded `max_active_flows` (`50,000`), and 1-second `TimeBucketMetric` aggregates.
+
+### Dataset Management & Normalization (`app/datasets/` & `app/schemas/`)
+1. **Supported Catalog (`catalog.py`):** Pre-seeded metadata and official manual download instructions for **CICIDS2017** and **UNSW-NB15** (never auto-downloading multi-gigabyte archives).
+2. **Inspection (`DatasetInspector`):** Loads CSVs in chunks (`25,000` rows) with UTF-8/Latin-1 fallback, strips CICIDS-style header whitespace, and computes missing values, `+/-inf` counts, duplicate row counts, class distributions, imbalance ratios, minority-class flags (`<5%`), numeric summary statistics, categorical top values, and top numeric feature correlations.
+3. **Normalization (`DatasetNormalizer`):** Copies raw CSVs to `data/raw_datasets/`, writes normalized CSVs to `data/processed_datasets/`, documents every transformation (whitespace cleanup, duplicate handling, numeric coercion, `+/-inf` -> `NaN`, IQR outlier inspection without silent deletion, median/`UNKNOWN` imputation, label normalization), and maps samples into `FlowFeatureEnvelope` (`StandardFlowFeatures` `aegis.flow.v1`) without oversampling/undersampling.
+
+### Database Extensions (`app/database/`)
+- `processing_jobs` — background worker progress, status, and errors.
+- `network_captures` — file metadata, SHA-256, packet valid/malformed counts, flow counts.
+- `network_flows` — bidirectional flow summaries with endpoint and protocol indexes (no packet-level rows or payloads).
+- `flow_features` — JSON-serialized raw features, normalized features, metadata, and isolated `ground_truth_label`.
+- `telemetry_events` — time-bucketed traffic series for fast `PyQtGraph` rendering.
+- `dataset_metadata` & `dataset_imports` — public dataset catalog plus per-import inspection summaries and normalization audit logs.
+
+---
+
+## 4. Future AI & ML Architecture (Phases 3–5)
+- **Phase 3 (ML Detection):** `PyTorch` and `Scikit-learn` inference pipelines consume `StandardFlowFeatures` from `flow_features` and `processed_datasets/`, surfacing calibrated anomaly scores in `Threat Detection` and `Model Laboratory`.
+- **Phases 4–5 (Correlation & Multi-Agent AI):** `Investigation Lab` correlates flows and logs; a local `FastAPI` bridge connects `LangGraph` + `Ollama` agents to SQLite evidence stores for auditable autonomous investigation and reporting.

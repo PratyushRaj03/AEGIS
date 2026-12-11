@@ -33,40 +33,46 @@ Or via module execution:
 .\.venv\Scripts\python.exe -m app.main
 ```
 
-On startup, AEGIS creates `data/aegis.db` (SQLite) and `logs/aegis.log` (rotating file log) automatically.
+On startup, AEGIS creates `data/aegis.db` (SQLite), `data/raw_datasets/`, `data/processed_datasets/`, `data/captures/`, and `logs/aegis.log` automatically.
 
 ---
 
-## 3. Testing & Code Quality
+## 3. Importing Captures & Cybersecurity Datasets
+
+### Offline PCAP / PCAPNG Import
+1. Open **Network Monitor** from the left sidebar.
+2. Click **Import PCAP / PCAPNG** and select a local `.pcap` or `.pcapng` file.
+3. Ingestion runs on a background `QThread` worker (`PcapImportWorker`) with live progress and a **Cancel Job** button.
+4. Once complete, view **Traffic Visualization** (`PyQtGraph` plots), **Flow Explorer** (search/sort/inspect directional metadata), and **Capture & Background Job History**.
+
+### Public Dataset Import (`CICIDS2017` / `UNSW-NB15` / Custom CSV)
+1. Open **Network Monitor -> Datasets / Import History** to view official source URLs, license terms, and manual download instructions for `CICIDS2017` and `UNSW-NB15`.
+2. Select a dataset type (`Auto-Detect`, `CICIDS2017`, `UNSW-NB15`, or `Custom CSV`) and click **Import CSV Dataset**.
+3. AEGIS copies the raw CSV to `data/raw_datasets/`, inspects missing/`+/-inf`/duplicate/imbalance metrics, writes a normalized CSV to `data/processed_datasets/`, and displays the full inspection & normalization audit log.
+
+---
+
+## 4. Testing & Code Quality
 
 Run the automated test suite and linter before every commit:
 
 ```powershell
-# Run Pytest unit and UI integration tests
+# Run Pytest unit and UI integration tests (uses synthetic offline fixtures)
 .\.venv\Scripts\pytest.exe
 
 # Run Ruff lint checks
 .\.venv\Scripts\ruff.exe check .
-
-# Check formatting with Ruff
-.\.venv\Scripts\ruff.exe format --check .
 ```
 
 ### Testing Notes
-- UI tests in `tests/test_application.py` use `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py` so they run reliably in headless CI and local terminals.
-- `isolated_context` creates temporary `data/` and `logs/` directories per test and disposes SQLite engines and log file handlers cleanly on teardown.
+- All automated tests use small synthetic PCAP/PCAPNG and CSV fixtures generated inside `tmp_path`; no external network access or large dataset downloads are required.
+- UI tests in `tests/test_application.py` and `tests/test_network_ui.py` run with `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`.
 
 ---
 
-## 4. Git & Change Management Workflow
+## 5. Git & Change Management Workflow
 
-1. **Branching:** `main` holds verified phase milestones. Substantial Phase 2+ features should be developed on feature branches (e.g., `feat/network-telemetry`) and merged back cleanly.
-2. **Atomic Commits:** Commit each logical unit of work separately (core, database, UI components, tests, docs) rather than bundling unrelated changes.
-3. **Commit Message Convention:**
-   Use Conventional Commit prefixes (`feat:`, `feat(ui):`, `fix(core):`, `chore:`, `test:`, `docs:`) with a structured commit body covering:
-   - What was changed
-   - Why the change was required
-   - Which modules were affected
-   - What tests were executed
-4. **History Safety:** Never force-push or rewrite pushed history on `main`.
-5. **Documentation Rule:** Update `CHANGELOG.md`, `docs/PROJECT_LOG.md`, and `docs/PHASE_LOG.md` at the close of every development phase.
+1. **Branching:** `main` holds approved milestone releases. Develop new phases on feature branches (e.g., `feat/phase2-telemetry`) and push for review before merging.
+2. **Atomic Commits:** Commit each logical subsystem separately with structured Conventional Commit messages (`What`, `Why`, `Affected modules`, `Tests executed`).
+3. **History Safety:** Never force-push or rewrite pushed history.
+4. **Documentation Rule:** Update `README.md`, `CHANGELOG.md`, `docs/PROJECT_LOG.md`, and `docs/PHASE_LOG.md` at the close of every phase.

@@ -4,35 +4,39 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
-## 2026-12-10 — Phase 1 Foundation
+## 2026-12-11 — Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
 
 ### Features Implemented
-1. **Repository & Environment Baseline**
-   - Created public GitHub repository `https://github.com/PratyushRaj03/AEGIS` with `main` as default branch.
-   - Configured `.gitignore` to block `.venv`, `.env`, SQLite files, logs, caches, and temporary datasets.
-   - Created `.venv` on Python 3.13.7 and pinned exact Phase 1 packages in `requirements.txt`.
+1. **Database Schema Extensions (`app/database/models/telemetry.py`, `dataset.py`, `database.py`)**
+   - Upgraded `DatabaseManager` to `SCHEMA_VERSION = "2.0.0-phase2"` with `_run_schema_upgrades()` and automatic `DatasetMetadata` catalog seeding for `CICIDS2017` and `UNSW-NB15`.
+   - Added `ProcessingJob`, `NetworkCapture`, `NetworkFlow`, `FlowFeature`, `TelemetryEvent`, `DatasetMetadata`, and `DatasetImport` with indexed lookups and batched inserts (500-row chunks).
 
-2. **Core Configuration, Paths & Redacted Logging**
-   - Built `AppPaths` (`app/core/paths.py`) and custom `AegisError` exception hierarchy (`app/core/exceptions.py`).
-   - Built `AppSettings` (`app/config/settings.py`) using `pydantic-settings` with `AEGIS_` environment prefix and `ConfigurationError` wrapping.
-   - Built `configure_logging()` (`app/config/logging_config.py`) with `RotatingFileHandler` (`5 MB x 5` backups by default) and `SensitiveDataFilter` to redact `password`, `api_key`, `token`, `Bearer`, `gho_`, and `sk-` patterns.
+2. **Streaming PCAP Ingestion & Bidirectional Flow Extraction (`app/telemetry/`)**
+   - Built `PcapIngestor` using Scapy's `PcapReader`/`PcapNgReader` to stream `.pcap` and `.pcapng` files incrementally after magic-byte validation.
+   - Enforced header-only metadata extraction (payload bytes never collected or stored) and `CaptureAuthorizationPolicy` privacy guardrails.
+   - Built `BidirectionalFlowExtractor` tracking forward/reverse packets & bytes, TCP flag distributions, Welford running packet-size and IAT stats, idle/active timeouts, `max_active_flows` eviction, and 1-second `TimeBucketMetric` aggregates.
 
-3. **SQLite Persistence & Status Service**
-   - Built `DatabaseManager` (`app/database/database.py`) using SQLAlchemy 2.0 with `PRAGMA foreign_keys=ON` and `PRAGMA journal_mode=WAL`.
-   - Defined `AppMetadata` and `SystemEventRecord` ORM models (`app/database/models/metadata.py`) tracking `is_demo` provenance on every event.
-   - Built `SystemStatusService` (`app/services/system_status.py`) separating business diagnostics and module definitions from Qt UI code.
+3. **Dataset Framework & Standardized Schema (`app/datasets/`, `app/schemas/`)**
+   - Built official catalog metadata and download instructions for `CICIDS2017` and `UNSW-NB15`.
+   - Built `DatasetInspector` for chunked CSV loading, missing/`+/-inf` detection, duplicate counts, class imbalance ratio & minority-class flagging, numeric statistics, categorical distributions, and numeric correlations.
+   - Built `DatasetNormalizer` writing normalized CSVs to `data/processed_datasets/` separately from `data/raw_datasets/`, logging every step without applying oversampling/undersampling.
+   - Built `StandardFlowFeatures` (`aegis.flow.v1`) and adapters for `pcap_flow`, `cicids2017`, `unsw_nb15`, and `custom_csv`, strictly separating `ground_truth_label` from model input features.
 
-4. **PySide6 Dark Workstation Desktop Shell**
-   - Designed charcoal/slate dark QSS palette with emerald/blue accents (`app/ui/themes/dark_theme.py`).
-   - Added crisp inline `QtSvg` vector iconography (`app/ui/resources/icons.py`) for all 10 modules and header actions.
-   - Built `MainWindow`, `SidebarNav`, `TopHeader`, `CommandCenterPage`, `SystemLogsPage`, `SettingsPage`, `ModulePlaceholderPage`, and `AboutDialog`.
+4. **Background Workers & Desktop UI (`app/workers/`, `app/services/`, `app/ui/pages/`)**
+   - Built `PcapImportWorker`, `DatasetImportWorker`, `WorkerCoordinator`, `TelemetryService`, and `DatasetService`.
+   - Replaced the Network Monitor placeholder with `NetworkMonitorPage` featuring 6 overview cards, 4 `PyQtGraph` charts, Flow Explorer + Schema Inspector, Dataset Explorer, and Job History.
+   - Upgraded `SystemLogsPage` with text search, timestamp prefix/preset filter, auto-refresh timer, and safe `Clear Display`.
+   - Updated `CommandCenterPage` and `SystemStatusService` to surface real persisted packet/flow totals.
 
 ### Modifications & Bug Fixes
-- **UI Layout Overflow Fix (`command_center.py`, `metric_card.py`, `top_header.py`, `sidebar.py`):**
-  - *Issue:* Visual inspection of the first rendered `MainWindow` screenshot at `1360x840` showed the 5-card KPI row and `StatusStrip` slightly overflowing the scroll viewport width, and subtitle text clipping in `TopHeader`.
-  - *Fix:* Applied `QSizePolicy.Policy.Ignored` on elidable headers, compact `LIVE`/`DEMO` card badges, `setMinimumWidth(0)` on `MetricCard` and `SectionPanel`, and disabled horizontal scrollbar overflow on `CommandCenterPage`. Re-verified via updated screenshot capture.
-- **EmptyState Text Wrap Fix (`empty_state.py`):**
-  - *Issue:* Visual inspection of `planned_module_preview.png` showed the final line of `EmptyStateWidget` wrapping slightly past its vertical bounds inside a grid cell.
-  - *Fix:* Added `QSizePolicy.Policy.MinimumExpanding` and `setMinimumHeight(44)` on the description label. Re-verified via updated screenshot capture.
-- **Lint Fixes (`command_center.py`, `settings_page.py`, `icons.py`, `tests/conftest.py`):**
-  - Resolved 12 `E501` line-length violations and 1 unused `QLabel` import reported by Ruff.
+- **Cross-Thread QThread Cleanup Fix (`app/workers/ingestion_workers.py`, `app/ui/main_window.py`):**
+  - *Issue:* Sequential `QThread` worker runs inside `QEventLoop` UI tests could stall when `WorkerCoordinator` was a plain Python class calling `thread.quit()` and removing pairs from a worker-thread closure.
+  - *Fix:* Converted `WorkerCoordinator` to a `QObject` parented to `MainWindow`, wired `worker.finished -> thread.quit`, and executed list removal + `deleteLater()` on the main thread via `thread.finished`. Re-verified with `pytest` and live GUI smoke tests.
+- **Network Monitor Card Header & Tab Mnemonic Polish (`app/ui/pages/network_monitor_page.py`):**
+  - *Issue:* Live screenshot inspection showed slight right-edge text clipping on two overview card titles and an underscore mnemonic on `"Datasets & Import History"`.
+  - *Fix:* Shortened titles to `"Total Packets"`, `"Total Flows"`, `"Total Bytes"` and renamed tab to `"Datasets / Import History"`.
+
+---
+
+## 2026-12-10 — Phase 1 Foundation
+- Implemented repository baseline, Pydantic config, redacted rotating logger, SQLite metadata store, PySide6 dark shell, 10-module navigation, Phase 1 tests, and documentation.

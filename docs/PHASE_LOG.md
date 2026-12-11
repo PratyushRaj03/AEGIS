@@ -4,43 +4,49 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
-## Phase 1: Project Foundation, GitHub Initialization & Desktop Application Shell
+## Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
 
-- **Status:** **COMPLETE**
-- **Completion Date:** 2026-12-10
-- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (Public, branch `main`)
+- **Status:** **COMPLETE** (on feature branch `feat/phase2-telemetry`, awaiting review before merge)
+- **Completion Date:** 2026-12-11
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase2-telemetry`)
 
 ### Deliverables Completed
-- Git & GitHub repository initialization (`PratyushRaj03/AEGIS`)
-- Python `.venv` & pinned `requirements.txt` (`PySide6`, `pyqtgraph`, `SQLAlchemy`, `pydantic`, `pydantic-settings`, `python-dotenv`, `pytest`, `ruff`)
-- Pydantic configuration loader, path registry, domain exceptions, and bootstrap lifecycle
-- Rotating structured logger with automatic credential/token redaction
-- SQLite database initialization (`AppMetadata`, `SystemEventRecord`) via SQLAlchemy 2.0
-- `SystemStatusService` decoupled from Qt UI
-- Native PySide6 dark workstation shell with 10 navigable modules, live diagnostics (`Command Center`, `System Logs`, `Settings`), and explicit Phase 2+ placeholder pages
-- Automated Pytest suite + live Windows Qt GUI smoke verification
-- Full documentation suite (`README.md`, `CHANGELOG.md`, `docs/*`)
+- Phase 2 dependencies (`scapy==2.8.0`, `pandas==3.1.2`) pinned in `requirements.txt`
+- SQLite schema upgrade (`2.0.0-phase2`) adding `ProcessingJob`, `NetworkCapture`, `NetworkFlow`, `FlowFeature`, `TelemetryEvent`, `DatasetMetadata`, and `DatasetImport`
+- Streaming `.pcap`/`.pcapng` validator and header-only `PcapIngestor` + `CaptureAuthorizationPolicy`
+- `BidirectionalFlowExtractor` with forward/reverse counters, TCP flags, Welford packet/IAT statistics, timeouts, and bounded active-flow table
+- Cybersecurity dataset catalog (`CICIDS2017`, `UNSW-NB15`), `DatasetInspector` (imbalance/missing/duplicates/stats/correlations), and `DatasetNormalizer` (raw/processed isolation)
+- Standardized `StandardFlowFeatures` (`aegis.flow.v1`) with strict label isolation
+- `QObject`/`QThread` background workers (`PcapImportWorker`, `DatasetImportWorker`, `WorkerCoordinator`) + `TelemetryService` & `DatasetService`
+- Operational `NetworkMonitorPage` (`PyQtGraph` charts, Flow Explorer, Dataset Explorer, Job History) and enhanced `SystemLogsPage`
+- 12 new automated Phase 2 tests (22 total passing tests)
 
 ### Verification & Tests Executed
-- `ruff check .` → **All checks passed!** (0 errors)
-- `pytest` → **10 passed in 0.46s** (`tests/test_config.py`, `tests/test_database.py`, `tests/test_application.py`)
-- Live GUI smoke test (`MainWindow` rendered on Windows, cycled through all 10 sidebar items, resized `1080x680` and `1360x840`, verified `logs/aegis.log` and `data/aegis.db`) → **Passed (`GUI_SMOKE_OK 10 1360 840`)**
+- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!** (0 errors)
+- `.\.venv\Scripts\pytest.exe` → **22 passed in 2.40s** (all Phase 1 + Phase 2 tests)
+- Live Windows GUI smoke test importing synthetic PCAP + CICIDS2017 CSV via background `QThread` workers, rendering `PyQtGraph` charts, populating Flow Explorer (`12` flows) and Dataset Explorer (`1` import), updating Command Center, and inspecting `System Logs` → **Passed**
 
-### Phase 1 Commit History (Prior to Documentation Commit)
+### Phase 2 Commit History (Branch `feat/phase2-telemetry`)
 | Hash | Commit Title |
 | :--- | :--- |
-| `1f0d1fc` | `chore: initialize AEGIS repository baseline and ignore rules` |
-| `718b048` | `chore: configure Python environment and dependencies` |
-| `6179b1e` | `feat(core): implement configuration, paths, exceptions, and rotating logging` |
-| `cdc3ce4` | `feat(db): implement SQLite persistence, models, and system status service` |
-| `0414470` | `feat(ui): implement dark workstation theme, SVG icons, and reusable widgets` |
-| `00a7e85` | `feat(ui): implement main window, command center, and module pages` |
-| `9f21403` | `test: add unit and desktop UI tests for config, database, and navigation` |
+| `5c77891` | `chore: install Scapy and Pandas for Phase 2 telemetry and datasets` |
+| `c562ede` | `feat(db): extend SQLite models, schema upgrades, and flow feature schema` |
+| `80b48b4` | `feat(telemetry): implement streaming PCAP ingestion and bidirectional flow extractor` |
+| `b0266ae` | `feat(data): implement cybersecurity dataset inspection and normalization framework` |
+| `6ad6149` | `feat(workers): add Qt background ingestion workers and telemetry/dataset services` |
+| `07200f4` | `feat(ui): implement Network Monitor workstation and enhanced System Logs` |
+| `0b2bdb0` | `test(telemetry): add PCAP, flow, dataset, worker, and UI integration tests` |
 
-*(Documentation commit appended immediately after this log entry; see `git log` for the final Phase 1 documentation commit hash.)*
+*(Final Phase 2 UI polish & documentation commit appended immediately after this log entry; see `git log`.)*
 
-### Pending / Deferred to Future Phases (Strict Scope Control)
-- **Phase 2:** Authorized network packet/flow telemetry (`Scapy`) and live `PyQtGraph` charts.
-- **Phase 3:** Custom ML anomaly detection & classification (`PyTorch`, `Scikit-learn`) + `Model Laboratory`.
-- **Phase 4:** Investigation Lab log correlation & Threat Intelligence IOC enrichment.
-- **Phase 5:** `LangGraph` multi-agent orchestration, local `Ollama` LLM integration, `FastAPI` internal AI bridge, and automated `Incident Reports`.
+### Deferred to Future Phases (Strict Scope Control)
+- **Phase 3:** Custom ML anomaly detection & threat classification (`PyTorch`, `Scikit-learn`), model training, and `Model Laboratory`.
+- **Phase 4:** `Investigation Lab` correlation and `Threat Intelligence` IOC lookups.
+- **Phase 5:** `LangGraph`, `Ollama` local LLM integration, `FastAPI` AI bridge, and automated `Incident Reports`.
+
+---
+
+## Phase 1: Project Foundation, GitHub Initialization & Desktop Application Shell
+- **Status:** **COMPLETE** (on `main`)
+- **Completion Date:** 2026-12-10
+- **Tests Executed:** `pytest` (10 passed), `ruff check .` (0 errors), live GUI smoke verification.
