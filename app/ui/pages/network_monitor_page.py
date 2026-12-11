@@ -190,9 +190,9 @@ class NetworkMonitorPage(BasePage):
         grid.setSpacing(10)
 
         specs = (
-            ("packets", "Packets Processed", "0", "No capture imported", False),
-            ("flows", "Flows Extracted", "0", "Bidirectional 5-tuple", False),
-            ("bytes", "Bytes Analyzed", "0 B", "Header wire length", False),
+            ("packets", "Total Packets", "0", "No capture imported", False),
+            ("flows", "Total Flows", "0", "Bidirectional 5-tuple", False),
+            ("bytes", "Total Bytes", "0 B", "Header wire length", False),
             ("tcp", "TCP Flows", "0", "Flag telemetry ready", False),
             ("udp", "UDP Flows", "0", "Connectionless flows", False),
             ("jobs", "Active Jobs", "0", "Background worker queue", False),
@@ -213,7 +213,7 @@ class NetworkMonitorPage(BasePage):
         self._tabs = QTabWidget()
         self._tabs.addTab(self._build_visualization_tab(), "Traffic Visualization")
         self._tabs.addTab(self._build_flow_explorer_tab(), "Flow Explorer")
-        self._tabs.addTab(self._build_dataset_tab(), "Datasets & Import History")
+        self._tabs.addTab(self._build_dataset_tab(), "Datasets / Import History")
         self._root_layout.addWidget(self._tabs, 1)
 
     def _create_plot_widget(self, title: str, y_label: str) -> pg.PlotWidget:
