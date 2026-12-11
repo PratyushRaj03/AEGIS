@@ -35,3 +35,7 @@ This document records major technical choices made during AEGIS development and 
 ## ADR-011: `QObject` `WorkerCoordinator` Managing Dedicated `QThread` Workers
 - **Decision:** Execute PCAP and CSV pipelines via `BaseIngestionWorker(QObject)` moved to `QThread` instances managed by a `QObject`-based `WorkerCoordinator` parented to `MainWindow`.
 - **Reasoning:** Keeps the PySide6 UI responsive with real-time progress and cooperative cancellation (`threading.Event`), while ensuring thread cleanup (`thread.finished -> deleteLater`) executes safely on the main GUI thread and cancels cleanly on window close.
+
+## ADR-012: `--no-ff` Merge Strategy & Backup Branch Retention for Phase 2
+- **Decision:** Merge `origin/feat/phase2-telemetry` (`d265287`) into `main` using `git merge --no-ff` (`82897c7` on 2026-12-11) and retain `feat/phase2-telemetry` instead of squashing or deleting it immediately.
+- **Reasoning:** Preserves all 9 atomic Phase 2 development commits in history, keeps a clean merge boundary for rollback/auditing, and avoids unrequested branch deletion.

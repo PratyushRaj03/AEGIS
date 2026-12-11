@@ -68,6 +68,7 @@ AEGIS is a layered, local-first native desktop cybersecurity workstation designe
 
 ---
 
-## 4. Future AI & ML Architecture (Phases 3–5)
-- **Phase 3 (ML Detection):** `PyTorch` and `Scikit-learn` inference pipelines consume `StandardFlowFeatures` from `flow_features` and `processed_datasets/`, surfacing calibrated anomaly scores in `Threat Detection` and `Model Laboratory`.
-- **Phases 4–5 (Correlation & Multi-Agent AI):** `Investigation Lab` correlates flows and logs; a local `FastAPI` bridge connects `LangGraph` + `Ollama` agents to SQLite evidence stores for auditable autonomous investigation and reporting.
+## 4. Future AI & ML Architecture (Phases 3–5 — Unstarted)
+- **Phase 3 (ML Detection — Unstarted):** `PyTorch` and `Scikit-learn` inference pipelines will consume `StandardFlowFeatures` from `flow_features` and `processed_datasets/`, surfacing calibrated anomaly scores in `Threat Detection` and `Model Laboratory`.
+- **Phases 4–5 (Correlation & Multi-Agent AI — Unstarted):** `Investigation Lab` will correlate flows and logs; a local `FastAPI` bridge will connect `LangGraph` + `Ollama` agents to SQLite evidence stores for auditable autonomous investigation and reporting.
+- **Release Baseline Note:** All Phase 2 subsystems above were merged into `main` via `--no-ff` commit `82897c7` on 2026-12-11 after passing security audit, Ruff, and 22 Pytest checks; `load_csv_dataframe()` remains in-memory after chunked reads for full-table duplicate/correlation analysis.

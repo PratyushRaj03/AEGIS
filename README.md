@@ -2,8 +2,8 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 2 Complete** (on branch `feat/phase2-telemetry`) — Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis.
-> Machine learning model training, deep learning, LangGraph orchestration, and local LLM execution are intentionally scoped for Phases 3–5.
+> **Current Status:** **Phase 2 Complete & Merged to `main`** (`82897c7`) — Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis.
+> Machine learning model training, deep learning, LangGraph orchestration, and local LLM execution are intentionally scoped for Phases 3–5 and remain unstarted.
 
 ---
 
@@ -23,7 +23,7 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
 | **Phase 1** | Repository initialization, core config/logging, SQLite metadata store, dark PySide6 workstation shell, 10-module navigation, unit & UI tests | **Complete** |
-| **Phase 2** | Streaming PCAP/PCAPNG ingestion (`Scapy`), bidirectional flow extraction, `CICIDS2017`/`UNSW-NB15` dataset framework (`Pandas`), `StandardFlowFeatures`, `PyQtGraph` Network Monitor, enhanced `System Logs` | **Complete (`feat/phase2-telemetry`)** |
+| **Phase 2** | Streaming PCAP/PCAPNG ingestion (`Scapy`), bidirectional flow extraction, `CICIDS2017`/`UNSW-NB15` dataset framework (`Pandas`), `StandardFlowFeatures`, `PyQtGraph` Network Monitor, enhanced `System Logs` | **Complete & Merged (`main`)** |
 | **Phase 3** | Custom anomaly detection & classification models (`PyTorch`, `Scikit-learn`), Model Laboratory evaluation | Planned |
 | **Phase 4** | Investigation Lab timeline & entity correlation, local Threat Intelligence IOC enrichment | Planned |
 | **Phase 5** | Multi-agent `LangGraph` + `Ollama` orchestration, internal `FastAPI` AI bridge, automated Incident Reports | Planned |
@@ -125,6 +125,6 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 2 Complete (`v0.2.0`, branch `feat/phase2-telemetry`)
+- **Active Phase:** Phase 2 Complete & Merged to `main` (`v0.2.0`, merge commit `82897c7`, `feat/phase2-telemetry` retained as backup)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
-- **Next Step:** Phase 3 — Custom ML Anomaly Detection & Classification Models (awaiting review and approval).
+- **Next Step:** Phase 3 — Custom ML Anomaly Detection & Classification Models (unstarted; awaiting explicit authorization).

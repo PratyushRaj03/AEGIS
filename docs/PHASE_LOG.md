@@ -6,9 +6,11 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ## Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
 
-- **Status:** **COMPLETE** (on feature branch `feat/phase2-telemetry`, awaiting review before merge)
-- **Completion Date:** 2026-12-11
-- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase2-telemetry`)
+- **Status:** **COMPLETE & MERGED TO `main`**
+- **Completion & Merge Date:** 2026-12-11
+- **Source Branch:** `origin/feat/phase2-telemetry` (`d265287`, retained as backup)
+- **Target Branch:** `main` (original `3eefe8f`, merge commit `82897c7`, 9 commits preserved)
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS`
 
 ### Deliverables Completed
 - Phase 2 dependencies (`scapy==2.8.0`, `pandas==3.1.2`) pinned in `requirements.txt`
@@ -22,11 +24,12 @@ Tracks phase completion status, verification results, commit history, and pendin
 - 12 new automated Phase 2 tests (22 total passing tests)
 
 ### Verification & Tests Executed
-- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!** (0 errors)
-- `.\.venv\Scripts\pytest.exe` → **22 passed in 2.40s** (all Phase 1 + Phase 2 tests)
-- Live Windows GUI smoke test importing synthetic PCAP + CICIDS2017 CSV via background `QThread` workers, rendering `PyQtGraph` charts, populating Flow Explorer (`12` flows) and Dataset Explorer (`1` import), updating Command Center, and inspecting `System Logs` → **Passed**
+- **Pre-Merge Validation:** `.\.venv\Scripts\pytest.exe` → `22 passed in 3.30s`; `.\.venv\Scripts\ruff.exe check .` → `All checks passed!`; Startup smoke check → `PRE_MERGE_STARTUP_OK 0 10`
+- **Post-Merge Validation:** `.\.venv\Scripts\pytest.exe` → `22 passed in 4.63s`; `.\.venv\Scripts\ruff.exe check .` → `All checks passed!`; Startup smoke check → `POST_MERGE_STARTUP_OK 0 network_monitor 10`
+- **Security & Public Repo Review:** Passed — verified `.gitignore` and scanned all tracked files (`git ls-files` & `git grep`); zero `.env`, real secrets, credentials, real PCAPs, private CSVs, or local user paths committed.
+- **GitHub Push Verification:** `git push origin main` succeeded (`3eefe8f..82897c7`) and `git ls-remote origin main` matched `82897c7b025eea9c43f729486a26b0b70953314c`.
 
-### Phase 2 Commit History (Branch `feat/phase2-telemetry`)
+### Phase 2 Commit History (Preserved on `main` via Merge `82897c7`)
 | Hash | Commit Title |
 | :--- | :--- |
 | `5c77891` | `chore: install Scapy and Pandas for Phase 2 telemetry and datasets` |
@@ -36,13 +39,16 @@ Tracks phase completion status, verification results, commit history, and pendin
 | `6ad6149` | `feat(workers): add Qt background ingestion workers and telemetry/dataset services` |
 | `07200f4` | `feat(ui): implement Network Monitor workstation and enhanced System Logs` |
 | `0b2bdb0` | `test(telemetry): add PCAP, flow, dataset, worker, and UI integration tests` |
+| `9fd1d9d` | `fix(ui): refine Network Monitor overview titles, tab label, and UI previews` |
+| `d265287` | `docs: document Phase 2 telemetry, dataset framework, and schema architecture` |
+| `82897c7` | `merge: integrate Phase 2 telemetry and dataset framework into main` |
 
-*(Final Phase 2 UI polish & documentation commit appended immediately after this log entry; see `git log`.)*
-
-### Deferred to Future Phases (Strict Scope Control)
-- **Phase 3:** Custom ML anomaly detection & threat classification (`PyTorch`, `Scikit-learn`), model training, and `Model Laboratory`.
-- **Phase 4:** `Investigation Lab` correlation and `Threat Intelligence` IOC lookups.
-- **Phase 5:** `LangGraph`, `Ollama` local LLM integration, `FastAPI` AI bridge, and automated `Incident Reports`.
+### Known Limitations & Pending Future Work (Phase 3+ Unstarted)
+- Offline PCAP analysis works without WinPcap/Npcap; live OS interface capture remains disabled pending driver/permission workflows.
+- `load_csv_dataframe()` concatenates chunked CSVs in memory for whole-table duplicate/correlation inspection.
+- **Phase 3 (Unstarted):** Custom ML anomaly detection & threat classification (`PyTorch`, `Scikit-learn`), model training, and `Model Laboratory`.
+- **Phase 4 (Unstarted):** `Investigation Lab` correlation and `Threat Intelligence` IOC lookups.
+- **Phase 5 (Unstarted):** `LangGraph`, `Ollama` local LLM integration, `FastAPI` AI bridge, and automated `Incident Reports`.
 
 ---
 

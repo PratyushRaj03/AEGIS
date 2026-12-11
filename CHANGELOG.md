@@ -4,6 +4,9 @@ All notable changes to **AEGIS** are documented in this file.
 
 ## [0.2.0] - 2026-12-11 — Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
 
+### Merged
+- Merged `origin/feat/phase2-telemetry` (`d265287`) into `main` via `--no-ff` merge commit `82897c7` on 2026-12-11, preserving all 9 Phase 2 feature commits; verified `pytest` (`22 passed`), `ruff check .` (`All checks passed!`), startup smoke test, security audit, and `origin/main` push.
+
 ### Added
 - Installed `scapy==2.8.0` and `pandas==3.1.2` (`python-dateutil==4.0.0`, `tzdata==2026.6`) and updated `requirements.txt`.
 - Extended core paths (`raw_datasets_dir`, `processed_datasets_dir`, `captures_dir`) and added `TelemetryError`, `DatasetError`, and `WorkerCancelledError`.
