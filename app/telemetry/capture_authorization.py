@@ -48,7 +48,10 @@ class CaptureAuthorizationPolicy:
         if not user_confirmed:
             return AuthorizationDecision(
                 allowed=False,
-                reason="Automatic background capture is disabled; explicit user authorization required.",
+                reason=(
+                    "Automatic background capture is disabled; "
+                    "explicit user authorization required."
+                ),
                 promiscuous_mode=False,
             )
         if not has_os_permission:
