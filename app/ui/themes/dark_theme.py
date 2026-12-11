@@ -291,4 +291,94 @@ def build_dark_stylesheet() -> str:
         max-height: 1px;
         min-height: 1px;
     }}
+
+    QLineEdit {{
+        background-color: {c['bg_input']};
+        border: 1px solid {c['border_default']};
+        border-radius: 4px;
+        padding: 5px 10px;
+        color: {c['text_primary']};
+        font-size: 12px;
+    }}
+
+    QLineEdit:focus {{
+        border: 1px solid {c['border_focus']};
+    }}
+
+    QCheckBox {{
+        color: {c['text_secondary']};
+        spacing: 6px;
+        font-size: 12px;
+    }}
+
+    QCheckBox::indicator {{
+        width: 14px;
+        height: 14px;
+        border: 1px solid {c['border_default']};
+        border-radius: 3px;
+        background-color: {c['bg_input']};
+    }}
+
+    QCheckBox::indicator:checked {{
+        background-color: {c['accent_blue']};
+        border-color: {c['accent_blue']};
+    }}
+
+    QProgressBar {{
+        background-color: {c['bg_input']};
+        border: 1px solid {c['border_default']};
+        border-radius: 4px;
+        text-align: center;
+        color: {c['text_primary']};
+        font-size: 11px;
+        min-height: 18px;
+        max-height: 18px;
+    }}
+
+    QProgressBar::chunk {{
+        background-color: {c['accent_blue']};
+        border-radius: 3px;
+    }}
+
+    QTabWidget::pane {{
+        border: 1px solid {c['border_subtle']};
+        background-color: {c['bg_window']};
+        border-radius: 4px;
+        top: -1px;
+    }}
+
+    QTabBar::tab {{
+        background-color: {c['bg_surface']};
+        color: {c['text_secondary']};
+        border: 1px solid {c['border_subtle']};
+        border-bottom: none;
+        padding: 7px 14px;
+        margin-right: 4px;
+        border-top-left-radius: 4px;
+        border-top-right-radius: 4px;
+        font-size: 12px;
+        font-weight: 500;
+    }}
+
+    QTabBar::tab:hover {{
+        color: {c['text_primary']};
+        background-color: {c['bg_surface_elevated']};
+    }}
+
+    QTabBar::tab:selected {{
+        background-color: {c['bg_surface_elevated']};
+        color: {c['accent_blue']};
+        border-color: {c['border_default']};
+        font-weight: 600;
+    }}
+
+    QPlainTextEdit#DetailViewer {{
+        background-color: {c['bg_input']};
+        border: 1px solid {c['border_subtle']};
+        border-radius: 4px;
+        padding: 8px;
+        font-family: "Cascadia Mono", "Consolas", monospace;
+        font-size: 11px;
+        color: {c['text_secondary']};
+    }}
     """

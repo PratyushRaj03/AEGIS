@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
@@ -20,10 +21,12 @@ from app.ui.dialogs.about_dialog import AboutDialog
 from app.ui.pages.base_page import BasePage
 from app.ui.pages.command_center import CommandCenterPage
 from app.ui.pages.module_placeholder import ModulePlaceholderPage
+from app.ui.pages.network_monitor_page import NetworkMonitorPage
 from app.ui.pages.settings_page import SettingsPage
 from app.ui.pages.system_logs_page import SystemLogsPage
 from app.ui.resources.icons import render_svg_icon
 from app.ui.themes.dark_theme import COLORS
+from app.workers.ingestion_workers import WorkerCoordinator
 
 logger = get_logger("ui.main_window")
 
@@ -34,6 +37,7 @@ class MainWindow(QMainWindow):
     def __init__(self, context: ApplicationContext, parent=None) -> None:
         super().__init__(parent)
         self._context = context
+        self.worker_coordinator = WorkerCoordinator()
         self._modules: tuple[ModuleDescriptor, ...] = context.status_service.list_modules()
         self._modules_by_key: dict[str, ModuleDescriptor] = {m.key: m for m in self._modules}
         self._pages: dict[str, BasePage] = {}
@@ -95,6 +99,14 @@ class MainWindow(QMainWindow):
             page = CommandCenterPage()
             page.refresh_requested.connect(self.refresh_status)
             return page
+        if module.key == "network_monitor":
+            page = NetworkMonitorPage(
+                self._context.telemetry_service,
+                self._context.dataset_service,
+                self.worker_coordinator,
+            )
+            page.telemetry_updated.connect(self.refresh_status)
+            return page
         if module.key == "system_logs":
             return SystemLogsPage(self._context.status_service)
         if module.key == "settings":
@@ -140,6 +152,11 @@ class MainWindow(QMainWindow):
     def page_count(self) -> int:
         """Return the total number of registered stacked pages."""
         return self.stack.count()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Cancel and wait for active background workers before closing the window."""
+        self.worker_coordinator.shutdown()
+        super().closeEvent(event)
 
     def _show_notifications(self) -> None:
         QMessageBox.information(
