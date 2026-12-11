@@ -101,20 +101,20 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="network_monitor",
         title="Network Monitor",
         nav_label="Network Monitor",
-        subtitle="Authorized packet capture, flow inspection, and protocol telemetry",
-        planned_phase="Phase 2–3 (Planned)",
-        implemented=False,
-        status_badge="PLANNED",
+        subtitle="Offline PCAP telemetry, bidirectional flows, and dataset explorer",
+        planned_phase="Phase 2 (Active)",
+        implemented=True,
+        status_badge="ACTIVE",
         description=(
-            "Dedicated interface for authorized packet capture analysis, flow metadata "
-            "extraction, DNS/TLS inspection, and live throughput charts."
+            "Offline PCAP/PCAPNG telemetry ingestion, bidirectional network flow extraction, "
+            "PyQtGraph traffic visualization, and CICIDS2017/UNSW-NB15 dataset management."
         ),
         planned_capabilities=(
-            "Authorized interface packet capture and PCAP replay",
-            "Session and flow feature extraction for ML scoring",
-            "Live PyQtGraph protocol distribution and bandwidth timelines",
+            "Streaming .pcap/.pcapng header-only ingestion without payload storage",
+            "Bidirectional TCP/UDP/ICMP flow extraction & StandardFlowFeatures mapping",
+            "Live PyQtGraph time-series and protocol charts plus CSV dataset normalization",
         ),
-        future_stack=("Scapy", "PyQtGraph", "Pandas", "NumPy"),
+        future_stack=("Scapy", "PyQtGraph", "Pandas", "SQLite"),
     ),
     ModuleDescriptor(
         key="threat_detection",
@@ -302,10 +302,21 @@ class SystemStatusService:
         db_ok = self._database.health_check()
         metadata = self._database.get_metadata_map() if db_ok else {}
         events = self._database.fetch_recent_events(limit=10) if db_ok else []
+        net_overview = self._database.get_network_overview() if db_ok else {}
 
         log_size_kb = 0.0
         if self._log_file.exists():
             log_size_kb = round(self._log_file.stat().st_size / 1024.0, 2)
+
+        total_flows = int(net_overview.get("total_flows", 0))
+        total_packets = int(net_overview.get("total_packets", 0))
+        capture_count = int(net_overview.get("capture_count", 0))
+        net_value = f"{total_flows:,} FLOWS" if total_flows > 0 else "READY · 0 FLOWS"
+        net_detail = (
+            f"{capture_count} capture(s) • {total_packets:,} packets ingested"
+            if capture_count > 0
+            else "PCAP/PCAPNG & CSV pipelines active — no captures imported yet"
+        )
 
         subsystems = (
             SubsystemIndicator(
@@ -322,10 +333,10 @@ class SystemStatusService:
             SubsystemIndicator(
                 key="network_monitor",
                 label="Network Monitor",
-                value="NOT ACTIVE",
-                state="planned",
-                detail="Placeholder — Packet & flow pipeline scheduled for Phase 2–3",
-                is_demo=True,
+                value=net_value,
+                state="active" if db_ok else "error",
+                detail=net_detail,
+                is_demo=False,
             ),
             SubsystemIndicator(
                 key="threat_detection",
@@ -367,8 +378,8 @@ class SystemStatusService:
 
         return SystemStatusSnapshot(
             generated_at_utc=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            app_state="ONLINE (PHASE 1)",
-            ai_engine_state="STANDBY · PHASE 2+",
+            app_state="ONLINE (PHASE 2)",
+            ai_engine_state="STANDBY · PHASE 3+",
             database_connected=db_ok,
             database_path=str(self._paths.database_file),
             log_file_path=str(self._log_file),

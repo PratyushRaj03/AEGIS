@@ -10,7 +10,9 @@ from app.config.settings import AppSettings, load_settings
 from app.core.exceptions import InitializationError
 from app.core.paths import AppPaths
 from app.database.database import DatabaseManager
+from app.services.dataset_service import DatasetService
 from app.services.system_status import SystemStatusService
+from app.services.telemetry_service import TelemetryService
 
 
 @dataclass(slots=True)
@@ -21,6 +23,8 @@ class ApplicationContext:
     paths: AppPaths
     database: DatabaseManager
     status_service: SystemStatusService
+    telemetry_service: TelemetryService
+    dataset_service: DatasetService
     log_file: Path
 
 
@@ -49,6 +53,7 @@ def bootstrap_application(
         database.initialize(
             workspace_name=settings.workspace_name,
             app_version=settings.app_version,
+            active_phase=settings.phase_label,
         )
         database.record_system_event(
             level="INFO",
@@ -71,6 +76,8 @@ def bootstrap_application(
         database=database,
         log_file=log_file,
     )
+    telemetry_service = TelemetryService(database=database)
+    dataset_service = DatasetService(database=database, paths=paths)
     logger.info("AEGIS core services ready")
 
     return ApplicationContext(
@@ -78,6 +85,8 @@ def bootstrap_application(
         paths=paths,
         database=database,
         status_service=status_service,
+        telemetry_service=telemetry_service,
+        dataset_service=dataset_service,
         log_file=log_file,
     )
 

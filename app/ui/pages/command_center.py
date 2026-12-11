@@ -33,7 +33,8 @@ _PIPELINE_READINESS: tuple[tuple[str, str, str, str], ...] = (
     ("Desktop Shell (PySide6)", "Phase 1", "ACTIVE", "Native Qt navigation, dark theme & layouts"),
     ("Local Persistence (SQLite)", "Phase 1", "ACTIVE", "Metadata & event store ready"),
     ("Rotating Logger", "Phase 1", "ACTIVE", "Redacted structured logs at logs/aegis.log"),
-    ("Network Flow Capture (Scapy)", "Phase 2–3", "PLANNED", "Authorized interface & PCAP input"),
+    ("Network Flow Pipeline (Scapy)", "Phase 2", "ACTIVE", "Streaming PCAP & bidirectional flows"),
+    ("CSV Dataset Engine (Pandas)", "Phase 2", "ACTIVE", "CICIDS2017 / UNSW-NB15 inspection"),
     ("ML Anomaly Models (PyTorch/Sklearn)", "Phase 3", "PLANNED", "Offline scoring & registry"),
     ("Autonomous Agents (LangGraph/Ollama)", "Phase 5", "PLANNED", "Multi-agent local LLM loop"),
 )
@@ -76,7 +77,7 @@ class CommandCenterPage(BasePage):
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(10)
 
-        layout.addWidget(StatusBadge("PHASE 1 FOUNDATION", "info"))
+        layout.addWidget(StatusBadge("PHASE 2 TELEMETRY", "info"))
 
         self._runtime_summary = QLabel("Initializing workstation telemetry...")
         self._runtime_summary.setObjectName("MonoText")

@@ -1,0 +1,870 @@
+"""Network Monitor desktop page with PyQtGraph charts, Flow Explorer, and Dataset Lab."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pyqtgraph as pg
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.config.logging_config import get_logger
+from app.services.dataset_service import DatasetService
+from app.services.system_status import SystemStatusSnapshot
+from app.services.telemetry_service import TelemetryService
+from app.ui.components.empty_state import EmptyStateWidget
+from app.ui.components.metric_card import MetricCard
+from app.ui.components.section_panel import SectionPanel
+from app.ui.components.status_badge import StatusBadge
+from app.ui.pages.base_page import BasePage
+from app.ui.resources.icons import render_svg_icon
+from app.ui.themes.dark_theme import COLORS
+from app.workers.ingestion_workers import (
+    DatasetImportWorker,
+    PcapImportWorker,
+    WorkerCoordinator,
+)
+
+logger = get_logger("ui.network_monitor")
+
+pg.setConfigOptions(antialias=True)
+
+
+def _format_bytes(num_bytes: int) -> str:
+    value = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024.0 or unit == "GB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+        value /= 1024.0
+    return f"{num_bytes} B"
+
+
+class NetworkMonitorPage(BasePage):
+    """Operational Phase 2 workspace for PCAP telemetry, charts, flows, and CSV datasets."""
+
+    telemetry_updated = Signal()
+
+    def __init__(
+        self,
+        telemetry_service: TelemetryService,
+        dataset_service: DatasetService,
+        worker_coordinator: WorkerCoordinator,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._telemetry = telemetry_service
+        self._datasets = dataset_service
+        self._workers = worker_coordinator
+        self._active_worker = None
+        self._metric_cards: dict[str, MetricCard] = {}
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+
+        container = QWidget()
+        container.setMinimumWidth(0)
+        self._root_layout = QVBoxLayout(container)
+        self._root_layout.setContentsMargins(18, 16, 18, 18)
+        self._root_layout.setSpacing(12)
+        scroll.setWidget(container)
+
+        self._build_import_toolbar()
+        self._build_overview_cards()
+        self._build_workspace_tabs()
+
+    # ------------------------------------------------------------------
+    # Toolbar & Progress Controls
+    # ------------------------------------------------------------------
+
+    def _build_import_toolbar(self) -> None:
+        strip = QFrame()
+        strip.setObjectName("StatusStrip")
+        outer = QVBoxLayout(strip)
+        outer.setContentsMargins(14, 10, 14, 10)
+        outer.setSpacing(8)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+
+        row1.addWidget(StatusBadge("OFFLINE PCAP · PRIVACY MODE", "info"))
+
+        self._import_pcap_btn = QPushButton("Import PCAP / PCAPNG")
+        self._import_pcap_btn.setObjectName("ActionButton")
+        self._import_pcap_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._import_pcap_btn.clicked.connect(self._on_import_pcap_clicked)
+        row1.addWidget(self._import_pcap_btn)
+
+        self._dataset_mode_combo = QComboBox()
+        self._dataset_mode_combo.addItems(["Auto-Detect", "CICIDS2017", "UNSW-NB15", "Custom CSV"])
+        row1.addWidget(self._dataset_mode_combo)
+
+        self._import_csv_btn = QPushButton("Import CSV Dataset")
+        self._import_csv_btn.setObjectName("ActionButton")
+        self._import_csv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._import_csv_btn.clicked.connect(self._on_import_csv_clicked)
+        row1.addWidget(self._import_csv_btn)
+
+        self._cancel_btn = QPushButton("Cancel Job")
+        self._cancel_btn.setObjectName("ActionButton")
+        self._cancel_btn.setEnabled(False)
+        self._cancel_btn.clicked.connect(self._on_cancel_clicked)
+        row1.addWidget(self._cancel_btn)
+
+        row1.addStretch(1)
+
+        refresh_btn = QPushButton(" Refresh")
+        refresh_btn.setObjectName("ActionButton")
+        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        refresh_btn.setIcon(render_svg_icon("refresh", COLORS["text_primary"], size=14))
+        refresh_btn.setIconSize(QSize(14, 14))
+        refresh_btn.clicked.connect(self.reload_all_views)
+        row1.addWidget(refresh_btn)
+        outer.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(10)
+        self._job_status_label = QLabel(
+            "Ready. Header-only PCAP ingestion and CSV inspection run on background workers."
+        )
+        self._job_status_label.setObjectName("MutedText")
+        self._job_status_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        row2.addWidget(self._job_status_label, 1)
+
+        self._progress_bar = QProgressBar()
+        self._progress_bar.setValue(0)
+        self._progress_bar.setFixedWidth(220)
+        row2.addWidget(self._progress_bar)
+        outer.addLayout(row2)
+
+        self._error_banner = QLabel("")
+        self._error_banner.setWordWrap(True)
+        self._error_banner.setVisible(False)
+        self._error_banner.setStyleSheet(
+            f"background-color: {COLORS['accent_red_dim']};"
+            f"color: {COLORS['accent_red']};"
+            "border: 1px solid #642128;"
+            "border-radius: 4px;"
+            "padding: 6px 10px;"
+            "font-size: 12px;"
+        )
+        outer.addWidget(self._error_banner)
+
+        self._root_layout.addWidget(strip)
+
+    # ------------------------------------------------------------------
+    # Traffic Overview Cards
+    # ------------------------------------------------------------------
+
+    def _build_overview_cards(self) -> None:
+        grid = QGridLayout()
+        grid.setSpacing(10)
+
+        specs = (
+            ("packets", "Total Packets", "0", "No capture imported", False),
+            ("flows", "Total Flows", "0", "Bidirectional 5-tuple", False),
+            ("bytes", "Total Bytes", "0 B", "Header wire length", False),
+            ("tcp", "TCP Flows", "0", "Flag telemetry ready", False),
+            ("udp", "UDP Flows", "0", "Connectionless flows", False),
+            ("jobs", "Active Jobs", "0", "Background worker queue", False),
+        )
+        for col, (key, title, val, detail, is_demo) in enumerate(specs):
+            card = MetricCard(title, val, detail, state="planned", is_demo=is_demo)
+            self._metric_cards[key] = card
+            grid.addWidget(card, 0, col)
+            grid.setColumnStretch(col, 1)
+
+        self._root_layout.addLayout(grid)
+
+    # ------------------------------------------------------------------
+    # Workspace Tabs
+    # ------------------------------------------------------------------
+
+    def _build_workspace_tabs(self) -> None:
+        self._tabs = QTabWidget()
+        self._tabs.addTab(self._build_visualization_tab(), "Traffic Visualization")
+        self._tabs.addTab(self._build_flow_explorer_tab(), "Flow Explorer")
+        self._tabs.addTab(self._build_dataset_tab(), "Datasets / Import History")
+        self._root_layout.addWidget(self._tabs, 1)
+
+    def _create_plot_widget(self, title: str, y_label: str) -> pg.PlotWidget:
+        plot = pg.PlotWidget()
+        plot.setBackground(COLORS["bg_input"])
+        plot.showGrid(x=True, y=True, alpha=0.2)
+        plot.setTitle(title, color=COLORS["text_primary"], size="10pt")
+        plot.setLabel("left", y_label, color=COLORS["text_secondary"])
+        plot.setLabel("bottom", "Capture Offset (s)", color=COLORS["text_secondary"])
+        plot.getAxis("left").setTextPen(COLORS["text_secondary"])
+        plot.getAxis("bottom").setTextPen(COLORS["text_secondary"])
+        plot.setMinimumHeight(210)
+        return plot
+
+    def _build_visualization_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(12)
+
+        self._charts_empty = EmptyStateWidget(
+            "No Network Telemetry Data Loaded",
+            (
+                "Import a local .pcap or .pcapng file above to generate real traffic volume, "
+                "packet count, flow rate, protocol distribution, and top-endpoint charts."
+            ),
+            badge_text="EMPTY · IMPORT PCAP",
+            badge_variant="planned",
+        )
+        layout.addWidget(self._charts_empty)
+
+        self._charts_container = QWidget()
+        grid = QGridLayout(self._charts_container)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setSpacing(10)
+
+        self._volume_plot = self._create_plot_widget("Traffic Volume Over Time", "Bytes")
+        self._packet_flow_plot = self._create_plot_widget(
+            "Packets & Flows Over Time", "Count"
+        )
+        self._packet_flow_plot.addLegend(offset=(10, 10))
+        self._protocol_plot = self._create_plot_widget("Protocol Distribution", "Flows")
+        self._protocol_plot.setLabel("bottom", "Protocol", color=COLORS["text_secondary"])
+        self._endpoints_plot = self._create_plot_widget(
+            "Top Source vs Destination Endpoints (Bytes)", "Bytes"
+        )
+        self._endpoints_plot.setLabel("bottom", "Endpoint Rank", color=COLORS["text_secondary"])
+
+        grid.addWidget(self._volume_plot, 0, 0)
+        grid.addWidget(self._packet_flow_plot, 0, 1)
+        grid.addWidget(self._protocol_plot, 1, 0)
+        grid.addWidget(self._endpoints_plot, 1, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        # Endpoint summary text table below plots
+        self._endpoint_summary_lbl = QLabel("")
+        self._endpoint_summary_lbl.setObjectName("MonoText")
+        self._endpoint_summary_lbl.setWordWrap(True)
+        grid.addWidget(self._endpoint_summary_lbl, 2, 0, 1, 2)
+
+        layout.addWidget(self._charts_container)
+        return tab
+
+    def _build_flow_explorer_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(10)
+
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(8)
+
+        self._flow_search_input = QLineEdit()
+        self._flow_search_input.setPlaceholderText("Search source/destination IP or protocol...")
+        self._flow_search_input.textChanged.connect(self.refresh_flow_table)
+        filter_row.addWidget(self._flow_search_input, 2)
+
+        self._flow_proto_combo = QComboBox()
+        self._flow_proto_combo.addItems(["ALL", "TCP", "UDP", "ICMP"])
+        self._flow_proto_combo.currentTextChanged.connect(self.refresh_flow_table)
+        filter_row.addWidget(self._flow_proto_combo)
+
+        layout.addLayout(filter_row)
+
+        splitter = QSplitter(Qt.Orientation.Vertical)
+
+        self._flow_table = QTableWidget(0, 8)
+        self._flow_table.setHorizontalHeaderLabels(
+            [
+                "ID",
+                "Source Endpoint",
+                "Destination Endpoint",
+                "Protocol",
+                "Duration (s)",
+                "Packets",
+                "Bytes",
+                "First Seen (UTC)",
+            ]
+        )
+        self._flow_table.verticalHeader().setVisible(False)
+        self._flow_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._flow_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._flow_table.setSortingEnabled(True)
+        self._flow_table.setMinimumHeight(240)
+        self._flow_table.itemSelectionChanged.connect(self._on_flow_selected)
+        f_hdr = self._flow_table.horizontalHeader()
+        f_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        f_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        f_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        f_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        f_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        f_hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        f_hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
+        f_hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
+        splitter.addWidget(self._flow_table)
+
+        detail_panel = SectionPanel(
+            "Flow Metadata & Standardized Feature Inspector",
+            badge_text="HEADER ONLY · NO PAYLOAD",
+            badge_variant="live",
+        )
+        self._flow_detail_viewer = QPlainTextEdit()
+        self._flow_detail_viewer.setObjectName("DetailViewer")
+        self._flow_detail_viewer.setReadOnly(True)
+        self._flow_detail_viewer.setMinimumHeight(140)
+        self._flow_detail_viewer.setPlainText(
+            "Select a flow row above to inspect directional statistics, TCP flags, "
+            "packet/IAT distributions, and mapped StandardFlowFeatures."
+        )
+        detail_panel.body_layout.addWidget(self._flow_detail_viewer)
+        splitter.addWidget(detail_panel)
+
+        layout.addWidget(splitter, 1)
+        return tab
+
+    def _build_dataset_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(12)
+
+        # Catalog panel (CICIDS2017 & UNSW-NB15)
+        catalog_panel = SectionPanel(
+            "Supported Public Cybersecurity Datasets (Manual Download Guidance)",
+            badge_text="CICIDS2017 · UNSW-NB15",
+            badge_variant="info",
+        )
+        self._catalog_table = QTableWidget(0, 5)
+        self._catalog_table.setHorizontalHeaderLabels(
+            ["Key", "Dataset Name", "Version / Release", "Status", "Official Source URL"]
+        )
+        self._catalog_table.verticalHeader().setVisible(False)
+        self._catalog_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._catalog_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._catalog_table.setMinimumHeight(105)
+        self._catalog_table.itemSelectionChanged.connect(self._on_catalog_selected)
+        c_hdr = self._catalog_table.horizontalHeader()
+        c_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        c_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        c_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        c_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        c_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        catalog_panel.body_layout.addWidget(self._catalog_table)
+
+        self._catalog_instructions = QPlainTextEdit()
+        self._catalog_instructions.setObjectName("DetailViewer")
+        self._catalog_instructions.setReadOnly(True)
+        self._catalog_instructions.setMaximumHeight(95)
+        catalog_panel.body_layout.addWidget(self._catalog_instructions)
+        layout.addWidget(catalog_panel)
+
+        # Dataset Imports + Explorer
+        imports_panel = SectionPanel(
+            "Imported Datasets, Class Imbalance & Normalization Explorer",
+            badge_text="RAW / PROCESSED SEPARATED",
+            badge_variant="live",
+        )
+        self._dataset_imports_table = QTableWidget(0, 7)
+        self._dataset_imports_table.setHorizontalHeaderLabels(
+            ["ID", "Dataset", "File", "Rows", "Cols", "Missing", "Imbalance Ratio"]
+        )
+        self._dataset_imports_table.verticalHeader().setVisible(False)
+        self._dataset_imports_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._dataset_imports_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self._dataset_imports_table.setMinimumHeight(130)
+        self._dataset_imports_table.itemSelectionChanged.connect(self._on_dataset_import_selected)
+        d_hdr = self._dataset_imports_table.horizontalHeader()
+        for col in (0, 1, 3, 4, 5, 6):
+            d_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        d_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        imports_panel.body_layout.addWidget(self._dataset_imports_table)
+
+        self._dataset_detail_viewer = QPlainTextEdit()
+        self._dataset_detail_viewer.setObjectName("DetailViewer")
+        self._dataset_detail_viewer.setReadOnly(True)
+        self._dataset_detail_viewer.setMinimumHeight(160)
+        self._dataset_detail_viewer.setPlainText(
+            "Import a CSV dataset (CICIDS2017, UNSW-NB15, or custom) to inspect missing values, "
+            "duplicate rows, class imbalance, numerical statistics, and normalization audit logs."
+        )
+        imports_panel.body_layout.addWidget(self._dataset_detail_viewer)
+        layout.addWidget(imports_panel)
+
+        # Capture & Processing Job History
+        history_panel = SectionPanel(
+            "Capture & Background Job History",
+            badge_text="AUDIT LOG",
+            badge_variant="info",
+        )
+        self._jobs_table = QTableWidget(0, 6)
+        self._jobs_table.setHorizontalHeaderLabels(
+            ["Job ID", "Type", "Target", "Status", "Progress", "Error / Notes"]
+        )
+        self._jobs_table.verticalHeader().setVisible(False)
+        self._jobs_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._jobs_table.setMinimumHeight(125)
+        j_hdr = self._jobs_table.horizontalHeader()
+        for col in (0, 1, 3, 4):
+            j_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        j_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        j_hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        history_panel.body_layout.addWidget(self._jobs_table)
+        layout.addWidget(history_panel)
+
+        return tab
+
+    # ------------------------------------------------------------------
+    # Import Actions & Worker Wiring
+    # ------------------------------------------------------------------
+
+    def _on_import_pcap_clicked(self) -> None:
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Local PCAP or PCAPNG File",
+            "",
+            "Packet Captures (*.pcap *.pcapng);;All Files (*)",
+        )
+        if selected:
+            self.start_pcap_import(selected)
+
+    def _on_import_csv_clicked(self) -> None:
+        selected, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Cybersecurity CSV Dataset",
+            "",
+            "CSV Datasets (*.csv);;All Files (*)",
+        )
+        if selected:
+            mode_map = {
+                "Auto-Detect": "auto",
+                "CICIDS2017": "cicids2017",
+                "UNSW-NB15": "unsw_nb15",
+                "Custom CSV": "custom_csv",
+            }
+            hint = mode_map.get(self._dataset_mode_combo.currentText(), "auto")
+            self.start_csv_import(selected, dataset_key_hint=hint)
+
+    def start_pcap_import(self, file_path: str | Path) -> None:
+        """Launch non-blocking PCAP ingestion on a QThread worker."""
+        self._begin_job_ui(f"Starting PCAP import: {Path(file_path).name}")
+        worker = PcapImportWorker(self._telemetry, file_path)
+        self._wire_and_start_worker(worker)
+
+    def start_csv_import(
+        self,
+        file_path: str | Path,
+        *,
+        dataset_key_hint: str = "auto",
+    ) -> None:
+        """Launch non-blocking CSV dataset inspection & normalization on a QThread worker."""
+        self._begin_job_ui(f"Starting CSV dataset import: {Path(file_path).name}")
+        worker = DatasetImportWorker(
+            self._datasets,
+            file_path,
+            dataset_key_hint=dataset_key_hint,
+        )
+        self._wire_and_start_worker(worker)
+
+    def _wire_and_start_worker(self, worker) -> None:
+        self._active_worker = worker
+        worker.progress_changed.connect(self._on_worker_progress)
+        worker.completed.connect(self._on_worker_completed)
+        worker.cancelled.connect(self._on_worker_cancelled)
+        worker.failed.connect(self._on_worker_failed)
+        self._workers.start_worker(worker)
+
+    def _begin_job_ui(self, status_text: str) -> None:
+        self._error_banner.setVisible(False)
+        self._progress_bar.setValue(5)
+        self._job_status_label.setText(status_text)
+        self._import_pcap_btn.setEnabled(False)
+        self._import_csv_btn.setEnabled(False)
+        self._cancel_btn.setEnabled(True)
+
+    def _end_job_ui(self) -> None:
+        self._active_worker = None
+        self._import_pcap_btn.setEnabled(True)
+        self._import_csv_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+
+    def _on_cancel_clicked(self) -> None:
+        if self._active_worker is not None:
+            self._active_worker.request_cancel()
+            self._job_status_label.setText("Cancellation requested — stopping safely...")
+            self._cancel_btn.setEnabled(False)
+
+    def _on_worker_progress(self, pct: int, message: str) -> None:
+        self._progress_bar.setValue(pct)
+        self._job_status_label.setText(message)
+
+    def _on_worker_completed(self, summary: dict) -> None:
+        self._progress_bar.setValue(100)
+        if "flows_extracted" in summary:
+            self._job_status_label.setText(
+                f"Imported {summary['file_name']}: {summary['packets_total']:,} packets, "
+                f"{summary['flows_extracted']:,} flows extracted."
+            )
+        else:
+            self._job_status_label.setText(
+                f"Imported {summary['file_name']} ({summary['dataset_key']}): "
+                f"{summary['total_rows']:,} rows, {summary['total_columns']} columns."
+            )
+        self._end_job_ui()
+        self.reload_all_views()
+        self.telemetry_updated.emit()
+
+    def _on_worker_cancelled(self, reason: str) -> None:
+        self._progress_bar.setValue(0)
+        self._job_status_label.setText(f"Cancelled: {reason}")
+        self._end_job_ui()
+        self.reload_all_views()
+        self.telemetry_updated.emit()
+
+    def _on_worker_failed(self, error_msg: str) -> None:
+        self._progress_bar.setValue(0)
+        self._job_status_label.setText("Import failed — see error details below.")
+        self._error_banner.setText(f"Processing Error: {error_msg}")
+        self._error_banner.setVisible(True)
+        self._end_job_ui()
+        self.reload_all_views()
+        self.telemetry_updated.emit()
+
+    # ------------------------------------------------------------------
+    # Data Refresh & PyQtGraph Rendering
+    # ------------------------------------------------------------------
+
+    def refresh(self, snapshot: SystemStatusSnapshot) -> None:
+        """Refresh Network Monitor telemetry when page is activated or updated."""
+        _ = snapshot
+        self.reload_all_views()
+
+    def reload_all_views(self) -> None:
+        """Reload overview cards, PyQtGraph plots, flow table, dataset explorer, and job history."""
+        self._refresh_overview()
+        self._refresh_charts()
+        self.refresh_flow_table()
+        self._refresh_datasets_and_jobs()
+
+    def _refresh_overview(self) -> None:
+        overview = self._telemetry.get_overview()
+        has_data = overview["capture_count"] > 0
+        state = "active" if has_data else "planned"
+        prov_detail = (
+            f"Imported ({overview['capture_count']} file(s))" if has_data else "No capture imported"
+        )
+
+        self._metric_cards["packets"].update_data(
+            f"{overview['total_packets']:,}",
+            prov_detail,
+            state=state,
+            is_demo=False,
+        )
+        self._metric_cards["flows"].update_data(
+            f"{overview['total_flows']:,}",
+            "Bidirectional flows",
+            state=state,
+            is_demo=False,
+        )
+        self._metric_cards["bytes"].update_data(
+            _format_bytes(overview["total_bytes"]),
+            "Wire byte volume",
+            state=state,
+            is_demo=False,
+        )
+        self._metric_cards["tcp"].update_data(
+            f"{overview['tcp_flows']:,}",
+            "TCP bidirectional flows",
+            state=state,
+            is_demo=False,
+        )
+        self._metric_cards["udp"].update_data(
+            f"{overview['udp_flows']:,}",
+            "UDP bidirectional flows",
+            state=state,
+            is_demo=False,
+        )
+        active_jobs = int(overview["active_jobs"])
+        self._metric_cards["jobs"].update_data(
+            f"{active_jobs}",
+            "Running worker threads" if active_jobs else "Worker queue idle",
+            state="standby" if active_jobs else "planned",
+            is_demo=False,
+        )
+
+    def _refresh_charts(self) -> None:
+        buckets = self._telemetry.get_telemetry_buckets()
+        overview = self._telemetry.get_overview()
+        if not buckets and overview["total_flows"] == 0:
+            self._charts_empty.setVisible(True)
+            self._charts_container.setVisible(False)
+            return
+
+        self._charts_empty.setVisible(False)
+        self._charts_container.setVisible(True)
+
+        # 1 & 2: Time-series plots
+        self._volume_plot.clear()
+        self._packet_flow_plot.clear()
+        if buckets:
+            t0 = buckets[0].bucket_epoch
+            xs = [round(b.bucket_epoch - t0, 3) for b in buckets]
+            bytes_y = [b.byte_count for b in buckets]
+            pkts_y = [b.packet_count for b in buckets]
+            flows_y = [b.flow_count for b in buckets]
+
+            self._volume_plot.plot(
+                xs,
+                bytes_y,
+                pen=pg.mkPen(COLORS["accent_blue"], width=2),
+                symbol="o",
+                symbolSize=5,
+                symbolBrush=COLORS["accent_blue"],
+            )
+            self._packet_flow_plot.plot(
+                xs,
+                pkts_y,
+                name="Packets",
+                pen=pg.mkPen(COLORS["accent_emerald"], width=2),
+                symbol="o",
+                symbolSize=5,
+                symbolBrush=COLORS["accent_emerald"],
+            )
+            self._packet_flow_plot.plot(
+                xs,
+                flows_y,
+                name="New Flows",
+                pen=pg.mkPen(COLORS["accent_amber"], width=2),
+                symbol="t",
+                symbolSize=5,
+                symbolBrush=COLORS["accent_amber"],
+            )
+
+        # 3: Protocol distribution bar chart
+        self._protocol_plot.clear()
+        proto_counts = [overview["tcp_flows"], overview["udp_flows"], overview["other_flows"]]
+        proto_x = [0, 1, 2]
+        bars = pg.BarGraphItem(
+            x=proto_x,
+            height=proto_counts,
+            width=0.55,
+            brushes=[COLORS["accent_blue"], COLORS["accent_emerald"], COLORS["accent_amber"]],
+        )
+        self._protocol_plot.addItem(bars)
+        self._protocol_plot.getAxis("bottom").setTicks([[(0, "TCP"), (1, "UDP"), (2, "Other")]])
+
+        # 4: Top endpoints
+        self._endpoints_plot.clear()
+        endpoints = self._telemetry.get_top_endpoints(limit=5)
+        src_list = endpoints["sources"]
+        dst_list = endpoints["destinations"]
+        if src_list or dst_list:
+            max_len = max(len(src_list), len(dst_list))
+            ranks = list(range(max_len))
+            src_vals = [src_list[i][1] if i < len(src_list) else 0 for i in ranks]
+            dst_vals = [dst_list[i][1] if i < len(dst_list) else 0 for i in ranks]
+            self._endpoints_plot.addItem(
+                pg.BarGraphItem(
+                    x=[r - 0.18 for r in ranks],
+                    height=src_vals,
+                    width=0.34,
+                    brush=COLORS["accent_blue"],
+                )
+            )
+            self._endpoints_plot.addItem(
+                pg.BarGraphItem(
+                    x=[r + 0.18 for r in ranks],
+                    height=dst_vals,
+                    width=0.34,
+                    brush=COLORS["accent_emerald"],
+                )
+            )
+            src_txt = ", ".join(f"{ip} ({_format_bytes(b)})" for ip, b in src_list[:4]) or "None"
+            dst_txt = ", ".join(f"{ip} ({_format_bytes(b)})" for ip, b in dst_list[:4]) or "None"
+            self._endpoint_summary_lbl.setText(
+                f"Top Sources [Blue]: {src_txt}   |   Top Destinations [Emerald]: {dst_txt}"
+            )
+
+    def refresh_flow_table(self) -> None:
+        """Query and populate the searchable/sortable Flow Explorer table."""
+        search = self._flow_search_input.text()
+        proto = self._flow_proto_combo.currentText()
+        flows = self._telemetry.query_flows(search_text=search, protocol=proto, limit=500)
+
+        self._flow_table.setSortingEnabled(False)
+        self._flow_table.setRowCount(len(flows))
+        for row, flow in enumerate(flows):
+            src_ep = f"{flow.src_ip}:{flow.src_port}" if flow.src_port is not None else flow.src_ip
+            dst_ep = f"{flow.dst_ip}:{flow.dst_port}" if flow.dst_port is not None else flow.dst_ip
+            ts_str = datetime.fromtimestamp(flow.first_seen, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
+
+            id_item = QTableWidgetItem()
+            id_item.setData(Qt.ItemDataRole.DisplayRole, flow.id)
+            dur_item = QTableWidgetItem()
+            dur_item.setData(Qt.ItemDataRole.DisplayRole, round(flow.duration_sec, 4))
+            pkts_item = QTableWidgetItem()
+            pkts_item.setData(Qt.ItemDataRole.DisplayRole, flow.total_packets)
+            bytes_item = QTableWidgetItem()
+            bytes_item.setData(Qt.ItemDataRole.DisplayRole, flow.total_bytes)
+
+            self._flow_table.setItem(row, 0, id_item)
+            self._flow_table.setItem(row, 1, QTableWidgetItem(src_ep))
+            self._flow_table.setItem(row, 2, QTableWidgetItem(dst_ep))
+            self._flow_table.setItem(row, 3, QTableWidgetItem(flow.protocol))
+            self._flow_table.setItem(row, 4, dur_item)
+            self._flow_table.setItem(row, 5, pkts_item)
+            self._flow_table.setItem(row, 6, bytes_item)
+            self._flow_table.setItem(row, 7, QTableWidgetItem(ts_str))
+
+        self._flow_table.setSortingEnabled(True)
+
+    def _on_flow_selected(self) -> None:
+        selected_rows = self._flow_table.selectionModel().selectedRows()
+        if not selected_rows:
+            return
+        row_idx = selected_rows[0].row()
+        id_item = self._flow_table.item(row_idx, 0)
+        if id_item is None:
+            return
+        flow_id = int(id_item.text())
+        flow, feature = self._telemetry.get_flow_detail(flow_id)
+        if flow is None:
+            return
+
+        lines = [
+            f"Flow UID: {flow.flow_uid}  |  Provenance: {flow.source_provenance}",
+            f"Endpoints: {flow.src_ip}:{flow.src_port}  <->  {flow.dst_ip}:{flow.dst_port}  "
+            f"[{flow.protocol}]",
+            f"Timing: duration={flow.duration_sec:.6f}s  "
+            f"(first={flow.first_seen:.6f}, last={flow.last_seen:.6f})",
+            f"Forward: {flow.fwd_packets} pkts / {flow.fwd_bytes} bytes   |   "
+            f"Reverse: {flow.bwd_packets} pkts / {flow.bwd_bytes} bytes",
+            f"TCP Flags: {flow.tcp_flags or 'N/A (Non-TCP or none observed)'}",
+            f"Packet Size Stats: min={flow.pkt_size_min}, max={flow.pkt_size_max}, "
+            f"mean={flow.pkt_size_mean}, std={flow.pkt_size_std}",
+            f"Inter-Arrival Time (s): min={flow.iat_min}, max={flow.iat_max}, "
+            f"mean={flow.iat_mean}, std={flow.iat_std}",
+        ]
+        if feature is not None:
+            lines.append(
+                f"Standardized Schema ({feature.schema_version}): "
+                f"{feature.normalized_features_json}"
+            )
+        self._flow_detail_viewer.setPlainText("\n".join(lines))
+
+    def _refresh_datasets_and_jobs(self) -> None:
+        # Catalog
+        catalog = self._datasets.list_catalog()
+        self._catalog_table.setRowCount(len(catalog))
+        for row, meta in enumerate(catalog):
+            self._catalog_table.setItem(row, 0, QTableWidgetItem(meta.dataset_key))
+            self._catalog_table.setItem(row, 1, QTableWidgetItem(meta.dataset_name))
+            self._catalog_table.setItem(row, 2, QTableWidgetItem(meta.version_or_release))
+            self._catalog_table.setItem(row, 3, QTableWidgetItem(meta.download_status))
+            self._catalog_table.setItem(row, 4, QTableWidgetItem(meta.source_url))
+        if catalog and not self._catalog_instructions.toPlainText().strip():
+            self._catalog_instructions.setPlainText(
+                f"[{catalog[0].dataset_name}]\nLicense: {catalog[0].license_terms}\n"
+                f"{catalog[0].official_instructions}"
+            )
+
+        # Dataset Imports
+        imports = self._datasets.list_imports()
+        self._dataset_imports_table.setRowCount(len(imports))
+        for row, imp in enumerate(imports):
+            ratio_txt = f"{imp.imbalance_ratio}:1" if imp.imbalance_ratio is not None else "N/A"
+            self._dataset_imports_table.setItem(row, 0, QTableWidgetItem(str(imp.id)))
+            self._dataset_imports_table.setItem(row, 1, QTableWidgetItem(imp.dataset_key))
+            self._dataset_imports_table.setItem(row, 2, QTableWidgetItem(imp.file_name))
+            self._dataset_imports_table.setItem(row, 3, QTableWidgetItem(f"{imp.total_rows:,}"))
+            self._dataset_imports_table.setItem(row, 4, QTableWidgetItem(str(imp.total_columns)))
+            self._dataset_imports_table.setItem(
+                row, 5, QTableWidgetItem(f"{imp.missing_values_count:,}")
+            )
+            self._dataset_imports_table.setItem(row, 6, QTableWidgetItem(ratio_txt))
+
+        # Processing Jobs
+        jobs = self._telemetry.list_jobs()
+        self._jobs_table.setRowCount(len(jobs))
+        for row, job in enumerate(jobs):
+            self._jobs_table.setItem(row, 0, QTableWidgetItem(str(job.id)))
+            self._jobs_table.setItem(row, 1, QTableWidgetItem(job.job_type))
+            self._jobs_table.setItem(row, 2, QTableWidgetItem(job.target_name))
+            self._jobs_table.setItem(row, 3, QTableWidgetItem(job.status.upper()))
+            self._jobs_table.setItem(row, 4, QTableWidgetItem(f"{job.progress_pct}%"))
+            self._jobs_table.setItem(row, 5, QTableWidgetItem(job.error_message or "OK"))
+
+    def _on_catalog_selected(self) -> None:
+        rows = self._catalog_table.selectionModel().selectedRows()
+        if not rows:
+            return
+        idx = rows[0].row()
+        catalog = self._datasets.list_catalog()
+        if 0 <= idx < len(catalog):
+            meta = catalog[idx]
+            self._catalog_instructions.setPlainText(
+                f"[{meta.dataset_name}]\nLicense: {meta.license_terms}\n"
+                f"{meta.official_instructions}"
+            )
+
+    def _on_dataset_import_selected(self) -> None:
+        rows = self._dataset_imports_table.selectionModel().selectedRows()
+        if not rows:
+            return
+        idx = rows[0].row()
+        imports = self._datasets.list_imports()
+        if not (0 <= idx < len(imports)):
+            return
+        imp = imports[idx]
+        summary = json.loads(imp.inspection_summary_json or "{}")
+        norm_log = json.loads(imp.normalization_log_json or "[]")
+        steps_text = "\n".join(
+            f"  - {entry.get('step')}: {entry.get('detail')}" for entry in norm_log
+        )
+        lines = [
+            f"Dataset: {imp.dataset_key}  |  File: {imp.file_name}  |  "
+            f"Status: {imp.processing_status}",
+            f"Raw Path: {imp.raw_file_path}",
+            f"Processed Path: {imp.processed_file_path}",
+            f"Rows: {imp.total_rows}  |  Columns: {imp.total_columns}  |  "
+            f"Missing: {imp.missing_values_count}  |  Duplicates: {imp.duplicate_rows_count}",
+            f"Label Column: {imp.label_column}  |  "
+            f"Normal: {summary.get('normal_count', 0)}  |  "
+            f"Malicious: {summary.get('malicious_count', 0)}  |  "
+            f"Imbalance Ratio: {imp.imbalance_ratio}",
+            f"Class Distribution: {json.dumps(summary.get('class_distribution', {}))}",
+            f"Highly Imbalanced (<5%): {summary.get('highly_imbalanced_classes', [])}",
+            f"Top Numeric Correlations: {json.dumps(summary.get('top_correlations', [])[:4])}",
+            "Normalization Pipeline Steps (no oversampling/undersampling applied):",
+            steps_text,
+        ]
+        self._dataset_detail_viewer.setPlainText("\n".join(lines))

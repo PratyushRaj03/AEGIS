@@ -105,11 +105,11 @@ class SidebarNav(QFrame):
         footer_layout.setContentsMargins(14, 10, 14, 10)
         footer_layout.setSpacing(2)
 
-        phase_lbl = QLabel("PHASE 1 · SHELL ACTIVE")
+        phase_lbl = QLabel("PHASE 2 · TELEMETRY ACTIVE")
         phase_lbl.setStyleSheet(
             f"font-size: 10px; font-weight: 700; color: {COLORS['accent_emerald']};"
         )
-        ver_lbl = QLabel("v0.1.0 · Local Desktop Mode")
+        ver_lbl = QLabel("v0.2.0 · Local Desktop Mode")
         ver_lbl.setObjectName("MutedText")
         footer_layout.addWidget(phase_lbl)
         footer_layout.addWidget(ver_lbl)

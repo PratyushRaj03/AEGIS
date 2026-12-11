@@ -3,6 +3,7 @@ colorama==0.4.6
 iniconfig==2.3.1
 numpy==2.5.5
 packaging==26.4
+pandas==3.1.2
 pluggy==1.7.0
 pydantic==2.14.4
 pydantic-settings==2.16.4
@@ -15,9 +16,12 @@ PySide6_Essentials==6.12.1
 PySide6_Pdf==6.12.1.140
 PySide6_WebEngine==6.12.1.140
 pytest==9.2.0
+python-dateutil==4.0.0
 python-dotenv==1.2.4
 ruff==0.17.6
+scapy==2.8.0
 shiboken6==6.12.1
 SQLAlchemy==2.1.10
 typing-inspection==0.4.5
 typing_extensions==4.16.0
+tzdata==2026.6

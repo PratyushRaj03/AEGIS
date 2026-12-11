@@ -19,3 +19,15 @@ class InitializationError(AegisError):
 
 class ServiceError(AegisError):
     """Raised when an internal application service encounters an error."""
+
+
+class TelemetryError(AegisError):
+    """Raised when PCAP validation, ingestion, or flow extraction fails."""
+
+
+class DatasetError(AegisError):
+    """Raised when dataset import, inspection, or normalization fails."""
+
+
+class WorkerCancelledError(AegisError):
+    """Raised internally when a background worker job is cancelled by the user."""

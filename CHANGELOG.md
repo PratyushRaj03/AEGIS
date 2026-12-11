@@ -2,18 +2,24 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.2.0] - 2026-12-11 — Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
+
+### Added
+- Installed `scapy==2.8.0` and `pandas==3.1.2` (`python-dateutil==4.0.0`, `tzdata==2026.6`) and updated `requirements.txt`.
+- Extended core paths (`raw_datasets_dir`, `processed_datasets_dir`, `captures_dir`) and added `TelemetryError`, `DatasetError`, and `WorkerCancelledError`.
+- Extended SQLite schema (`SCHEMA_VERSION = "2.0.0-phase2"`) with `ProcessingJob`, `NetworkCapture`, `NetworkFlow`, `FlowFeature`, `TelemetryEvent`, `DatasetMetadata`, and `DatasetImport` models plus safe schema-upgrade checks and batched inserts (`BATCH_SIZE = 500`).
+- Implemented `CaptureAuthorizationPolicy` enforcing offline-first PCAP priority and disallowing automatic background or promiscuous live capture.
+- Implemented streaming `PcapIngestor` (`PcapReader`/`PcapNgReader`) with magic-header validation, malformed-packet resilience, SHA-256 hashing, progress callbacks, cancellation, and strict exclusion of packet payloads.
+- Implemented `BidirectionalFlowExtractor` with canonical 5-tuple keys, forward/reverse counts & bytes, TCP flag counters, Welford packet-size and IAT statistics, idle/active timeouts, and bounded `max_active_flows`.
+- Implemented cybersecurity dataset catalog (`CICIDS2017`, `UNSW-NB15`), `DatasetInspector` (missing, `+/-inf`, duplicates, class imbalance, correlations), and `DatasetNormalizer` keeping raw and processed CSVs strictly separated.
+- Implemented `StandardFlowFeatures` (`aegis.flow.v1`) and mapping adapters separating raw features, normalized features, metadata, and ground-truth labels.
+- Implemented `TelemetryService`, `DatasetService`, and `QThread`-based `PcapImportWorker`, `DatasetImportWorker`, and `WorkerCoordinator`.
+- Implemented full `NetworkMonitorPage` with Traffic Overview cards, 4 `PyQtGraph` charts, searchable/sortable Flow Explorer with metadata inspector, PCAP/CSV background import controls, and Dataset/Job Explorer.
+- Enhanced `SystemLogsPage` with search, timestamp prefix/preset filtering, level filter, auto-refresh toggle, and non-destructive `Clear Display`.
+- Added 12 automated Phase 2 tests (22 total tests passing) and verified live GUI ingestion and charting.
+
 ## [0.1.0] - 2026-12-10 — Phase 1: Project Foundation & Desktop Shell
 
 ### Added
 - Initialized Git repository on `main` and created public GitHub repository `PratyushRaj03/AEGIS`.
-- Added `.gitignore`, `.env.example`, `pyproject.toml`, and pinned `requirements.txt`.
-- Implemented core path resolution (`app/core/paths.py`), domain exceptions (`app/core/exceptions.py`), and application lifecycle bootstrap (`app/core/application.py`).
-- Implemented Pydantic settings validation (`app/config/settings.py`) with `safe_summary()` redaction.
-- Implemented rotating file logging (`app/config/logging_config.py`) with `SensitiveDataFilter` redacting credentials, API keys, and tokens.
-- Implemented SQLite persistence via SQLAlchemy 2.0 (`app/database/database.py`, `app/database/models/metadata.py`) storing `app_metadata` and `system_events` with explicit `is_demo` provenance.
-- Implemented `SystemStatusService` (`app/services/system_status.py`) decoupling diagnostics and the 10-module navigation registry from Qt widgets.
-- Implemented dark workstation QSS theme (`app/ui/themes/dark_theme.py`) and inline high-DPI SVG icon renderer (`app/ui/resources/icons.py`).
-- Implemented reusable desktop components: `SidebarNav`, `TopHeader`, `MetricCard`, `SectionPanel`, `StatusBadge`, and `EmptyStateWidget`.
-- Implemented `MainWindow` shell and 10 navigable views: `CommandCenterPage`, `SystemLogsPage`, `SettingsPage`, `AboutDialog`, and `ModulePlaceholderPage` for planned intelligence modules.
-- Added automated Pytest suite (`tests/test_config.py`, `tests/test_database.py`, `tests/test_application.py`) with 10 passing tests and clean Ruff checks.
-- Created project documentation suite (`README.md`, `CHANGELOG.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/DEVELOPMENT_GUIDE.md`, `docs/PROJECT_LOG.md`, `docs/PHASE_LOG.md`).
+- Implemented Pydantic settings, rotating redacted logger, SQLite baseline (`AppMetadata`, `SystemEventRecord`), dark workstation QSS theme, `MainWindow` with 10-module navigation, and Phase 1 tests/docs.

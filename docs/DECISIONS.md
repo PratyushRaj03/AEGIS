@@ -4,26 +4,34 @@ This document records major technical choices made during AEGIS development and 
 
 ---
 
-## ADR-001: Native PySide6 Desktop UI over Web / Electron Frameworks
-- **Decision:** Build AEGIS strictly as a native desktop application using Python and PySide6 (`6.12.1`) with the Qt Fusion style and a custom dark QSS theme.
-- **Reasoning:** AEGIS is a local-first cybersecurity workstation, not a SaaS dashboard. PySide6 provides direct native OS integration, low memory overhead compared to Chromium/Electron, clean threading/signal-slot primitives for future packet/ML workers, and zero web-server exposure on the user's workstation by default.
+## Phase 1 Decisions
+- **ADR-001:** Native PySide6 Desktop UI over Web/Electron frameworks for local security and low overhead.
+- **ADR-002:** Inline SVG vector iconography via `QtSvg` for DPI-independent rendering without binary icon packs.
+- **ADR-003:** Pydantic settings validation (`AppSettings`) + `SensitiveDataFilter` redaction in rotating logs.
+- **ADR-004:** SQLite with WAL mode (`PRAGMA journal_mode=WAL`) and SQLAlchemy 2.0 ORM.
+- **ADR-005:** Explicit `is_demo` provenance tracking separating live local diagnostics from future placeholders.
+- **ADR-006:** Incremental dependency installation per phase.
 
-## ADR-002: Inline SVG Vector Iconography via `QtSvg`
-- **Decision:** Generate monochrome and dual-tone icons programmatically from inline SVG strings via `QSvgRenderer` (`app/ui/resources/icons.py`) with 2x high-DPI scaling.
-- **Reasoning:** Avoids committing binary icon packs or relying on inconsistent OS icon themes across Windows/Linux, while guaranteeing sharp rendering at any DPI scaling factor and dynamic color tinting for active vs inactive sidebar states.
+---
 
-## ADR-003: Pydantic Settings + Secret Redaction in Rotating Logs
-- **Decision:** Use `pydantic-settings` (`AppSettings`) with `AEGIS_` env prefix, paired with `SensitiveDataFilter` in `app/config/logging_config.py`.
-- **Reasoning:** Guarantees type-checked startup configuration, clean `.env` overrides, and defense-in-depth against accidentally writing API keys, GitHub tokens, or passwords into `logs/aegis.log`.
+## Phase 2 Decisions
 
-## ADR-004: SQLite with WAL Mode & SQLAlchemy 2.0 ORM
-- **Decision:** Use local SQLite (`data/aegis.db`) managed by SQLAlchemy 2.0 with `PRAGMA journal_mode=WAL` and `PRAGMA foreign_keys=ON`.
-- **Reasoning:** SQLite requires zero external database services, supports concurrent reads while background workers write (essential for Phase 2+ telemetry and Phase 5 agent traces), and SQLAlchemy 2.0 provides typed ORM models and clean future migration paths.
+## ADR-007: Streaming Scapy Readers (`PcapReader`/`PcapNgReader`) & Header-Only Extraction
+- **Decision:** Parse offline `.pcap` and `.pcapng` files using Scapy `2.8.0` streaming readers (`PcapReader` / `PcapNgReader`) and extract only L3/L4 header metadata into `PacketMetadata`.
+- **Reasoning:** Avoids loading large captures into memory (`rdpcap`), works natively in Python 3.13 without requiring external Npcap/WinPcap drivers for offline analysis, and enforces privacy by never storing or exposing packet payloads.
 
-## ADR-005: Explicit `is_demo` Provenance Tracking
-- **Decision:** Tag every `SubsystemIndicator` and `SystemEventRecord` with an explicit `is_demo` flag and clearly mark inactive modules with `PLANNED` / `DEMO` badges.
-- **Reasoning:** Cybersecurity tools must never mislead operators with fabricated alerts or fake network activity. Distinguishing live local diagnostics from Phase 2+ placeholders establishes trust from Phase 1 onward.
+## ADR-008: Aggregated Flow & Time-Bucket Persistence Instead of Per-Packet Database Rows
+- **Decision:** Persist aggregated bidirectional `NetworkFlow` records and 1-second `TelemetryEvent` buckets in batched SQLAlchemy transactions (`BATCH_SIZE = 500`), rather than inserting one SQLite row per packet.
+- **Reasoning:** Storing every packet in SQLite creates severe I/O bottlenecks on multi-hundred-megabyte captures. Aggregated flows and time buckets keep database size compact and enable sub-100ms `PyQtGraph` chart queries.
 
-## ADR-006: Minimal Phase 1 Dependency Footprint
-- **Decision:** Install only foundation packages (`PySide6`, `pyqtgraph`, `SQLAlchemy`, `pydantic`, `pydantic-settings`, `python-dotenv`, `pytest`, `ruff`) in Phase 1, deferring `torch`, `scikit-learn`, `langgraph`, `langchain`, `ollama`, `fastapi`, `pandas`, and `scapy` to their respective implementation phases.
-- **Reasoning:** Keeps installation fast, reduces surface area during shell stabilization, and avoids carrying unused multi-gigabyte ML dependencies before Phase 2–3.
+## ADR-009: Separate Raw vs. Processed Datasets and Defer Imbalance Resampling
+- **Decision:** Keep user-imported CSVs untouched in `data/raw_datasets/`, write normalized outputs to `data/processed_datasets/`, and inspect/flag class imbalance without applying oversampling or undersampling.
+- **Reasoning:** Preserves raw evidence integrity, documents every preprocessing step reproducibly, and defers resampling strategy decisions (e.g., SMOTE vs class weights) to Phase 3 model training to avoid data leakage.
+
+## ADR-010: Four-Part `FlowFeatureEnvelope` Separation (`aegis.flow.v1`)
+- **Decision:** Store `raw_features`, `normalized_features` (`StandardFlowFeatures`), `metadata`, and `ground_truth_label` as separate fields in `FlowFeatureEnvelope` and `flow_features`, keeping unmapped fields as `None`.
+- **Reasoning:** Harmonizes heterogeneous schemas (`pcap_flow`, `cicids2017`, `unsw_nb15`, `custom_csv`) for future ML models while preventing ground-truth labels from leaking into model input vectors and avoiding fabricated values for missing attributes.
+
+## ADR-011: `QObject` `WorkerCoordinator` Managing Dedicated `QThread` Workers
+- **Decision:** Execute PCAP and CSV pipelines via `BaseIngestionWorker(QObject)` moved to `QThread` instances managed by a `QObject`-based `WorkerCoordinator` parented to `MainWindow`.
+- **Reasoning:** Keeps the PySide6 UI responsive with real-time progress and cooperative cancellation (`threading.Event`), while ensuring thread cleanup (`thread.finished -> deleteLater`) executes safely on the main GUI thread and cancels cleanly on window close.
