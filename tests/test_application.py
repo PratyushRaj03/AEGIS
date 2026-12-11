@@ -6,6 +6,7 @@ from app.core.application import ApplicationContext
 from app.ui.main_window import MainWindow
 from app.ui.pages.command_center import CommandCenterPage
 from app.ui.pages.module_placeholder import ModulePlaceholderPage
+from app.ui.pages.network_monitor_page import NetworkMonitorPage
 from app.ui.pages.settings_page import SettingsPage
 from app.ui.pages.system_logs_page import SystemLogsPage
 
@@ -53,6 +54,8 @@ def test_main_window_navigation_all_ten_modules(
             current_widget = window.stack.currentWidget()
             if key == "command_center":
                 assert isinstance(current_widget, CommandCenterPage)
+            elif key == "network_monitor":
+                assert isinstance(current_widget, NetworkMonitorPage)
             elif key == "system_logs":
                 assert isinstance(current_widget, SystemLogsPage)
             elif key == "settings":

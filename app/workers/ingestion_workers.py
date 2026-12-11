@@ -97,28 +97,29 @@ class DatasetImportWorker(BaseIngestionWorker):
             self.finished.emit()
 
 
-class WorkerCoordinator:
+class WorkerCoordinator(QObject):
     """Manages active QThread workers and guarantees safe cancellation on shutdown."""
 
-    def __init__(self) -> None:
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
         self._active: list[tuple[QThread, BaseIngestionWorker]] = []
 
     def start_worker(self, worker: BaseIngestionWorker) -> QThread:
-        """Move worker to a new QThread, wire cleanup, and start execution."""
-        thread = QThread()
+        """Move worker to a new QThread, wire cleanup on the main thread, and start."""
+        thread = QThread(self)
         worker.moveToThread(thread)
         pair = (thread, worker)
         self._active.append(pair)
 
-        def _cleanup() -> None:
+        def _on_thread_finished() -> None:
             if pair in self._active:
                 self._active.remove(pair)
-            thread.quit()
+            worker.deleteLater()
+            thread.deleteLater()
 
         thread.started.connect(worker.run)
-        worker.finished.connect(_cleanup)
-        worker.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
+        worker.finished.connect(thread.quit)
+        thread.finished.connect(_on_thread_finished)
         thread.start()
         return thread
 

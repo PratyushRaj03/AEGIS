@@ -37,7 +37,7 @@ class MainWindow(QMainWindow):
     def __init__(self, context: ApplicationContext, parent=None) -> None:
         super().__init__(parent)
         self._context = context
-        self.worker_coordinator = WorkerCoordinator()
+        self.worker_coordinator = WorkerCoordinator(self)
         self._modules: tuple[ModuleDescriptor, ...] = context.status_service.list_modules()
         self._modules_by_key: dict[str, ModuleDescriptor] = {m.key: m for m in self._modules}
         self._pages: dict[str, BasePage] = {}
