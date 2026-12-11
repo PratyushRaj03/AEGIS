@@ -31,8 +31,10 @@ class AppSettings(BaseSettings):
         min_length=1,
         max_length=128,
     )
-    app_version: str = Field(default="0.1.0", min_length=1, max_length=32)
-    phase_label: str = Field(default="Phase 1 — Foundation Shell", min_length=1, max_length=64)
+    app_version: str = Field(default="0.2.0", min_length=1, max_length=32)
+    phase_label: str = Field(
+        default="Phase 2 — Telemetry & Datasets", min_length=1, max_length=64
+    )
     environment: EnvironmentName = "development"
     debug: bool = False
     log_level: LogLevel = "INFO"
