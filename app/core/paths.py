@@ -21,6 +21,9 @@ class AppPaths:
 
     root_dir: Path
     data_dir: Path
+    raw_datasets_dir: Path
+    processed_datasets_dir: Path
+    captures_dir: Path
     logs_dir: Path
     assets_dir: Path
     database_file: Path
@@ -37,9 +40,13 @@ class AppPaths:
         if not db_candidate.is_absolute():
             db_candidate = (resolved_root / db_candidate).resolve()
 
+        data_dir = resolved_root / "data"
         return cls(
             root_dir=resolved_root,
-            data_dir=resolved_root / "data",
+            data_dir=data_dir,
+            raw_datasets_dir=data_dir / "raw_datasets",
+            processed_datasets_dir=data_dir / "processed_datasets",
+            captures_dir=data_dir / "captures",
             logs_dir=resolved_root / "logs",
             assets_dir=resolved_root / "assets",
             database_file=db_candidate,
@@ -48,5 +55,8 @@ class AppPaths:
     def ensure_directories(self) -> None:
         """Create required writable runtime directories if they do not exist."""
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.raw_datasets_dir.mkdir(parents=True, exist_ok=True)
+        self.processed_datasets_dir.mkdir(parents=True, exist_ok=True)
+        self.captures_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.database_file.parent.mkdir(parents=True, exist_ok=True)
