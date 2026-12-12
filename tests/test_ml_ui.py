@@ -142,3 +142,67 @@ def test_ml_training_worker_cancellation(
     assert outcome["cancelled"] is True
     exps = isolated_context.ml_service.list_experiments()
     assert any(e.status == "cancelled" for e in exps)
+
+
+def test_model_laboratory_cross_dataset_audit_tab_workflow(
+    qapp,
+    isolated_context: ApplicationContext,
+    tmp_path: Path,
+) -> None:
+    """Verify Cross-Dataset Audit tab runs QThread evaluation and renders metrics & shift audit."""
+    df_src = make_synthetic_cicids_dataframe(24).copy()
+    df_src.loc[df_src["Label"] == "DDoS", "Label"] = "Bot"
+    df_ext = make_synthetic_cicids_dataframe(20).copy()
+
+    src_csv = tmp_path / "morning.csv"
+    ext_csv = tmp_path / "afternoon.csv"
+    df_src.to_csv(src_csv, index=False)
+    df_ext.to_csv(ext_csv, index=False)
+
+    imp_src = isolated_context.dataset_service.import_csv_dataset(
+        src_csv, dataset_key_hint="cicids2017"
+    )
+    imp_ext = isolated_context.dataset_service.import_csv_dataset(
+        ext_csv, dataset_key_hint="cicids2017"
+    )
+
+    window = MainWindow(isolated_context)
+    try:
+        assert window.navigate_to("model_laboratory") is True
+        lab = window.stack.currentWidget()
+        assert isinstance(lab, ModelLaboratoryPage)
+
+        loop = QEventLoop()
+        done_flag = {"ok": False}
+
+        def _on_done():
+            done_flag["ok"] = True
+            loop.quit()
+
+        lab.models_updated.connect(_on_done)
+        QTimer.singleShot(12000, loop.quit)
+        lab.start_cross_dataset_evaluation(
+            mode="train_and_evaluate",
+            source_import_id=imp_src["import_id"],
+            external_import_id=imp_ext["import_id"],
+            experiment_name="UI Cross Test A -> B",
+            config=TrainingConfig(
+                model_name="ui_cross_bin",
+                algorithm="random_forest",
+                n_estimators=15,
+                max_depth=6,
+                random_seed=42,
+            ),
+        )
+        loop.exec()
+        assert done_flag["ok"] is True
+
+        assert lab._cross_metrics_table.rowCount() >= 10
+        assert lab._cross_cm_table.rowCount() == 2
+        assert lab._cross_shift_table.rowCount() > 0
+        audit_txt = lab._cross_audit_viewer.toPlainText()
+        assert "External Refit: False" in audit_txt
+        assert "External Threshold Tuned: False" in audit_txt
+        assert "Transfer Limitations" in audit_txt
+    finally:
+        window.close()
