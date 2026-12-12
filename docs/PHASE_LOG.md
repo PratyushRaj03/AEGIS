@@ -16,6 +16,9 @@ Tracks phase completion status, verification results, commit history, and pendin
   - **Experiment A (`cross_eval_morning_binary_rf v1`, Morning `191,033` -> Afternoon DDoS `225,745`, threshold `0.425`):** In-domain test accuracy `0.9999`, macro F1 `0.9965` vs cross-dataset accuracy `0.432`, macro F1 `0.3017`, ROC-AUC `0.6054`, `BENIGN` FPR `0.002` (`191 FP`), `ATTACK` FNR `1.0` (`128,027 FN`, `0 TP`).
   - **Experiment B (`cross_eval_afternoon_binary_rf v1`, Afternoon DDoS `225,745` -> Morning `191,033`, threshold `0.375`):** In-domain test accuracy `0.9999`, macro F1 `0.9999` vs cross-dataset accuracy `0.9895` (skewed by `98.97%` BENIGN majority), macro F1 `0.4974`, ROC-AUC `0.7309`, PR-AUC `0.0395`, `BENIGN` FPR `0.0002` (`47 FP`), `ATTACK` FNR `1.0` (`1,966 FN`, `0 TP`).
   - Confirms single-attack supervised classifiers do not transfer blindly across unseen attack families (`Bot` vs `DDoS`) under severe prevalence and feature distribution shifts.
+- **Phase 3.5 ML Generalization Investigation & Improvement (2026-12-12):**
+  - Audited CICIDS2017 feature mapping (`docs/ML_GENERALIZATION_REPORT.md`), exposed `src_port`/`dst_port` dominance (`37.0%`/`20.2%` importance), probability distribution collapse (`BENIGN` vs `ATTACK`), and multi-strategy split discrepancies (`time_ordered` Morning attack recall `0.0000`).
+  - Evaluated port-agnostic feature selection (`port_agnostic_22`), train-only `RobustScaler`, regularized `RandomForest`/`ExtraTrees`/`HistGradientBoosting`, and `BENIGN`-only `IsolationForest`; persisted report `#1` in SQLite `ml_generalization_reports` (`3.2.0-phase3.5`) and `Generalization Analysis` UI tab (`44 passed`, `ruff check .` clean).
 
 ### Deliverables Completed
 - CPU-friendly ML stack (`scikit-learn==1.10.0`, `joblib==1.6.0`, `scipy==1.18.1`) pinned in `requirements.txt`
@@ -29,8 +32,8 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ### Verification & Tests Executed
 - `.\.venv\Scripts\ruff.exe check .` → **All checks passed!** (0 errors)
-- `.\.venv\Scripts\pytest.exe` → **39 passed** (22 Phase 1–2 tests + 17 ML unit/regression/cross-dataset/UI tests)
-- Real CICIDS2017 Cross-Dataset Audits (`data/aegis.db` imports `#1` & `#2`): verified both directions end-to-end (`cross_dataset_evaluations` #1 & #2) and `ModelLaboratoryPage` `Cross-Dataset Audit` tab rendering.
+- `.\.venv\Scripts\pytest.exe` → **44 passed** (22 Phase 1–2 tests + 22 ML/Cross-Dataset/Generalization/UI tests)
+- Real CICIDS2017 Cross-Dataset & Phase 3.5 Audits (`data/aegis.db` `cross_dataset_evaluations` #1–#2 & `ml_generalization_reports` #1): verified end-to-end metrics, confusion matrices, and `ModelLaboratoryPage` UI rendering.
 
 ### Phase 3 Commit History (Branch `feat/phase3-ml-detection`)
 | Hash | Commit Title |

@@ -63,3 +63,7 @@ This document records major technical choices made during AEGIS development and 
 ## ADR-017: Opt-In Binary Attack Mapping & Frozen-Pipeline Cross-Dataset Audit
 - **Decision:** Isolate binary cross-dataset mapping (`BENIGN -> BENIGN`, `Bot -> ATTACK`, `DDoS -> ATTACK`) behind explicit `label_mapping_mode="binary_attack"` and `evaluate_model_cross_dataset()`, persisting results in `cross_dataset_evaluations` separately from existing model artifacts and strictly blocking `preprocessor.fit()` or threshold tuning on external data.
 - **Reasoning:** Preserves original multiclass/specific labels in existing experiments, prevents external evaluation data from leaking into preprocessing or operating thresholds, and exposes cross-attack-family degradation honestly via Macro F1, FPR/FNR, and KS distribution-shift telemetry.
+
+## ADR-018: Port-Agnostic 22-Feature Subset (`port_agnostic_22`) & Multi-Strategy Split Auditing
+- **Decision:** Provide opt-in `port_agnostic_22` feature selection (excluding raw `src_port`/`dst_port`), train-only `RobustScaler`, timestamp-sorted `time_ordered` splitting, and persisted `GeneralizationReportRecord` comparisons rather than masking single-attack transfer failures.
+- **Reasoning:** Empirical Phase 3.5 forensics proved baseline trees relied heavily (`20.2%`–`37.0%`) on capture-specific ports (`8080`, `80`) and endpoint overlap inflated stratified accuracy, while cross-attack generalization remained limited even after regularization — making multi-strategy auditing essential before model deployment.

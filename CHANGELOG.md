@@ -2,6 +2,15 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.3.5] - 2026-12-12 — Phase 3.5: ML Generalization Investigation & Improvement
+
+### Added
+- **Port-Agnostic Feature Selection & Robust Scaling (`app/ml/feature_pipeline.py`, `app/ml/trainer.py`):** Added `PORT_AGNOSTIC_NUMERIC_FEATURES` / `PORT_AGNOSTIC_FEATURE_COLUMNS` (22 features excluding dataset-shortcut `src_port`/`dst_port`), `feature_set` (`all_24` vs `port_agnostic_22`), `scaler_type` (`none`, `standard`, `robust` via train-only `RobustScaler`), and regularization (`min_samples_leaf`, `l2_regularization`) in `TrainingConfig`.
+- **Timestamp-Aware Chronological Splitting (`app/ml/splitting.py`, `app/ml/trainer.py`):** Updated `LeakageSafeSplitter.split()` to accept capture `Timestamp` series cleanly (outside `X`) and sort chronologically when `strategy="time_ordered"`.
+- **Reproducible Generalization & Split Audit Engine (`app/ml/generalization.py`, `app/database/models/ml.py`, `app/database/database.py`, `app/services/ml_service.py`, `app/workers/ml_workers.py`):** Added `run_split_strategy_audit()`, `inspect_probability_and_feature_dominance()`, `run_generalization_benchmark_suite()`, `GeneralizationReportRecord` (`SCHEMA_VERSION = "3.2.0-phase3.5"`), and `GeneralizationAuditWorker`.
+- **Model Laboratory Generalization Analysis Tab & Report (`app/ui/pages/model_laboratory_page.py`, `docs/ML_GENERALIZATION_REPORT.md`):** Added 6th tab (`Generalization Analysis`) comparing baseline vs updated candidates, split strategies, port-shortcut dominance & KS shifts, probability quantiles, and transparent empirical findings on CICIDS2017 Morning & Afternoon DDoS.
+- **Tests (`tests/test_generalization.py`, `tests/test_ml_ui.py`):** Added 5 unit and UI tests verifying port-agnostic selection + `RobustScaler`, chronological sorting, split audits, dominance diagnostics, benchmark execution, and Qt UI integration (44 total passing tests).
+
 ## [0.3.2] - 2026-12-12 — Phase 3 Cross-Dataset Generalization Audit
 
 ### Added
