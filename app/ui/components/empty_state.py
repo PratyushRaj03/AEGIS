@@ -41,5 +41,5 @@ class EmptyStateWidget(QFrame):
         desc_lbl.setObjectName("MutedText")
         desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         desc_lbl.setWordWrap(True)
-        desc_lbl.setMinimumHeight(44)
+        desc_lbl.setMinimumHeight(68)
         layout.addWidget(desc_lbl)
