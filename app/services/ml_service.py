@@ -13,7 +13,8 @@ from app.core.exceptions import MLError, ModelCompatibilityError, WorkerCancelle
 from app.core.paths import AppPaths
 from app.database.database import DatabaseManager
 from app.datasets.inspector import load_csv_dataframe
-from app.ml.feature_pipeline import extract_features_from_network_flows
+from app.ml.cross_dataset import evaluate_model_cross_dataset
+from app.ml.feature_pipeline import extract_features_from_network_flows, prepare_dataset_frame
 from app.ml.registry import ModelRegistry, predict_with_bundle
 from app.ml.trainer import TrainingConfig, train_ml_pipeline
 from app.schemas.flow_schema import FLOW_SCHEMA_VERSION
@@ -54,6 +55,7 @@ class MLService:
         import_id: int,
         config: TrainingConfig,
         *,
+        set_active: bool = True,
         progress_callback: Callable[[int, str], None] | None = None,
         cancel_event: Event | None = None,
     ) -> dict[str, Any]:
@@ -175,7 +177,7 @@ class MLService:
                 feature_columns=result.feature_columns,
                 validation_status="validated",
                 summary_metrics=summary_metrics,
-                set_active=True,
+                set_active=set_active,
             )
 
             self._database.complete_ml_experiment(
@@ -373,3 +375,222 @@ class MLService:
             "evaluated_count": saved,
             "class_counts": class_counts,
         }
+
+    def list_cross_dataset_evaluations(self, limit: int = 50):
+        """Return cross-dataset evaluation audits ordered newest first."""
+        return self._database.list_cross_dataset_evaluations(limit=limit)
+
+    def get_cross_dataset_evaluation(self, evaluation_id: int):
+        """Fetch a persisted CrossDatasetEvaluation record by ID."""
+        return self._database.get_cross_dataset_evaluation(evaluation_id)
+
+    def evaluate_model_across_datasets(
+        self,
+        *,
+        source_model_id: int,
+        external_import_id: int,
+        experiment_name: str = "",
+        label_map: dict[str, str] | None = None,
+        progress_callback: Callable[[int, str], None] | None = None,
+        cancel_event: Event | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate an existing validated model on a separate unseen dataset without refitting."""
+        model = self._database.get_trained_model(source_model_id)
+        if model is None:
+            raise ModelCompatibilityError(f"Model #{source_model_id} does not exist.")
+
+        ext_imp = self._database.get_dataset_import(external_import_id)
+        if ext_imp is None:
+            raise MLError(f"External dataset import #{external_import_id} was not found.")
+
+        ext_path = Path(ext_imp.raw_file_path)
+        if not ext_path.exists():
+            raise MLError(f"External dataset file missing on disk: {ext_path}")
+
+        src_exp = self._database.get_ml_experiment(model.experiment_id)
+        src_import_id = src_exp.dataset_import_id if src_exp is not None else None
+        if src_import_id is not None and src_import_id == external_import_id:
+            raise MLError(
+                "Cross-dataset evaluation requires distinct source training and external "
+                "evaluation datasets."
+            )
+
+        src_imp = self._database.get_dataset_import(src_import_id) if src_import_id else None
+        source_name = (
+            f"{src_imp.file_name} ({src_imp.dataset_key})"
+            if src_imp is not None
+            else model.dataset_name
+        )
+        external_name = f"{ext_imp.file_name} ({ext_imp.dataset_key})"
+        eval_title = experiment_name.strip() or (
+            f"{model.model_name} {model.model_version}: {source_name} -> {ext_imp.file_name}"
+        )
+
+        record = self._database.create_cross_dataset_evaluation(
+            experiment_name=eval_title,
+            source_experiment_id=src_exp.id if src_exp else None,
+            source_model_id=model.id,
+            source_dataset_import_id=src_import_id,
+            external_dataset_import_id=ext_imp.id,
+            model_name=model.model_name,
+            model_version=model.model_version,
+            source_dataset_name=source_name,
+            external_dataset_name=external_name,
+            schema_version=model.schema_version,
+        )
+
+        try:
+            bundle = ModelRegistry.load_and_validate(
+                model.artifact_path,
+                expected_sha256=model.artifact_sha256,
+            )
+
+            in_domain_metrics = json.loads(src_exp.test_metrics_json or "{}") if src_exp else {}
+            train_dur = src_exp.train_duration_sec if src_exp else None
+
+            x_src_ref = None
+            y_src_ref = None
+            g_src_ref = None
+            if src_imp is not None and Path(src_imp.raw_file_path).exists():
+                if progress_callback:
+                    progress_callback(
+                        8, f"Loading source feature statistics ({src_imp.file_name})..."
+                    )
+                df_src = load_csv_dataframe(Path(src_imp.raw_file_path), cancel_event=cancel_event)
+                x_src_ref, y_src_ref, g_src_ref, _ = prepare_dataset_frame(
+                    df_src,
+                    dataset_key=src_imp.dataset_key,
+                    label_column=src_imp.label_column,
+                    require_labels=True,
+                    label_mapping_mode="binary_attack",
+                    binary_label_map=label_map,
+                    strict_label_map=False,
+                    cancel_event=cancel_event,
+                )
+
+            if progress_callback:
+                progress_callback(22, f"Loading unseen external capture ({ext_imp.file_name})...")
+            df_ext = load_csv_dataframe(ext_path, cancel_event=cancel_event)
+
+            report = evaluate_model_cross_dataset(
+                bundle,
+                df_ext,
+                external_dataset_key=ext_imp.dataset_key,
+                external_label_column=ext_imp.label_column,
+                source_dataset_name=source_name,
+                external_dataset_name=external_name,
+                in_domain_test_metrics=in_domain_metrics,
+                train_duration_sec=train_dur,
+                x_source_ref=x_src_ref,
+                y_source_ref=y_src_ref,
+                groups_source_ref=g_src_ref,
+                label_map=label_map,
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
+            )
+
+            self._database.complete_cross_dataset_evaluation(
+                record.id,
+                status="completed",
+                train_duration_sec=report["train_duration_sec"],
+                eval_duration_sec=report["eval_duration_sec"],
+                decision_threshold=report["decision_threshold"],
+                label_mapping=report["label_mapping"],
+                in_domain_metrics=report["in_domain_metrics"],
+                cross_metrics=report["cross_metrics"],
+                performance_delta=report["performance_delta"],
+                confusion_matrix=report["confusion_matrix"],
+                distribution_shift=report["distribution_shift"],
+                leakage_audit=report["leakage_audit"],
+                preprocessing_audit=report["preprocessing_audit"],
+                limitations=report["limitations"],
+            )
+            self._database.record_system_event(
+                level="INFO",
+                source="services.ml",
+                title=f"Cross-Dataset Audit Completed: {model.model_name} {model.model_version}",
+                detail=(
+                    f"{source_name} -> {external_name} | "
+                    f"acc={report['cross_metrics']['accuracy']} "
+                    f"f1_macro={report['cross_metrics']['f1_macro']} "
+                    f"fpr={report['cross_metrics']['benign_false_positive_rate']} "
+                    f"fnr={report['cross_metrics']['attack_false_negative_rate']}"
+                ),
+                is_demo=False,
+            )
+            if progress_callback:
+                progress_callback(100, f"Cross-dataset audit complete: {eval_title}")
+            return {"evaluation_id": record.id, "experiment_name": eval_title, **report}
+
+        except WorkerCancelledError as exc:
+            self._database.complete_cross_dataset_evaluation(
+                record.id, status="cancelled", error_message=str(exc)
+            )
+            raise
+        except Exception as exc:
+            self._database.complete_cross_dataset_evaluation(
+                record.id, status="failed", error_message=str(exc)
+            )
+            logger.error("Cross-dataset evaluation failed (%s): %s", eval_title, exc)
+            if isinstance(exc, (MLError, ModelCompatibilityError)):
+                raise
+            raise MLError(str(exc)) from exc
+
+    def run_binary_cross_dataset_experiment(
+        self,
+        *,
+        source_import_id: int,
+        external_import_id: int,
+        experiment_name: str = "",
+        config: TrainingConfig | None = None,
+        label_map: dict[str, str] | None = None,
+        progress_callback: Callable[[int, str], None] | None = None,
+        cancel_event: Event | None = None,
+    ) -> dict[str, Any]:
+        """Train a dedicated binary BENIGN/ATTACK model on source and test on unseen external."""
+        if source_import_id == external_import_id:
+            raise MLError(
+                "Source training dataset and external evaluation dataset must be distinct."
+            )
+        src_imp = self._database.get_dataset_import(source_import_id)
+        ext_imp = self._database.get_dataset_import(external_import_id)
+        if src_imp is None or ext_imp is None:
+            raise MLError("Source or external dataset import was not found.")
+
+        base_cfg = config or TrainingConfig(
+            model_name=f"cross_eval_src{source_import_id}_binary_rf",
+            algorithm="random_forest",
+            n_estimators=40,
+            max_depth=12,
+            random_seed=42,
+        )
+        binary_cfg = base_cfg.model_copy(
+            update={
+                "label_mapping_mode": "binary_attack",
+                "strict_label_map": True,
+            }
+        )
+
+        def _train_cb(pct: int, msg: str) -> None:
+            if progress_callback:
+                progress_callback(int(pct * 0.55), f"[Train] {msg}")
+
+        def _eval_cb(pct: int, msg: str) -> None:
+            if progress_callback:
+                progress_callback(55 + int(pct * 0.45), f"[Cross-Eval] {msg}")
+
+        train_summary = self.train_from_dataset_import(
+            source_import_id,
+            binary_cfg,
+            set_active=False,
+            progress_callback=_train_cb,
+            cancel_event=cancel_event,
+        )
+        return self.evaluate_model_across_datasets(
+            source_model_id=int(train_summary["model_id"]),
+            external_import_id=external_import_id,
+            experiment_name=experiment_name,
+            label_map=label_map,
+            progress_callback=_eval_cb,
+            cancel_event=cancel_event,
+        )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from threading import Event
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -223,6 +223,46 @@ def normalize_target_label(raw_label: Any) -> str | None:
     return text
 
 
+BINARY_ATTACK_LABEL_MAP: dict[str, str] = {
+    "BENIGN": "BENIGN",
+    "BOT": "ATTACK",
+    "DDOS": "ATTACK",
+    "ATTACK": "ATTACK",
+}
+
+DEFAULT_BINARY_MAPPING_SPEC: dict[str, str] = {
+    "BENIGN": "BENIGN",
+    "Bot": "ATTACK",
+    "DDoS": "ATTACK",
+}
+
+
+def map_binary_attack_label(
+    raw_label: Any,
+    *,
+    label_map: dict[str, str] | None = None,
+    strict: bool = True,
+) -> str | None:
+    """Map documented source labels into binary BENIGN/ATTACK without altering defaults."""
+    base = normalize_target_label(raw_label)
+    if base is None:
+        return None
+
+    lookup = {
+        k.strip().upper(): v.strip().upper()
+        for k, v in (label_map or BINARY_ATTACK_LABEL_MAP).items()
+    }
+    key = base.strip().upper()
+    if key in lookup:
+        return lookup[key]
+    if strict:
+        raise ModelCompatibilityError(
+            f"Unsupported class label '{base}' for binary cross-dataset mapping. "
+            f"Supported labels: {sorted((label_map or DEFAULT_BINARY_MAPPING_SPEC).keys())}."
+        )
+    return "ATTACK"
+
+
 def _map_row(
     row: dict[str, Any],
     dataset_key: str,
@@ -241,6 +281,9 @@ def prepare_dataset_frame(
     dataset_key: str,
     label_column: str | None = None,
     require_labels: bool = True,
+    label_mapping_mode: Literal["preserve", "binary_attack"] = "preserve",
+    binary_label_map: dict[str, str] | None = None,
+    strict_label_map: bool = False,
     cancel_event: Event | None = None,
 ) -> tuple[pd.DataFrame, pd.Series | None, pd.Series | None, dict[str, Any]]:
     """Map an imported dataset DataFrame into aegis.flow.v1 features + isolated targets."""
@@ -257,6 +300,7 @@ def prepare_dataset_frame(
 
     feature_rows: list[dict[str, Any]] = []
     labels: list[str | None] = []
+    original_labels: list[str | None] = []
     groups: list[str | None] = []
     mapped_col_counts: dict[str, int] = {col: 0 for col in ALL_FLOW_FEATURE_COLUMNS}
 
@@ -284,7 +328,15 @@ def prepare_dataset_frame(
         raw_lbl = env.ground_truth_label
         if raw_lbl is None and label_column and label_column in row:
             raw_lbl = row.get(label_column)
-        norm_lbl = normalize_target_label(raw_lbl)
+        orig_lbl = normalize_target_label(raw_lbl)
+        if label_mapping_mode == "binary_attack":
+            norm_lbl = map_binary_attack_label(
+                raw_lbl,
+                label_map=binary_label_map,
+                strict=strict_label_map,
+            )
+        else:
+            norm_lbl = orig_lbl
 
         if require_labels and norm_lbl is None:
             rows_rejected_invalid_label += 1
@@ -301,6 +353,7 @@ def prepare_dataset_frame(
                 mapped_col_counts[col] += 1
 
         labels.append(norm_lbl)
+        original_labels.append(orig_lbl)
 
         src_ip = env.metadata.src_ip
         dst_ip = env.metadata.dst_ip
@@ -328,11 +381,16 @@ def prepare_dataset_frame(
         y_series = None
 
     class_distribution: dict[str, int] = {}
+    original_class_distribution: dict[str, int] = {}
     valid_label_count = 0
     if y_series is not None:
         valid_labels = y_series.dropna().astype(str)
         valid_label_count = int(len(valid_labels))
         class_distribution = {str(k): int(v) for k, v in valid_labels.value_counts().items()}
+        orig_series = pd.Series(original_labels, dtype="object").dropna().astype(str)
+        original_class_distribution = {
+            str(k): int(v) for k, v in orig_series.value_counts().items()
+        }
 
     group_series: pd.Series | None = None
     if any(g is not None for g in groups):
@@ -355,6 +413,7 @@ def prepare_dataset_frame(
     preprocessing_audit: dict[str, Any] = {
         "schema_version": FLOW_SCHEMA_VERSION,
         "dataset_key": dataset_key,
+        "label_mapping_mode": label_mapping_mode,
         "original_rows": original_rows,
         "rows_retained": rows_retained,
         "rows_rejected": rows_rejected,
@@ -364,6 +423,7 @@ def prepare_dataset_frame(
         "zero_duration_flows": zero_duration_flows,
         "valid_label_count": valid_label_count,
         "class_distribution": class_distribution,
+        "original_class_distribution": original_class_distribution,
         "final_feature_count": len(ALL_FLOW_FEATURE_COLUMNS),
         **raw_quality,
         "post_map_missing_per_feature": post_map_missing_per_feature,

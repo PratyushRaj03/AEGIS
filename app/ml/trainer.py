@@ -78,6 +78,8 @@ class TrainingConfig(BaseModel):
     test_size: float = Field(default=0.20, ge=0.05, le=0.40)
     val_size: float = Field(default=0.15, ge=0.05, le=0.40)
     split_strategy: Literal["auto", "group_stratified", "stratified", "time_ordered"] = "auto"
+    label_mapping_mode: Literal["preserve", "binary_attack"] = "preserve"
+    strict_label_map: bool = False
     deduplicate_before_split: bool = True
     scale_numeric: bool = False
     use_class_weight_balanced: bool = True
@@ -181,6 +183,8 @@ def train_ml_pipeline(
         dataset_key=dataset_key,
         label_column=label_column,
         require_labels=is_supervised,
+        label_mapping_mode=config.label_mapping_mode,
+        strict_label_map=config.strict_label_map,
         cancel_event=cancel_event,
     )
     _check_cancel(cancel_event)
