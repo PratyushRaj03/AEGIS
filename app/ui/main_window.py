@@ -20,6 +20,7 @@ from app.ui.components.top_header import TopHeader
 from app.ui.dialogs.about_dialog import AboutDialog
 from app.ui.pages.base_page import BasePage
 from app.ui.pages.command_center import CommandCenterPage
+from app.ui.pages.model_laboratory_page import ModelLaboratoryPage
 from app.ui.pages.module_placeholder import ModulePlaceholderPage
 from app.ui.pages.network_monitor_page import NetworkMonitorPage
 from app.ui.pages.settings_page import SettingsPage
@@ -104,8 +105,16 @@ class MainWindow(QMainWindow):
                 self._context.telemetry_service,
                 self._context.dataset_service,
                 self.worker_coordinator,
+                ml_service=self._context.ml_service,
             )
             page.telemetry_updated.connect(self.refresh_status)
+            return page
+        if module.key == "model_laboratory":
+            page = ModelLaboratoryPage(
+                self._context.ml_service,
+                self.worker_coordinator,
+            )
+            page.models_updated.connect(self.refresh_status)
             return page
         if module.key == "system_logs":
             return SystemLogsPage(self._context.status_service)
