@@ -2,6 +2,17 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.3.6] - 2026-12-13 — Phase 3 Pre-Merge Security, Reliability & Release Audit
+
+### Security & Reliability Hardening
+- **Mandatory Artifact Integrity & Directory Containment (`app/ml/registry.py`, `app/core/paths.py`, `app/services/ml_service.py`, `app/services/dataset_service.py`):**
+  - Enforced `expected_sha256` verification (`require_sha256=True`) and `allowed_dir` containment (`data/models/`) in `ModelRegistry.load_and_validate()` **before** `joblib.load()` deserialization, preventing unverified pickle execution or path escapes.
+  - Added `sanitize_filename_stem()` and `ensure_within_directory()` for raw/processed dataset copies and stored CSV path resolution.
+- **CSV Formula Injection Neutralization (`app/datasets/normalizer.py`):** Added `_neutralize_csv_formulas()` across `object` and Pandas 3.1 `StringDtype` columns when exporting normalized CSVs, prefixing non-numeric cells starting with `=`, `+`, `@`, `\t`, `\r`, or non-numeric `-` with `'`.
+- **Crash-Safe Startup Recovery (`app/database/database.py`, `app/core/application.py`):** Added `DatabaseManager.recover_interrupted_runs()` inside `bootstrap_application()` to transition orphaned `"running"` `processing_jobs`, `ml_experiments`, and `cross_dataset_evaluations` rows cleanly to `"failed"` on restart.
+- **UI Posture Alignment (`app/ui/main_window.py`, `module_placeholder.py`, `settings_page.py`, `command_center.py`, `system_status.py`):** Removed stale `"Phase 1"` status copy across notifications, placeholders, settings, and command center views, aligning `threat_detection` accurately with Phase 4.
+- **Documentation & Tests (`docs/SECURITY.md`, `tests/test_security_reliability.py`):** Authored security architecture reference and added 5 regression tests covering unverified/out-of-dir/tampered `.joblib` rejection, formula neutralization, missing/corrupted CSV errors, Phase 1 -> `3.2.0-phase3.5` SQLite migration + crash recovery, and responsive 10-page UI rendering (`49` tests passing).
+
 ## [0.3.5] - 2026-12-12 — Phase 3.5: ML Generalization Investigation & Improvement
 
 ### Added

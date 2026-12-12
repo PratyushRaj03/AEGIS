@@ -43,6 +43,8 @@ Chronological engineering log of implemented features, modifications, and bug fi
 - **Sequential QThread Shutdown Synchronization (`app/workers/ingestion_workers.py`, `tests/test_ml_ui.py`, `tests/test_network_ui.py`):**
   - *Issue:* Running `test_ml_training_worker_cancellation` followed by `test_network_monitor_ui_pcap_and_csv_import_workflow` triggered a Qt `Fatal Python error: Aborted` because `loop.exec()` exited on `worker.finished` before `QThread` finished unwinding in C++.
   - *Fix:* Synchronized cancellation tests on `thread.finished` and added `QCoreApplication.processEvents()` inside `WorkerCoordinator.shutdown()`. Verified all 31 tests pass cleanly in sequence.
+- **Phase 3 Pre-Merge Security, Reliability & UI Audit (`app/ml/registry.py`, `app/core/paths.py`, `app/datasets/normalizer.py`, `app/database/database.py`, `app/core/application.py`):**
+  - Enforced `require_sha256=True` + `allowed_dir` (`data/models/`) before `joblib.load()`, added `ensure_within_directory()` / `sanitize_filename_stem()`, neutralized spreadsheet formula prefixes across Pandas 3.1 `StringDtype`/`object` CSV exports, added startup `recover_interrupted_runs()` crash recovery, aligned stale `"Phase 1"` UI copy, and added 5 security/reliability regression tests (`49` total passing).
 - **EmptyState Multi-Line Height (`app/ui/components/empty_state.py`):**
   - *Issue:* 4-line empty-state descriptions inside `ModelLaboratoryPage` clipped slightly at the bottom line.
   - *Fix:* Raised `desc_lbl.setMinimumHeight(68)`.

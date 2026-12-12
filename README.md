@@ -24,7 +24,7 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | :--- | :--- | :--- |
 | **Phase 1** | Repository initialization, core config/logging, SQLite metadata store, dark PySide6 workstation shell, 10-module navigation, unit & UI tests | **Complete** |
 | **Phase 2** | Streaming PCAP/PCAPNG ingestion (`Scapy`), bidirectional flow extraction, `CICIDS2017`/`UNSW-NB15` dataset framework (`Pandas`), `StandardFlowFeatures`, `PyQtGraph` Network Monitor, enhanced `System Logs` | **Complete & Merged (`main`)** |
-| **Phase 3** | CPU-friendly ML threat classification (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`), `IsolationForest` anomaly detection, leakage-safe splitting, SHA-256 model registry, `Model Laboratory` UI, and `Network Monitor` flow inference | **Complete (`feat/phase3-ml-detection`)** |
+| **Phase 3** | CPU-friendly ML threat classification (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`), `IsolationForest` anomaly detection, leakage-safe splitting, SHA-256 model registry, `Cross-Dataset Audit`, `Generalization Analysis` (Phase 3.5), `Model Laboratory` UI, and security/reliability audit | **Complete (`feat/phase3-ml-detection`, Ready for Review)** |
 | **Phase 4** | Investigation Lab timeline & entity correlation, local Threat Intelligence IOC enrichment | Planned |
 | **Phase 5** | Multi-agent `LangGraph` + `Ollama` orchestration, internal `FastAPI` AI bridge, automated Incident Reports | Planned |
 
@@ -135,6 +135,7 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 3 Complete (`v0.3.0`, branch `feat/phase3-ml-detection`, awaiting review)
+- **Active Phase:** Phase 3 + Phase 3.5 Complete & Audited (`v0.3.6`, schema `3.2.0-phase3.5`, branch `feat/phase3-ml-detection`, awaiting merge approval)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
-- **Next Step:** Review/merge `feat/phase3-ml-detection`, import real local datasets (`CICIDS2017` / `UNSW-NB15`), then authorize Phase 4 (`Investigation Lab` & `Threat Intelligence`).
+- **Security & ML Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Next Step:** Review and authorize merge of `feat/phase3-ml-detection` into `main`, then begin Phase 4 (`Investigation Lab` & `Threat Intelligence`).

@@ -33,7 +33,7 @@ Or via module execution:
 .\.venv\Scripts\python.exe -m app.main
 ```
 
-On startup, AEGIS creates `data/aegis.db` (SQLite), `data/raw_datasets/`, `data/processed_datasets/`, `data/captures/`, and `logs/aegis.log` automatically.
+On startup, AEGIS creates `data/aegis.db` (SQLite schema `3.2.0-phase3.5`), `data/raw_datasets/`, `data/processed_datasets/`, `data/captures/`, `data/models/`, `data/experiments/`, and `logs/aegis.log` automatically, and recovers any orphaned interrupted background runs safely.
 
 ---
 

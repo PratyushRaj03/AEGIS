@@ -19,6 +19,8 @@ Tracks phase completion status, verification results, commit history, and pendin
 - **Phase 3.5 ML Generalization Investigation & Improvement (2026-12-12):**
   - Audited CICIDS2017 feature mapping (`docs/ML_GENERALIZATION_REPORT.md`), exposed `src_port`/`dst_port` dominance (`37.0%`/`20.2%` importance), probability distribution collapse (`BENIGN` vs `ATTACK`), and multi-strategy split discrepancies (`time_ordered` Morning attack recall `0.0000`).
   - Evaluated port-agnostic feature selection (`port_agnostic_22`), train-only `RobustScaler`, regularized `RandomForest`/`ExtraTrees`/`HistGradientBoosting`, and `BENIGN`-only `IsolationForest`; persisted report `#1` in SQLite `ml_generalization_reports` (`3.2.0-phase3.5`) and `Generalization Analysis` UI tab (`44 passed`, `ruff check .` clean).
+- **Phase 3 Pre-Merge Security, Reliability & Release Audit (2026-12-13):**
+  - Hardened `ModelRegistry.load_and_validate()` (`require_sha256=True` + `allowed_dir` containment before `joblib.load()`), dataset path confinement (`ensure_within_directory`), Pandas 3.1 CSV formula neutralization (`_neutralize_csv_formulas`), startup `recover_interrupted_runs()` recovery, and UI phase copy consistency; published [SECURITY.md](SECURITY.md) (`49 passed`, `ruff check .` clean).
 
 ### Deliverables Completed
 - CPU-friendly ML stack (`scikit-learn==1.10.0`, `joblib==1.6.0`, `scipy==1.18.1`) pinned in `requirements.txt`
@@ -32,8 +34,8 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ### Verification & Tests Executed
 - `.\.venv\Scripts\ruff.exe check .` → **All checks passed!** (0 errors)
-- `.\.venv\Scripts\pytest.exe` → **44 passed** (22 Phase 1–2 tests + 22 ML/Cross-Dataset/Generalization/UI tests)
-- Real CICIDS2017 Cross-Dataset & Phase 3.5 Audits (`data/aegis.db` `cross_dataset_evaluations` #1–#2 & `ml_generalization_reports` #1): verified end-to-end metrics, confusion matrices, and `ModelLaboratoryPage` UI rendering.
+- `.\.venv\Scripts\pytest.exe` → **49 passed** (22 Phase 1–2 tests + 27 ML/Cross-Dataset/Generalization/Security/Migration/UI tests)
+- Real CICIDS2017 Cross-Dataset & Phase 3.5 Audits (`data/aegis.db` `cross_dataset_evaluations` #1–#2 & `ml_generalization_reports` #1) + Real Startup Recovery Check: verified end-to-end metrics, confusion matrices, SQLite schema upgrades (`3.2.0-phase3.5`), and `ModelLaboratoryPage` UI rendering.
 
 ### Phase 3 Commit History (Branch `feat/phase3-ml-detection`)
 | Hash | Commit Title |
