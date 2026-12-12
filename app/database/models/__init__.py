@@ -3,6 +3,7 @@
 from app.database.models.base import Base
 from app.database.models.dataset import DatasetImport, DatasetMetadata
 from app.database.models.metadata import AppMetadata, SystemEventRecord
+from app.database.models.ml import FlowPrediction, MLExperiment, TrainedModel
 from app.database.models.telemetry import (
     FlowFeature,
     NetworkCapture,
@@ -17,9 +18,12 @@ __all__ = [
     "DatasetImport",
     "DatasetMetadata",
     "FlowFeature",
+    "FlowPrediction",
+    "MLExperiment",
     "NetworkCapture",
     "NetworkFlow",
     "ProcessingJob",
     "SystemEventRecord",
     "TelemetryEvent",
+    "TrainedModel",
 ]

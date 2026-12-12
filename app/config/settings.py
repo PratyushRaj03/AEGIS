@@ -31,9 +31,9 @@ class AppSettings(BaseSettings):
         min_length=1,
         max_length=128,
     )
-    app_version: str = Field(default="0.2.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.3.0", min_length=1, max_length=32)
     phase_label: str = Field(
-        default="Phase 2 — Telemetry & Datasets", min_length=1, max_length=64
+        default="Phase 3 — ML Threat Detection", min_length=1, max_length=64
     )
     environment: EnvironmentName = "development"
     debug: bool = False

@@ -17,13 +17,15 @@ def resolve_project_root() -> Path:
 
 @dataclass(frozen=True, slots=True)
 class AppPaths:
-    """Centralized path registry for AEGIS data, logs, and static assets."""
+    """Centralized path registry for AEGIS data, logs, models, and static assets."""
 
     root_dir: Path
     data_dir: Path
     raw_datasets_dir: Path
     processed_datasets_dir: Path
     captures_dir: Path
+    models_dir: Path
+    experiments_dir: Path
     logs_dir: Path
     assets_dir: Path
     database_file: Path
@@ -47,6 +49,8 @@ class AppPaths:
             raw_datasets_dir=data_dir / "raw_datasets",
             processed_datasets_dir=data_dir / "processed_datasets",
             captures_dir=data_dir / "captures",
+            models_dir=data_dir / "models",
+            experiments_dir=data_dir / "experiments",
             logs_dir=resolved_root / "logs",
             assets_dir=resolved_root / "assets",
             database_file=db_candidate,
@@ -58,5 +62,7 @@ class AppPaths:
         self.raw_datasets_dir.mkdir(parents=True, exist_ok=True)
         self.processed_datasets_dir.mkdir(parents=True, exist_ok=True)
         self.captures_dir.mkdir(parents=True, exist_ok=True)
+        self.models_dir.mkdir(parents=True, exist_ok=True)
+        self.experiments_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.database_file.parent.mkdir(parents=True, exist_ok=True)
