@@ -72,6 +72,8 @@ AEGIS is a layered, local-first native desktop cybersecurity workstation designe
 
 ### Feature Schema & Preprocessing (`app/ml/feature_pipeline.py`)
 - Models strictly consume the **24 canonical attributes** of `aegis.flow.v1` (`protocol` categorical + 23 numeric flow duration, directional packet/byte, packet-size, IAT, and TCP-flag features).
+- Non-negative sanitization in `app/schemas/flow_schema.py` converts invalid negative sentinels (such as CICFlowMeter `Flow Duration = -1` / `Flow Packets/s = -2000000.0`), `+/-inf`, and undefined rates on zero-duration flows into `None` (`NaN`) before Pydantic validation, preserving genuine zeros while keeping `StandardFlowFeatures` (`ge=0`) strict.
+- `prepare_dataset_frame()` runs `_audit_raw_feature_quality()` and per-row mapping/label validation, emitting a `preprocessing_audit` (raw/retained/rejected counts, rejection reasons, per-feature missing/infinite/invalid counts, zero-duration count, valid label count, class distribution) stored in `ml_experiments.preprocessing_config_json`.
 - `assert_no_forbidden_features()` rejects target labels (`Label`, `attack_cat`, `aegis_normalized_label`), IP addresses (`src_ip`, `dst_ip`), IDs, timestamps, or file metadata from entering `X`.
 - `build_sklearn_preprocessor()` uses `SimpleImputer(strategy="median", keep_empty_features=True)` (plus optional `StandardScaler`) for numeric features and `OneHotEncoder(handle_unknown="ignore")` for `protocol`, **fitted exclusively on `X_train`**.
 

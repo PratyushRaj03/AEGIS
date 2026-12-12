@@ -9,7 +9,9 @@ Tracks phase completion status, verification results, commit history, and pendin
 - **Status:** **COMPLETE** (on feature branch `feat/phase3-ml-detection`, awaiting review before merge)
 - **Completion Date:** 2026-12-12
 - **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase3-ml-detection`)
-- **Dataset Availability Note:** Local `data/raw_datasets/`, `data/processed_datasets/`, and `data/aegis.db` (`dataset_imports`) currently contain **0** real public benchmark CSVs (`CICIDS2017` / `UNSW-NB15`). Therefore, no real-world model claim is made; all automated tests and preview captures used deterministic synthetic fixtures solely to verify pipeline correctness.
+- **Real CICIDS2017 Pipeline Fix & Validation (2026-12-12):**
+  - Resolved CICFlowMeter negative sentinel (`Flow Duration = -1` -> `Flow Packets/s = -2000000.0`) and zero-duration `inf`/`NaN` validation failure without weakening `StandardFlowFeatures` validators (`app/schemas/flow_schema.py`, `app/ml/feature_pipeline.py`).
+  - Verified full preprocessing audit (`original=191033`, `retained=191033`, `rejected=0`, `zero_duration_flows=122`, `missing bytes_per_sec=28`, `infinite packets_per_sec=122`, `infinite bytes_per_sec=94`, negative sentinels on `duration_sec`/`packets_per_sec`/`bytes_per_sec`/`iat_min`/`iat_max`/`iat_mean`) and trained CPU-friendly `cicids2017_morning_rf v1` (`RandomForestClassifier`, `n_estimators=40`, `max_depth=12`, `group_stratified` split, `cross_split_feature_overlap=0`) with held-out test metrics (`sample_count=37913`, `accuracy=0.9999`, `f1_weighted=0.9999`, `f1_macro=0.9965`, `roc_auc=0.9981`, `pr_auc=0.9894`, `val_threshold=0.425`) and SHA-256 model reload verification.
 
 ### Deliverables Completed
 - CPU-friendly ML stack (`scikit-learn==1.10.0`, `joblib==1.6.0`, `scipy==1.18.1`) pinned in `requirements.txt`
@@ -23,9 +25,8 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ### Verification & Tests Executed
 - `.\.venv\Scripts\ruff.exe check .` → **All checks passed!** (0 errors)
-- `.\.venv\Scripts\pytest.exe` → **31 passed in 4.93s** (22 Phase 1–2 tests + 9 ML pipeline unit tests + 2 ML UI/worker integration tests)
-- Real project startup check (`data/aegis.db`): `REAL_STARTUP_OK 0 10 0 0` (verified honest empty states when 0 datasets/models exist locally)
-- Isolated synthetic preview run: trained `ui_preview_rf`, evaluated PCAP flow via `NetworkMonitorPage`, and visually verified `ModelLaboratoryPage` & `CommandCenterPage` screenshots
+- `.\.venv\Scripts\pytest.exe` → **33 passed** (22 Phase 1–2 tests + 11 ML unit/UI/regression tests)
+- Real CICIDS2017 Morning run (`data/aegis.db` import `#2`, 191,033 rows): trained `cicids2017_morning_rf v1`, persisted preprocessing & leakage audits in SQLite, verified SHA-256 reload and Model Laboratory audit rendering.
 
 ### Phase 3 Commit History (Branch `feat/phase3-ml-detection`)
 | Hash | Commit Title |
@@ -38,6 +39,7 @@ Tracks phase completion status, verification results, commit history, and pendin
 | `b045dcc` | `feat(ui): implement Model Laboratory workstation and Network Monitor ML inference` |
 | `d2d413a` | `test(ml): add Phase 3 ML pipeline, worker, and Model Laboratory UI tests` |
 | `4f978d5` | `fix(ui): expand EmptyState description height and update Phase 3 UI previews` |
+| `bef632b` | `fix(ml): sanitize CICIDS2017 negative sentinels and add preprocessing audit` |
 
 *(Final Phase 3 documentation commit appended immediately after this log entry; see `git log`.)*
 

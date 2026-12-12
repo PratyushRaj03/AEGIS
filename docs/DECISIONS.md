@@ -55,3 +55,7 @@ This document records major technical choices made during AEGIS development and 
 ## ADR-015: Separate Anomaly Scores from Attack Probabilities & SHA-256 Model Bundles
 - **Decision:** Persist `anomaly_score` separately from `confidence_or_probability` in `FlowPrediction`, and validate `.joblib` artifacts via SHA-256 checksum + `aegis.flow.v1` schema checks (`ModelRegistry`).
 - **Reasoning:** Prevents `IsolationForest` outlier scores from being misinterpreted as calibrated attack probabilities and ensures incompatible or tampered artifacts fail cleanly before inference.
+
+## ADR-016: Map CICFlowMeter Negative Sentinels & Undefined Zero-Duration Rates to `NaN` for Train-Only Imputation
+- **Decision:** Keep Pydantic `ge=0`/`ge=0.0` constraints intact on `StandardFlowFeatures`, and coerce upstream negative sentinel values (e.g., `Flow Duration = -1`, `Flow Packets/s = -2000000.0`, negative `Flow IAT`) as well as `+/-inf`/undefined rates on zero-duration flows to `None` (`NaN`) with full per-feature audit logging rather than weakening schema bounds or dropping valid flows silently.
+- **Reasoning:** Preserves genuine zeros (`duration_sec == 0.0`), prevents dataset-specific bug artifacts from breaking validation or skewing models with impossible `-2e6` rates, and guarantees imputation uses training-split medians only via `SimpleImputer` in `build_sklearn_preprocessor()`.

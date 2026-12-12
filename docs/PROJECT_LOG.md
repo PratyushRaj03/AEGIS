@@ -25,7 +25,11 @@ Chronological engineering log of implemented features, modifications, and bug fi
    - Built `MLService` and `QThread` workers (`MLTrainingWorker`, `MLInferenceWorker`).
    - Built 4-tab `ModelLaboratoryPage` (`Model Overview`, `Training Workspace`, `Evaluation Workspace`, `Model Registry`) and wired `Evaluate Flows (ML)` into `NetworkMonitorPage`.
 
-### Modifications & Bug Fixes
+### Modifications & Bug Fixes (2026-12-12 — CICIDS2017 Sentinel Fix & Preprocessing Audit)
+- **CICFlowMeter `-2000000.0` `packets_per_sec` Validation Error (`app/schemas/flow_schema.py`, `app/ml/feature_pipeline.py`):**
+  - *Root Cause:* Real `Friday-WorkingHours-Morning.pcap_ISCX.csv` (191,033 rows) contained 9 negative-duration CICFlowMeter flows (`Flow Duration = -1` µs or `-12` µs), producing negative rate sentinels (`Flow Packets/s = -2000000.0` x8 and `-166666.6667` x1; `Flow Bytes/s = -12000000.0` x7 and `-1000000.0` x1), plus 122 zero-duration flows (`inf`/`NaN` rates) and 225 negative `Flow IAT Min` entries. `_safe_float()` passed finite negative values directly into `StandardFlowFeatures(ge=0.0)`, failing Pydantic validation.
+  - *Fix:* Enforced non-negative sanitization (`_safe_non_negative_float`, `_safe_non_negative_int`, `_safe_port`) and explicit `None` (`NaN`) mapping for negative sentinels and undefined zero-duration rates (`duration_sec <= 0.0`) while keeping `StandardFlowFeatures` (`ge=0`) intact so missing/undefined values are imputed exclusively on `X_train`.
+  - *Audit & UI:* Added `preprocessing_audit` reporting (`original_rows`, `rows_retained`, `rows_rejected`, per-feature missing/infinite/invalid counts, `zero_duration_flows`, `valid_label_count`, `class_distribution`, `final_feature_count=24`, `schema_version=aegis.flow.v1`), surfaced in `ModelLaboratoryPage`, and verified real training (`cicids2017_morning_rf v1`) + SHA-256 reload on `Friday-WorkingHours-Morning.pcap_ISCX.csv`.
 - **Sequential QThread Shutdown Synchronization (`app/workers/ingestion_workers.py`, `tests/test_ml_ui.py`, `tests/test_network_ui.py`):**
   - *Issue:* Running `test_ml_training_worker_cancellation` followed by `test_network_monitor_ui_pcap_and_csv_import_workflow` triggered a Qt `Fatal Python error: Aborted` because `loop.exec()` exited on `worker.finished` before `QThread` finished unwinding in C++.
   - *Fix:* Synchronized cancellation tests on `thread.finished` and added `QCoreApplication.processEvents()` inside `WorkerCoordinator.shutdown()`. Verified all 31 tests pass cleanly in sequence.

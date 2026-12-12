@@ -2,6 +2,18 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.3.1] - 2026-12-12 — Phase 3 Fix: CICIDS2017 Negative Sentinel Handling & Preprocessing Audit
+
+### Fixed
+- **CICIDS2017 Negative Sentinel & Undefined Rate Validation Error (`app/schemas/flow_schema.py`):** Replaced `_safe_float()`/`_safe_int()` in `StandardFlowFeatures` mapping with `classify_numeric_value()`, `_safe_non_negative_float()`, `_safe_non_negative_int()`, and `_safe_port()` so CICFlowMeter negative sentinels (`Flow Duration = -1`, `Flow Packets/s = -2000000.0`, `Flow Bytes/s = -12000000.0`, negative `Flow IAT`) and undefined rates on zero-duration flows map to `None` (`NaN`) without weakening `StandardFlowFeatures` (`ge=0`/`ge=0.0`) validators and without imputing outside `X_train`.
+- **Protocol `0` Mapping (`app/schemas/flow_schema.py`):** Added `_PROTOCOL_MAP` entries `"0": "PROTO_0"` and `"58": "ICMPv6"` observed in CICIDS2017 CSVs.
+- **Minority-Class Guard in `StratifiedGroupKFold` (`app/ml/splitting.py`):** Verified `train`, `val`, and `test` splits each contain all target classes before accepting `group_stratified`, falling back to `stratified` cleanly when minority endpoint cardinality is too small.
+
+### Added
+- **Structured Preprocessing Audit (`app/ml/feature_pipeline.py`, `app/database/database.py`, `app/services/ml_service.py`, `app/ui/pages/model_laboratory_page.py`):** Added per-feature counts of missing, `+/-inf`, negative sentinel, and invalid values, row rejection tracking with sample reasons, zero-duration flow counts, class distribution, valid label count, and canonical 24-feature `aegis.flow.v1` schema verification persisted in `MLExperiment.preprocessing_config_json` and rendered in the Model Laboratory Evaluation view.
+- **Git Hygiene (`.gitignore`):** Ignored local `dataset/` directory containing downloaded raw archives.
+- **Regression Tests & Real CICIDS2017 Verification (`tests/test_ml_pipeline.py`):** Added 2 regression tests covering normal `BENIGN`, `DDoS`, zero-duration `inf`, `NaN` rates, `-2000000.0` sentinels, missing features, and invalid labels (33 tests total), and validated end-to-end training/save/reload on `Friday-WorkingHours-Morning.pcap_ISCX.csv` (191,033 rows).
+
 ## [0.3.0] - 2026-12-12 — Phase 3: Machine Learning Threat Detection & Model Laboratory
 
 ### Added
