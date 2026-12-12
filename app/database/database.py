@@ -18,7 +18,12 @@ from app.core.exceptions import DatabaseError
 from app.database.models.base import Base
 from app.database.models.dataset import DatasetImport, DatasetMetadata
 from app.database.models.metadata import AppMetadata, SystemEventRecord
-from app.database.models.ml import FlowPrediction, MLExperiment, TrainedModel
+from app.database.models.ml import (
+    CrossDatasetEvaluation,
+    FlowPrediction,
+    MLExperiment,
+    TrainedModel,
+)
 from app.database.models.telemetry import (
     FlowFeature,
     NetworkCapture,
@@ -34,7 +39,7 @@ logger = get_logger("database")
 class DatabaseManager:
     """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
-    SCHEMA_VERSION = "3.0.0-phase3"
+    SCHEMA_VERSION = "3.1.0-phase3"
     BATCH_SIZE = 500
 
     def __init__(self, database_path: Path) -> None:
@@ -781,6 +786,106 @@ class DatabaseManager:
         """Fetch an ML experiment by ID."""
         with self.session_scope() as session:
             return session.get(MLExperiment, experiment_id)
+
+    def create_cross_dataset_evaluation(
+        self,
+        *,
+        experiment_name: str,
+        source_experiment_id: int | None,
+        source_model_id: int | None,
+        source_dataset_import_id: int | None,
+        external_dataset_import_id: int | None,
+        model_name: str,
+        model_version: str,
+        source_dataset_name: str,
+        external_dataset_name: str,
+        schema_version: str,
+    ) -> CrossDatasetEvaluation:
+        """Create and persist a CrossDatasetEvaluation audit record."""
+        with self.session_scope() as session:
+            record = CrossDatasetEvaluation(
+                experiment_name=experiment_name,
+                source_experiment_id=source_experiment_id,
+                source_model_id=source_model_id,
+                source_dataset_import_id=source_dataset_import_id,
+                external_dataset_import_id=external_dataset_import_id,
+                model_name=model_name,
+                model_version=model_version,
+                source_dataset_name=source_dataset_name,
+                external_dataset_name=external_dataset_name,
+                schema_version=schema_version,
+                status="running",
+            )
+            session.add(record)
+            session.flush()
+            session.refresh(record)
+            return record
+
+    def complete_cross_dataset_evaluation(
+        self,
+        evaluation_id: int,
+        *,
+        status: str,
+        train_duration_sec: float | None = None,
+        eval_duration_sec: float | None = None,
+        decision_threshold: float | None = None,
+        label_mapping: dict[str, Any] | None = None,
+        in_domain_metrics: dict[str, Any] | None = None,
+        cross_metrics: dict[str, Any] | None = None,
+        performance_delta: dict[str, Any] | None = None,
+        confusion_matrix: dict[str, Any] | None = None,
+        distribution_shift: dict[str, Any] | None = None,
+        leakage_audit: dict[str, Any] | None = None,
+        preprocessing_audit: dict[str, Any] | None = None,
+        limitations: list[str] | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Finalize a CrossDatasetEvaluation record with full audit and metrics."""
+        with self.session_scope() as session:
+            rec = session.get(CrossDatasetEvaluation, evaluation_id)
+            if rec is None:
+                return
+            rec.status = status
+            rec.train_duration_sec = train_duration_sec
+            rec.eval_duration_sec = eval_duration_sec
+            rec.decision_threshold = decision_threshold
+            if label_mapping is not None:
+                rec.label_mapping_json = json.dumps(label_mapping, default=str)
+            if in_domain_metrics is not None:
+                rec.in_domain_metrics_json = json.dumps(in_domain_metrics, default=str)
+            if cross_metrics is not None:
+                rec.cross_metrics_json = json.dumps(cross_metrics, default=str)
+            if performance_delta is not None:
+                rec.performance_delta_json = json.dumps(performance_delta, default=str)
+            if confusion_matrix is not None:
+                rec.confusion_matrix_json = json.dumps(confusion_matrix, default=str)
+            if distribution_shift is not None:
+                rec.distribution_shift_json = json.dumps(distribution_shift, default=str)
+            if leakage_audit is not None:
+                rec.leakage_audit_json = json.dumps(leakage_audit, default=str)
+            if preprocessing_audit is not None:
+                rec.preprocessing_audit_json = json.dumps(preprocessing_audit, default=str)
+            if limitations is not None:
+                rec.limitations_json = json.dumps(limitations, default=str)
+            rec.error_message = error_message
+            rec.completed_at = datetime.now(UTC)
+
+    def list_cross_dataset_evaluations(self, limit: int = 50) -> list[CrossDatasetEvaluation]:
+        """Return cross-dataset generalization audits ordered newest first."""
+        with self.session_scope() as session:
+            stmt = (
+                select(CrossDatasetEvaluation)
+                .order_by(CrossDatasetEvaluation.id.desc())
+                .limit(limit)
+            )
+            return list(session.scalars(stmt).all())
+
+    def get_cross_dataset_evaluation(
+        self, evaluation_id: int
+    ) -> CrossDatasetEvaluation | None:
+        """Fetch a single CrossDatasetEvaluation by primary key."""
+        with self.session_scope() as session:
+            return session.get(CrossDatasetEvaluation, evaluation_id)
 
     def list_trained_models(self, limit: int = 50) -> list[TrainedModel]:
         """Return registered ML models ordered newest first."""

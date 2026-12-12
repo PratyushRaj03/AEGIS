@@ -71,9 +71,9 @@ htmlcov/
 *.safetensors
 *.pkl
 *.joblib
-dataset/
-models/
-experiments/
+/dataset/
+/models/
+/experiments/
 tmp/
 temp/
 
