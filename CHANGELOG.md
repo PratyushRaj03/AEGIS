@@ -2,6 +2,17 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.3.2] - 2026-12-12 — Phase 3 Cross-Dataset Generalization Audit
+
+### Added
+- **Leakage-Free Cross-Dataset Evaluation Engine (`app/ml/cross_dataset.py`):** Implemented opt-in binary attack label mapping (`BENIGN -> BENIGN`, `Bot -> ATTACK`, `DDoS -> ATTACK`) without changing default multiclass/attack label preservation (`normalize_target_label`), frozen `preprocessor.transform()` scoring, preserved validation-tuned thresholds, `BENIGN` false positive rate & `ATTACK` false negative rate reporting, `scipy.stats.ks_2samp` + standardized mean-shift distribution analysis, cross-dataset feature-hash/endpoint overlap auditing, and explicit transfer limitations.
+- **SQLite Persistence & Service/Worker Integration (`app/database/models/ml.py`, `app/database/database.py`, `app/services/ml_service.py`, `app/workers/ml_workers.py`):** Upgraded database schema (`SCHEMA_VERSION = "3.1.0-phase3"`) with `CrossDatasetEvaluation` (`cross_dataset_evaluations` table), `evaluate_model_across_datasets()`, `run_binary_cross_dataset_experiment()`, and background `CrossDatasetEvaluationWorker`.
+- **Model Laboratory Cross-Dataset Audit Tab (`app/ui/pages/model_laboratory_page.py`):** Added 5th tab (`Cross-Dataset Audit`) displaying In-Domain vs Cross-Dataset comparison metrics, external confusion matrix, per-class breakdown, top feature distribution shifts, zero-leakage & preprocessing audits, and transfer limitations without overwriting existing models.
+- **Tests (`tests/test_cross_dataset.py`, `tests/test_ml_ui.py`):** Added 6 new unit and UI tests verifying binary mapping, strict unsupported-class/schema/model validation, bidirectional generalization tests, frozen preprocessors, threshold preservation, missing-feature auditing, and background QThread execution (39 total tests passing).
+
+### Fixed
+- **Tracked ML ORM Models (`.gitignore`, `app/database/models/__init__.py`):** Anchored `/dataset/`, `/models/`, and `/experiments/` in `.gitignore` so `app/database/models/ml.py` is tracked in Git rather than ignored as a runtime `models/` folder.
+
 ## [0.3.1] - 2026-12-12 — Phase 3 Fix: CICIDS2017 Negative Sentinel Handling & Preprocessing Audit
 
 ### Fixed

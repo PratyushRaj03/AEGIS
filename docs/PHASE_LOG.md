@@ -12,6 +12,10 @@ Tracks phase completion status, verification results, commit history, and pendin
 - **Real CICIDS2017 Pipeline Fix & Validation (2026-12-12):**
   - Resolved CICFlowMeter negative sentinel (`Flow Duration = -1` -> `Flow Packets/s = -2000000.0`) and zero-duration `inf`/`NaN` validation failure without weakening `StandardFlowFeatures` validators (`app/schemas/flow_schema.py`, `app/ml/feature_pipeline.py`).
   - Verified full preprocessing audit (`original=191033`, `retained=191033`, `rejected=0`, `zero_duration_flows=122`, `missing bytes_per_sec=28`, `infinite packets_per_sec=122`, `infinite bytes_per_sec=94`, negative sentinels on `duration_sec`/`packets_per_sec`/`bytes_per_sec`/`iat_min`/`iat_max`/`iat_mean`) and trained CPU-friendly `cicids2017_morning_rf v1` (`RandomForestClassifier`, `n_estimators=40`, `max_depth=12`, `group_stratified` split, `cross_split_feature_overlap=0`) with held-out test metrics (`sample_count=37913`, `accuracy=0.9999`, `f1_weighted=0.9999`, `f1_macro=0.9965`, `roc_auc=0.9981`, `pr_auc=0.9894`, `val_threshold=0.425`) and SHA-256 model reload verification.
+- **Cross-Dataset Generalization Audit (`BENIGN -> BENIGN, Bot -> ATTACK, DDoS -> ATTACK`, 2026-12-12):**
+  - **Experiment A (`cross_eval_morning_binary_rf v1`, Morning `191,033` -> Afternoon DDoS `225,745`, threshold `0.425`):** In-domain test accuracy `0.9999`, macro F1 `0.9965` vs cross-dataset accuracy `0.432`, macro F1 `0.3017`, ROC-AUC `0.6054`, `BENIGN` FPR `0.002` (`191 FP`), `ATTACK` FNR `1.0` (`128,027 FN`, `0 TP`).
+  - **Experiment B (`cross_eval_afternoon_binary_rf v1`, Afternoon DDoS `225,745` -> Morning `191,033`, threshold `0.375`):** In-domain test accuracy `0.9999`, macro F1 `0.9999` vs cross-dataset accuracy `0.9895` (skewed by `98.97%` BENIGN majority), macro F1 `0.4974`, ROC-AUC `0.7309`, PR-AUC `0.0395`, `BENIGN` FPR `0.0002` (`47 FP`), `ATTACK` FNR `1.0` (`1,966 FN`, `0 TP`).
+  - Confirms single-attack supervised classifiers do not transfer blindly across unseen attack families (`Bot` vs `DDoS`) under severe prevalence and feature distribution shifts.
 
 ### Deliverables Completed
 - CPU-friendly ML stack (`scikit-learn==1.10.0`, `joblib==1.6.0`, `scipy==1.18.1`) pinned in `requirements.txt`
@@ -25,8 +29,8 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ### Verification & Tests Executed
 - `.\.venv\Scripts\ruff.exe check .` → **All checks passed!** (0 errors)
-- `.\.venv\Scripts\pytest.exe` → **33 passed** (22 Phase 1–2 tests + 11 ML unit/UI/regression tests)
-- Real CICIDS2017 Morning run (`data/aegis.db` import `#2`, 191,033 rows): trained `cicids2017_morning_rf v1`, persisted preprocessing & leakage audits in SQLite, verified SHA-256 reload and Model Laboratory audit rendering.
+- `.\.venv\Scripts\pytest.exe` → **39 passed** (22 Phase 1–2 tests + 17 ML unit/regression/cross-dataset/UI tests)
+- Real CICIDS2017 Cross-Dataset Audits (`data/aegis.db` imports `#1` & `#2`): verified both directions end-to-end (`cross_dataset_evaluations` #1 & #2) and `ModelLaboratoryPage` `Cross-Dataset Audit` tab rendering.
 
 ### Phase 3 Commit History (Branch `feat/phase3-ml-detection`)
 | Hash | Commit Title |
@@ -40,8 +44,9 @@ Tracks phase completion status, verification results, commit history, and pendin
 | `d2d413a` | `test(ml): add Phase 3 ML pipeline, worker, and Model Laboratory UI tests` |
 | `4f978d5` | `fix(ui): expand EmptyState description height and update Phase 3 UI previews` |
 | `bef632b` | `fix(ml): sanitize CICIDS2017 negative sentinels and add preprocessing audit` |
+| `69542b0` | `docs: document CICIDS2017 preprocessing fix and real dataset verification` |
 
-*(Final Phase 3 documentation commit appended immediately after this log entry; see `git log`.)*
+*(Final Phase 3 cross-dataset audit commit appended immediately after this log entry; see `git log`.)*
 
 ### Deferred to Future Phases (Strict Scope Control)
 - **Phase 4:** `Investigation Lab` correlation and `Threat Intelligence` IOC lookups.

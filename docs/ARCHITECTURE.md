@@ -84,7 +84,8 @@ AEGIS is a layered, local-first native desktop cybersecurity workstation designe
 - **Supervised Threat Classification:** `RandomForestClassifier`, `ExtraTreesClassifier`, `HistGradientBoostingClassifier` (supporting `class_weight="balanced"`). Binary decision thresholds are tuned on **Validation** probabilities only; final **Test** splits remain untouched until final evaluation.
 - **Anomaly Detection:** `IsolationForest` fitted on benign training flows when available (or full `X_train`), producing continuous anomaly scores (`-decision_function`) explicitly distinguished from attack probabilities.
 - **Artifact Storage & Versioning:** Versioned `.joblib` bundles + `.meta.json` sidecars stored in `data/models/` (gitignored), validated on load via SHA-256 checksum and `FLOW_SCHEMA_VERSION == "aegis.flow.v1"`.
-- **Database Tracking:** `ml_experiments`, `trained_models`, and `flow_predictions` in SQLite (`3.0.0-phase3`) link every flow prediction in `NetworkMonitorPage` back to a validated model version and `network_flows.id`.
+- **Database Tracking:** `ml_experiments`, `trained_models`, `flow_predictions`, and `cross_dataset_evaluations` in SQLite (`3.1.0-phase3`) link every model run, prediction, and external capture evaluation back to validated schema versions and raw dataset imports.
+- **Cross-Dataset Generalization (`app/ml/cross_dataset.py`):** Evaluates frozen source-trained models on unseen external captures using `bundle.preprocessor.transform()` only and preserved validation thresholds, computing `BENIGN` FPR, `ATTACK` FNR, `ks_2samp` distribution shifts, and exact cross-capture overlap checks.
 
 ### Hardware & Reproducibility Notes
 - Configured for CPU-only workstations (`n_jobs=1`, deterministic `random_seed` propagated to splits, estimators, and permutation importance).

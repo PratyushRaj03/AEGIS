@@ -25,6 +25,11 @@ Chronological engineering log of implemented features, modifications, and bug fi
    - Built `MLService` and `QThread` workers (`MLTrainingWorker`, `MLInferenceWorker`).
    - Built 4-tab `ModelLaboratoryPage` (`Model Overview`, `Training Workspace`, `Evaluation Workspace`, `Model Registry`) and wired `Evaluate Flows (ML)` into `NetworkMonitorPage`.
 
+5. **Cross-Dataset Generalization & Distribution-Shift Audit (`app/ml/cross_dataset.py`, `app/database/models/ml.py`, `model_laboratory_page.py`)**
+   - Added opt-in binary transfer mapping (`BENIGN -> BENIGN`, `Bot -> ATTACK`, `DDoS -> ATTACK`) in `feature_pipeline.py` while keeping `preserve` mode untouched for standard training.
+   - Added `CrossDatasetEvaluation` SQLite persistence (`SCHEMA_VERSION = "3.1.0-phase3"`), `CrossDatasetEvaluationWorker`, and a `Cross-Dataset Audit` tab comparing in-domain held-out test metrics against unseen external captures with zero external refitting or threshold re-tuning.
+   - Ran full cross-capture audit on CICIDS2017 Friday Morning (`191,033` rows) and Friday Afternoon DDoS (`225,745` rows), exposing strong distribution shifts (`+55.68%` attack prevalence shift, TCP `49.83%` -> `85.41%`, `KS > 0.40`) and `0.0` unseen-attack recall across disjoint attack families despite `0.9999` in-domain accuracy.
+
 ### Modifications & Bug Fixes (2026-12-12 — CICIDS2017 Sentinel Fix & Preprocessing Audit)
 - **CICFlowMeter `-2000000.0` `packets_per_sec` Validation Error (`app/schemas/flow_schema.py`, `app/ml/feature_pipeline.py`):**
   - *Root Cause:* Real `Friday-WorkingHours-Morning.pcap_ISCX.csv` (191,033 rows) contained 9 negative-duration CICFlowMeter flows (`Flow Duration = -1` µs or `-12` µs), producing negative rate sentinels (`Flow Packets/s = -2000000.0` x8 and `-166666.6667` x1; `Flow Bytes/s = -12000000.0` x7 and `-1000000.0` x1), plus 122 zero-duration flows (`inf`/`NaN` rates) and 225 negative `Flow IAT Min` entries. `_safe_float()` passed finite negative values directly into `StandardFlowFeatures(ge=0.0)`, failing Pydantic validation.
