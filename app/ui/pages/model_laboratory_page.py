@@ -42,7 +42,11 @@ from app.ui.pages.base_page import BasePage
 from app.ui.resources.icons import render_svg_icon
 from app.ui.themes.dark_theme import COLORS
 from app.workers.ingestion_workers import WorkerCoordinator
-from app.workers.ml_workers import CrossDatasetEvaluationWorker, MLTrainingWorker
+from app.workers.ml_workers import (
+    CrossDatasetEvaluationWorker,
+    GeneralizationAuditWorker,
+    MLTrainingWorker,
+)
 
 
 class ModelLaboratoryPage(BasePage):
@@ -59,12 +63,15 @@ class ModelLaboratoryPage(BasePage):
         super().__init__(parent)
         self._ml = ml_service
         self._workers = worker_coordinator
-        self._active_worker: MLTrainingWorker | CrossDatasetEvaluationWorker | None = None
+        self._active_worker: (
+            MLTrainingWorker | CrossDatasetEvaluationWorker | GeneralizationAuditWorker | None
+        ) = None
         self._metric_cards: dict[str, MetricCard] = {}
         self._dataset_ids: list[int] = []
         self._experiment_ids: list[int] = []
         self._model_ids: list[int] = []
         self._cross_eval_ids: list[int] = []
+        self._gen_report_ids: list[int] = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -176,6 +183,7 @@ class ModelLaboratoryPage(BasePage):
         self._tabs.addTab(self._build_training_tab(), "Training Workspace")
         self._tabs.addTab(self._build_evaluation_tab(), "Evaluation Workspace")
         self._tabs.addTab(self._build_cross_dataset_tab(), "Cross-Dataset Audit")
+        self._tabs.addTab(self._build_generalization_tab(), "Generalization Analysis")
         self._tabs.addTab(self._build_registry_tab(), "Model Registry")
         self._root_layout.addWidget(self._tabs, 1)
 
@@ -257,6 +265,19 @@ class ModelLaboratoryPage(BasePage):
         self._split_combo = QComboBox()
         self._split_combo.addItems(["auto", "group_stratified", "stratified", "time_ordered"])
         form.addRow("Split Strategy:", self._split_combo)
+
+        self._feature_set_combo = QComboBox()
+        self._feature_set_combo.addItem("Canonical 24 Features (aegis.flow.v1)", "all_24")
+        self._feature_set_combo.addItem(
+            "Port-Agnostic 22 Features (exclude src/dst_port)", "port_agnostic_22"
+        )
+        form.addRow("Feature Set:", self._feature_set_combo)
+
+        self._scaler_combo = QComboBox()
+        self._scaler_combo.addItem("None", "none")
+        self._scaler_combo.addItem("RobustScaler (train-only)", "robust")
+        self._scaler_combo.addItem("StandardScaler (train-only)", "standard")
+        form.addRow("Numeric Scaler:", self._scaler_combo)
 
         self._seed_spin = QSpinBox()
         self._seed_spin.setRange(0, 999999)
@@ -627,7 +648,133 @@ class ModelLaboratoryPage(BasePage):
         return tab
 
     # ------------------------------------------------------------------
-    # Tab 5: Model Registry
+    # Tab 5: Phase 3.5 Generalization Analysis
+    # ------------------------------------------------------------------
+
+    def _build_generalization_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(10)
+
+        ctrl_panel = SectionPanel(
+            "ML Generalization Investigation (Phase 3.5)",
+            badge_text="ROOT-CAUSE AUDIT",
+            badge_variant="info",
+        )
+        form = QFormLayout()
+        form.setSpacing(6)
+
+        self._gen_ds_a_combo = QComboBox()
+        form.addRow("Capture Dataset A:", self._gen_ds_a_combo)
+
+        self._gen_ds_b_combo = QComboBox()
+        form.addRow("Capture Dataset B:", self._gen_ds_b_combo)
+
+        btn_row = QHBoxLayout()
+        self._run_gen_btn = QPushButton("Run Generalization Investigation")
+        self._run_gen_btn.setObjectName("ActionButton")
+        self._run_gen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._run_gen_btn.clicked.connect(self._on_run_gen_clicked)
+        btn_row.addWidget(self._run_gen_btn)
+
+        self._gen_report_combo = QComboBox()
+        self._gen_report_combo.currentIndexChanged.connect(self._on_gen_report_selected)
+        btn_row.addWidget(self._gen_report_combo, 1)
+        form.addRow("Execute / Inspect:", btn_row)
+        ctrl_panel.body_layout.addLayout(form)
+        layout.addWidget(ctrl_panel)
+
+        cand_panel = SectionPanel(
+            "Baseline vs Updated Candidate Models (Failed Runs Preserved)",
+            badge_text="IN-DOMAIN VS EXTERNAL",
+            badge_variant="live",
+        )
+        self._gen_candidates_table = QTableWidget(0, 11)
+        self._gen_candidates_table.setHorizontalHeaderLabels(
+            [
+                "Candidate Model",
+                "Direction",
+                "Features/Scaler",
+                "In F1-M",
+                "Ext Acc",
+                "Ext Att Rec",
+                "Ext Att FNR",
+                "Ext Ben FPR",
+                "Ext F1-M",
+                "Ext PR-AUC",
+                "Ext ROC-AUC",
+            ]
+        )
+        self._gen_candidates_table.verticalHeader().setVisible(False)
+        self._gen_candidates_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._gen_candidates_table.setMinimumHeight(210)
+        c_hdr = self._gen_candidates_table.horizontalHeader()
+        c_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in range(1, 11):
+            c_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        cand_panel.body_layout.addWidget(self._gen_candidates_table)
+        layout.addWidget(cand_panel)
+
+        mid_grid = QGridLayout()
+        mid_grid.setSpacing(10)
+
+        split_panel = SectionPanel(
+            "Validation Strategy Comparison (Stratified vs Group vs Chronological)",
+            badge_text="SPLIT AUDIT",
+            badge_variant="info",
+        )
+        self._gen_splits_table = QTableWidget(0, 7)
+        self._gen_splits_table.setHorizontalHeaderLabels(
+            ["Dataset", "Requested", "Applied", "Group Ov", "Test Pos", "Macro F1", "Att Recall"]
+        )
+        self._gen_splits_table.verticalHeader().setVisible(False)
+        self._gen_splits_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._gen_splits_table.setMinimumHeight(150)
+        sp_hdr = self._gen_splits_table.horizontalHeader()
+        sp_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in range(1, 7):
+            sp_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        split_panel.body_layout.addWidget(self._gen_splits_table)
+        mid_grid.addWidget(split_panel, 0, 0)
+
+        shift_panel = SectionPanel(
+            "Dominant Feature Importance & Distribution Shift Indicators",
+            badge_text="PORT / KS AUDIT",
+            badge_variant="info",
+        )
+        self._gen_shift_table = QTableWidget(0, 5)
+        self._gen_shift_table.setHorizontalHeaderLabels(
+            ["Candidate", "Feature", "Importance", "Port Shortcut?", "KS Shift"]
+        )
+        self._gen_shift_table.verticalHeader().setVisible(False)
+        self._gen_shift_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._gen_shift_table.setMinimumHeight(150)
+        gs_hdr = self._gen_shift_table.horizontalHeader()
+        gs_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in range(1, 5):
+            gs_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        shift_panel.body_layout.addWidget(self._gen_shift_table)
+        mid_grid.addWidget(shift_panel, 0, 1)
+        mid_grid.setColumnStretch(0, 1)
+        mid_grid.setColumnStretch(1, 1)
+        layout.addLayout(mid_grid)
+
+        notes_panel = SectionPanel(
+            "Probability Quantiles, Confusion Matrices & Scientific Findings",
+            badge_text="GENERALIZATION REPORT",
+            badge_variant="live",
+        )
+        self._gen_summary_viewer = QPlainTextEdit()
+        self._gen_summary_viewer.setObjectName("DetailViewer")
+        self._gen_summary_viewer.setReadOnly(True)
+        self._gen_summary_viewer.setMinimumHeight(160)
+        notes_panel.body_layout.addWidget(self._gen_summary_viewer)
+        layout.addWidget(notes_panel)
+        return tab
+
+    # ------------------------------------------------------------------
+    # Tab 6: Model Registry
     # ------------------------------------------------------------------
 
     def _build_registry_tab(self) -> QWidget:
@@ -701,6 +848,8 @@ class ModelLaboratoryPage(BasePage):
             val_size=self._val_size_spin.value(),
             test_size=self._test_size_spin.value(),
             split_strategy=self._split_combo.currentText(),
+            feature_set=self._feature_set_combo.currentData(),
+            scaler_type=self._scaler_combo.currentData(),
             deduplicate_before_split=self._dedup_cb.isChecked(),
             scale_numeric=self._scale_cb.isChecked(),
             use_class_weight_balanced=self._balanced_cb.isChecked(),
@@ -718,6 +867,7 @@ class ModelLaboratoryPage(BasePage):
         self._status_lbl.setText(f"Training {config.model_name} ({config.algorithm})...")
         self._start_train_btn.setEnabled(False)
         self._run_cross_btn.setEnabled(False)
+        self._run_gen_btn.setEnabled(False)
         self._cancel_btn.setEnabled(True)
 
         worker = MLTrainingWorker(self._ml, import_id, config)
@@ -743,6 +893,7 @@ class ModelLaboratoryPage(BasePage):
         self._progress_bar.setValue(100)
         self._start_train_btn.setEnabled(True)
         self._run_cross_btn.setEnabled(True)
+        self._run_gen_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         self._status_lbl.setText(
             f"Trained {summary['model_name']} {summary['model_version']} ({summary['algorithm']})."
@@ -756,6 +907,7 @@ class ModelLaboratoryPage(BasePage):
         self._progress_bar.setValue(0)
         self._start_train_btn.setEnabled(True)
         self._run_cross_btn.setEnabled(True)
+        self._run_gen_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         self._status_lbl.setText(f"Training cancelled: {reason}")
         self.reload_all_views()
@@ -766,6 +918,7 @@ class ModelLaboratoryPage(BasePage):
         self._progress_bar.setValue(0)
         self._start_train_btn.setEnabled(True)
         self._run_cross_btn.setEnabled(True)
+        self._run_gen_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         self._show_error(error_msg)
         self.reload_all_views()
@@ -850,6 +1003,7 @@ class ModelLaboratoryPage(BasePage):
         self._status_lbl.setText("Running leakage-free cross-dataset evaluation...")
         self._start_train_btn.setEnabled(False)
         self._run_cross_btn.setEnabled(False)
+        self._run_gen_btn.setEnabled(False)
         self._cancel_btn.setEnabled(True)
 
         worker = CrossDatasetEvaluationWorker(
@@ -873,6 +1027,7 @@ class ModelLaboratoryPage(BasePage):
         self._progress_bar.setValue(100)
         self._start_train_btn.setEnabled(True)
         self._run_cross_btn.setEnabled(True)
+        self._run_gen_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         cm = summary.get("cross_metrics", {})
         self._status_lbl.setText(
@@ -887,6 +1042,7 @@ class ModelLaboratoryPage(BasePage):
         self._progress_bar.setValue(0)
         self._start_train_btn.setEnabled(True)
         self._run_cross_btn.setEnabled(True)
+        self._run_gen_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         self._status_lbl.setText(f"Cross-dataset evaluation cancelled: {reason}")
         self.reload_all_views()
@@ -896,6 +1052,100 @@ class ModelLaboratoryPage(BasePage):
         self._progress_bar.setValue(0)
         self._start_train_btn.setEnabled(True)
         self._run_cross_btn.setEnabled(True)
+        self._run_gen_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+        self._show_error(error_msg)
+        self.reload_all_views()
+
+    # ------------------------------------------------------------------
+    # Phase 3.5 Generalization Investigation Actions
+    # ------------------------------------------------------------------
+
+    def _on_run_gen_clicked(self) -> None:
+        if self._active_worker is not None:
+            return
+        idx_a = self._gen_ds_a_combo.currentIndex()
+        idx_b = self._gen_ds_b_combo.currentIndex()
+        if (
+            idx_a < 0
+            or idx_a >= len(self._dataset_ids)
+            or idx_b < 0
+            or idx_b >= len(self._dataset_ids)
+        ):
+            self._show_error("Import and select two datasets for generalization analysis.")
+            return
+        id_a = self._dataset_ids[idx_a]
+        id_b = self._dataset_ids[idx_b]
+        if id_a == id_b:
+            self._show_error("Dataset A and Dataset B must be distinct captures.")
+            return
+        self.start_generalization_investigation(
+            dataset_a_import_id=id_a,
+            dataset_b_import_id=id_b,
+            random_seed=self._seed_spin.value(),
+        )
+
+    def start_generalization_investigation(
+        self,
+        *,
+        dataset_a_import_id: int,
+        dataset_b_import_id: int,
+        random_seed: int = 42,
+        fast_mode: bool = False,
+    ) -> None:
+        """Launch Phase 3.5 generalization & split audit on a background QThread."""
+        self._error_banner.setVisible(False)
+        self._progress_bar.setValue(4)
+        self._status_lbl.setText("Running Phase 3.5 ML generalization investigation...")
+        self._start_train_btn.setEnabled(False)
+        self._run_cross_btn.setEnabled(False)
+        self._run_gen_btn.setEnabled(False)
+        self._cancel_btn.setEnabled(True)
+
+        worker = GeneralizationAuditWorker(
+            self._ml,
+            dataset_a_import_id=dataset_a_import_id,
+            dataset_b_import_id=dataset_b_import_id,
+            random_seed=random_seed,
+            fast_mode=fast_mode,
+        )
+        self._active_worker = worker
+        worker.progress_changed.connect(self._on_worker_progress)
+        worker.completed.connect(self._on_gen_completed)
+        worker.cancelled.connect(self._on_gen_cancelled)
+        worker.failed.connect(self._on_gen_failed)
+        self._workers.start_worker(worker)
+
+    def _on_gen_completed(self, summary: dict) -> None:
+        self._active_worker = None
+        self._progress_bar.setValue(100)
+        self._start_train_btn.setEnabled(True)
+        self._run_cross_btn.setEnabled(True)
+        self._run_gen_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+        self._status_lbl.setText(
+            f"Completed {summary.get('title')} "
+            f"({len(summary.get('candidates', []))} candidate models benchmarked)."
+        )
+        self.reload_all_views()
+        self.models_updated.emit()
+
+    def _on_gen_cancelled(self, reason: str) -> None:
+        self._active_worker = None
+        self._progress_bar.setValue(0)
+        self._start_train_btn.setEnabled(True)
+        self._run_cross_btn.setEnabled(True)
+        self._run_gen_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+        self._status_lbl.setText(f"Generalization investigation cancelled: {reason}")
+        self.reload_all_views()
+
+    def _on_gen_failed(self, error_msg: str) -> None:
+        self._active_worker = None
+        self._progress_bar.setValue(0)
+        self._start_train_btn.setEnabled(True)
+        self._run_cross_btn.setEnabled(True)
+        self._run_gen_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         self._show_error(error_msg)
         self.reload_all_views()
@@ -916,13 +1166,18 @@ class ModelLaboratoryPage(BasePage):
         self._train_dataset_combo.clear()
         self._cross_source_combo.clear()
         self._cross_external_combo.clear()
+        self._gen_ds_a_combo.clear()
+        self._gen_ds_b_combo.clear()
         for d in datasets:
             label_txt = f"#{d.id} {d.file_name} ({d.dataset_key}, {d.total_rows} rows)"
             self._train_dataset_combo.addItem(label_txt)
             self._cross_source_combo.addItem(label_txt)
             self._cross_external_combo.addItem(label_txt)
+            self._gen_ds_a_combo.addItem(label_txt)
+            self._gen_ds_b_combo.addItem(label_txt)
         if len(datasets) >= 2:
             self._cross_external_combo.setCurrentIndex(1)
+            self._gen_ds_b_combo.setCurrentIndex(1)
         if datasets:
             self._dataset_readiness_lbl.setText(
                 f"{len(datasets)} imported dataset(s) available locally."
@@ -1035,6 +1290,117 @@ class ModelLaboratoryPage(BasePage):
             self._on_cross_eval_selected()
         else:
             self._cross_status_lbl.setText("Status: No cross-dataset audits run yet")
+
+        gen_reports = self._ml.list_generalization_reports(limit=25)
+        self._gen_report_ids = [rec.id for rec in gen_reports]
+        self._gen_report_combo.blockSignals(True)
+        self._gen_report_combo.clear()
+        for rec in gen_reports:
+            self._gen_report_combo.addItem(f"#{rec.id} {rec.title} — {rec.status.upper()}")
+        self._gen_report_combo.blockSignals(False)
+        if gen_reports:
+            self._on_gen_report_selected()
+
+    def _on_gen_report_selected(self) -> None:
+        idx = self._gen_report_combo.currentIndex()
+        if idx < 0 or idx >= len(self._gen_report_ids):
+            return
+        rec = self._ml.get_generalization_report(self._gen_report_ids[idx])
+        if rec is None:
+            return
+        report = json.loads(rec.report_json or "{}")
+
+        candidates = report.get("candidates", [])
+        self._gen_candidates_table.setRowCount(len(candidates))
+        for r_i, c in enumerate(candidates):
+            dir_short = str(c.get("direction", "")).split(" ", 1)[0]
+            self._gen_candidates_table.setItem(r_i, 0, QTableWidgetItem(str(c.get("label"))))
+            self._gen_candidates_table.setItem(r_i, 1, QTableWidgetItem(dir_short))
+            self._gen_candidates_table.setItem(
+                r_i, 2, QTableWidgetItem(f"{c.get('feature_set')}/{c.get('scaler_type')}")
+            )
+            self._gen_candidates_table.setItem(
+                r_i, 3, QTableWidgetItem(str(c.get("in_domain_f1_macro")))
+            )
+            self._gen_candidates_table.setItem(
+                r_i, 4, QTableWidgetItem(str(c.get("ext_accuracy")))
+            )
+            self._gen_candidates_table.setItem(
+                r_i, 5, QTableWidgetItem(str(c.get("ext_attack_recall")))
+            )
+            self._gen_candidates_table.setItem(
+                r_i, 6, QTableWidgetItem(str(c.get("ext_attack_fnr")))
+            )
+            self._gen_candidates_table.setItem(
+                r_i, 7, QTableWidgetItem(str(c.get("ext_benign_fpr")))
+            )
+            self._gen_candidates_table.setItem(
+                r_i, 8, QTableWidgetItem(str(c.get("ext_f1_macro")))
+            )
+            self._gen_candidates_table.setItem(
+                r_i, 9, QTableWidgetItem(str(c.get("ext_pr_auc")))
+            )
+            self._gen_candidates_table.setItem(
+                r_i, 10, QTableWidgetItem(str(c.get("ext_roc_auc")))
+            )
+
+        splits = report.get("split_strategy_audits", [])
+        self._gen_splits_table.setRowCount(len(splits))
+        for r_i, sp in enumerate(splits):
+            self._gen_splits_table.setItem(r_i, 0, QTableWidgetItem(str(sp.get("dataset_name"))))
+            self._gen_splits_table.setItem(
+                r_i, 1, QTableWidgetItem(str(sp.get("requested_strategy")))
+            )
+            self._gen_splits_table.setItem(
+                r_i, 2, QTableWidgetItem(str(sp.get("applied_strategy")))
+            )
+            self._gen_splits_table.setItem(
+                r_i, 3, QTableWidgetItem(str(sp.get("group_overlap_count")))
+            )
+            self._gen_splits_table.setItem(
+                r_i, 4, QTableWidgetItem(str(sp.get("test_attack_count")))
+            )
+            self._gen_splits_table.setItem(r_i, 5, QTableWidgetItem(str(sp.get("f1_macro"))))
+            self._gen_splits_table.setItem(
+                r_i, 6, QTableWidgetItem(str(sp.get("attack_recall")))
+            )
+
+        shift_rows: list[tuple[str, dict]] = []
+        for c in candidates:
+            diag = c.get("probability_diagnostics", {})
+            dom = diag.get("dominant_features", [])
+            for d_item in dom[:3]:
+                dir_short = str(c.get("direction"))[:6]
+                shift_rows.append((f"{c.get('candidate_id')} ({dir_short})", d_item))
+        self._gen_shift_table.setRowCount(len(shift_rows))
+        for r_i, (cname, item) in enumerate(shift_rows):
+            self._gen_shift_table.setItem(r_i, 0, QTableWidgetItem(cname))
+            self._gen_shift_table.setItem(r_i, 1, QTableWidgetItem(str(item.get("feature"))))
+            self._gen_shift_table.setItem(r_i, 2, QTableWidgetItem(str(item.get("importance"))))
+            self._gen_shift_table.setItem(
+                r_i, 3, QTableWidgetItem("YES" if item.get("is_port_identifier") else "NO")
+            )
+            self._gen_shift_table.setItem(r_i, 4, QTableWidgetItem(str(item.get("ks_shift"))))
+
+        lines = [
+            f"Report: {rec.title}",
+            f"Leakage Guarantees: {report.get('leakage_guarantees')}",
+            "--- Probability Quantiles & Confusion Matrices ---",
+        ]
+        for c in candidates:
+            diag = c.get("probability_diagnostics", {})
+            qs = diag.get("score_quantiles", {})
+            cm = c.get("confusion_matrix", {}).get("matrix")
+            lines.append(
+                f"* {c.get('candidate_id')} [{str(c.get('direction'))[:6]}]: "
+                f"th={c.get('decision_threshold')} | "
+                f"port_share={diag.get('port_importance_share')} "
+                f"| CM={cm} | BENIGN_q={qs.get('BENIGN')} | ATTACK_q={qs.get('ATTACK')}"
+            )
+        lines.append("--- Scientific Findings & Known Limitations ---")
+        for f_txt in report.get("findings_and_limitations", []):
+            lines.append(f"- {f_txt}")
+        self._gen_summary_viewer.setPlainText("\n".join(lines))
 
     def _on_cross_eval_selected(self) -> None:
         idx = self._cross_eval_combo.currentIndex()

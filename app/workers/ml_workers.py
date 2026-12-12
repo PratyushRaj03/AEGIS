@@ -138,3 +138,45 @@ class CrossDatasetEvaluationWorker(BaseIngestionWorker):
             self.failed.emit(str(exc))
         finally:
             self.finished.emit()
+
+
+class GeneralizationAuditWorker(BaseIngestionWorker):
+    """Runs Phase 3.5 generalization & split-strategy benchmarks on a background QThread."""
+
+    def __init__(
+        self,
+        ml_service: MLService,
+        *,
+        dataset_a_import_id: int,
+        dataset_b_import_id: int,
+        random_seed: int = 42,
+        fast_mode: bool = False,
+    ) -> None:
+        super().__init__()
+        self._ml_service = ml_service
+        self._dataset_a_id = dataset_a_import_id
+        self._dataset_b_id = dataset_b_import_id
+        self._random_seed = random_seed
+        self._fast_mode = fast_mode
+
+    @Slot()
+    def run(self) -> None:
+        """Execute multi-strategy split audit & cross-attack candidate benchmarks cleanly."""
+        try:
+            summary = self._ml_service.run_generalization_investigation(
+                dataset_a_import_id=self._dataset_a_id,
+                dataset_b_import_id=self._dataset_b_id,
+                random_seed=self._random_seed,
+                fast_mode=self._fast_mode,
+                progress_callback=self.progress_changed.emit,
+                cancel_event=self.cancel_event,
+            )
+            self.completed.emit(summary)
+        except WorkerCancelledError as exc:
+            logger.info("GeneralizationAuditWorker cancelled: %s", exc)
+            self.cancelled.emit(str(exc))
+        except Exception as exc:
+            logger.error("GeneralizationAuditWorker failed: %s", exc)
+            self.failed.emit(str(exc))
+        finally:
+            self.finished.emit()
