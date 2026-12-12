@@ -193,7 +193,8 @@ class MLService:
                 title=f"Model Trained: {registered.model_name} {registered.model_version}",
                 detail=(
                     f"{config.algorithm} ({config.model_type}) trained on {imp.file_name} "
-                    f"[{result.dataset_rows_used} rows, split={result.leakage_audit.applied_strategy}]."
+                    f"[{result.dataset_rows_used} rows, "
+                    f"split={result.leakage_audit.applied_strategy}]."
                 ),
                 is_demo=False,
             )
