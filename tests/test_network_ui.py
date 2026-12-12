@@ -117,11 +117,13 @@ def test_background_worker_cancellation(
         loop.quit()
 
     worker.cancelled.connect(_on_cancelled)
-    worker.finished.connect(loop.quit)
     QTimer.singleShot(5000, loop.quit)
-    coordinator.start_worker(worker)
+    thread = coordinator.start_worker(worker)
+    thread.finished.connect(loop.quit)
     loop.exec()
     coordinator.shutdown()
+    coordinator.deleteLater()
+    qapp.processEvents()
 
     assert outcome["cancelled"] is True
     jobs = isolated_context.telemetry_service.list_jobs()

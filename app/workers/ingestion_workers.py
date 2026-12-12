@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, QThread, Signal, Slot
 
 from app.config.logging_config import get_logger
 from app.core.exceptions import WorkerCancelledError
@@ -140,3 +140,4 @@ class WorkerCoordinator(QObject):
                 thread.quit()
                 thread.wait(timeout_ms)
         self._active.clear()
+        QCoreApplication.processEvents()
