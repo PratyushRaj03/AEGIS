@@ -1,0 +1,254 @@
+"""Versioned ML artifact serialization, integrity validation, and flow inference."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import joblib
+import numpy as np
+import pandas as pd
+
+from app.core.exceptions import ModelCompatibilityError
+from app.ml.feature_pipeline import validate_schema_compatibility
+from app.schemas.flow_schema import FLOW_SCHEMA_VERSION
+
+
+def compute_artifact_sha256(path: Path) -> str:
+    """Compute SHA-256 checksum for a serialized model artifact."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(65_536):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+@dataclass(slots=True)
+class LoadedModelBundle:
+    """Validated runtime model bundle ready for flow scoring."""
+
+    model_name: str
+    model_version: str
+    model_type: str
+    algorithm: str
+    schema_version: str
+    feature_columns: list[str]
+    target_classes: list[str]
+    decision_threshold: float | None
+    preprocessor: Any
+    estimator: Any
+    label_encoder: Any | None
+
+
+class ModelRegistry:
+    """Saves, loads, and validates versioned scikit-learn bundles on local disk."""
+
+    def __init__(self, models_dir: Path) -> None:
+        self.models_dir = models_dir.resolve()
+        self.models_dir.mkdir(parents=True, exist_ok=True)
+
+    def save_bundle(
+        self,
+        *,
+        model_name: str,
+        model_version: str,
+        model_type: str,
+        algorithm: str,
+        schema_version: str,
+        feature_columns: list[str],
+        target_classes: list[str],
+        decision_threshold: float | None,
+        preprocessor: Any,
+        estimator: Any,
+        label_encoder: Any | None,
+        metadata: dict[str, Any],
+    ) -> tuple[Path, str, Path]:
+        """Serialize model pipeline with SHA-256 and sidecar metadata manifest."""
+        validate_schema_compatibility(feature_columns, schema_version)
+
+        safe_name = "".join(
+            ch if (ch.isalnum() or ch in {"_", "-"}) else "_" for ch in model_name.strip()
+        )
+        stem = f"{safe_name}_{model_version}_{uuid4().hex[:8]}"
+        artifact_path = self.models_dir / f"{stem}.joblib"
+        metadata_path = self.models_dir / f"{stem}.meta.json"
+
+        payload = {
+            "model_name": model_name,
+            "model_version": model_version,
+            "model_type": model_type,
+            "algorithm": algorithm,
+            "schema_version": schema_version,
+            "feature_columns": list(feature_columns),
+            "target_classes": list(target_classes),
+            "decision_threshold": decision_threshold,
+            "preprocessor": preprocessor,
+            "estimator": estimator,
+            "label_encoder": label_encoder,
+        }
+        joblib.dump(payload, artifact_path, compress=3)
+        sha256 = compute_artifact_sha256(artifact_path)
+
+        manifest = {
+            "model_name": model_name,
+            "model_version": model_version,
+            "model_type": model_type,
+            "algorithm": algorithm,
+            "schema_version": schema_version,
+            "feature_columns": list(feature_columns),
+            "target_classes": list(target_classes),
+            "decision_threshold": decision_threshold,
+            "artifact_sha256": sha256,
+            "saved_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+            **metadata,
+        }
+        metadata_path.write_text(json.dumps(manifest, indent=2, default=str), encoding="utf-8")
+        return artifact_path, sha256, metadata_path
+
+    @staticmethod
+    def load_and_validate(
+        artifact_path: Path | str,
+        *,
+        expected_sha256: str | None = None,
+    ) -> LoadedModelBundle:
+        """Load a model artifact, verify SHA-256 integrity, and enforce aegis.flow.v1."""
+        path = Path(artifact_path)
+        if not path.exists() or not path.is_file():
+            raise ModelCompatibilityError(f"Model artifact not found: {path}")
+
+        if expected_sha256:
+            actual_sha = compute_artifact_sha256(path)
+            if actual_sha != expected_sha256:
+                raise ModelCompatibilityError(
+                    f"Model artifact checksum mismatch for '{path.name}'."
+                )
+
+        try:
+            payload = joblib.load(path)
+        except Exception as exc:
+            raise ModelCompatibilityError(
+                f"Failed to deserialize model artifact '{path.name}': {exc}"
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise ModelCompatibilityError(f"Invalid artifact container in '{path.name}'.")
+
+        required = {
+            "model_name",
+            "model_version",
+            "model_type",
+            "algorithm",
+            "schema_version",
+            "feature_columns",
+            "target_classes",
+            "preprocessor",
+            "estimator",
+        }
+        missing = sorted(required - set(payload.keys()))
+        if missing:
+            raise ModelCompatibilityError(
+                f"Model artifact '{path.name}' missing required keys: {missing}"
+            )
+
+        validate_schema_compatibility(
+            payload["feature_columns"],
+            str(payload["schema_version"]),
+        )
+
+        return LoadedModelBundle(
+            model_name=str(payload["model_name"]),
+            model_version=str(payload["model_version"]),
+            model_type=str(payload["model_type"]),
+            algorithm=str(payload["algorithm"]),
+            schema_version=str(payload["schema_version"]),
+            feature_columns=list(payload["feature_columns"]),
+            target_classes=list(payload["target_classes"]),
+            decision_threshold=payload.get("decision_threshold"),
+            preprocessor=payload["preprocessor"],
+            estimator=payload["estimator"],
+            label_encoder=payload.get("label_encoder"),
+        )
+
+
+def predict_with_bundle(
+    bundle: LoadedModelBundle,
+    x_df: pd.DataFrame,
+) -> list[dict[str, Any]]:
+    """Run inference on schema-aligned flow DataFrame without fabricating probabilities."""
+    validate_schema_compatibility(list(x_df.columns), bundle.schema_version)
+    if bundle.schema_version != FLOW_SCHEMA_VERSION:
+        raise ModelCompatibilityError(
+            f"Unsupported bundle schema version: {bundle.schema_version}"
+        )
+    if x_df.empty:
+        return []
+
+    aligned = x_df[bundle.feature_columns]
+    x_trans = bundle.preprocessor.transform(aligned)
+    results: list[dict[str, Any]] = []
+
+    if bundle.model_type == "supervised":
+        proba_matrix: np.ndarray | None = None
+        if hasattr(bundle.estimator, "predict_proba"):
+            proba_matrix = bundle.estimator.predict_proba(x_trans)
+
+        if (
+            len(bundle.target_classes) == 2
+            and proba_matrix is not None
+            and bundle.decision_threshold is not None
+        ):
+            pos_idx = 0 if bundle.target_classes[1] == "BENIGN" else 1
+            raw_preds = np.where(
+                proba_matrix[:, pos_idx] >= bundle.decision_threshold, pos_idx, 1 - pos_idx
+            )
+        else:
+            raw_preds = bundle.estimator.predict(x_trans)
+
+        for row_idx, pred_idx in enumerate(raw_preds):
+            cls_idx = int(pred_idx)
+            predicted_class = (
+                bundle.target_classes[cls_idx]
+                if 0 <= cls_idx < len(bundle.target_classes)
+                else str(cls_idx)
+            )
+            conf: float | None = None
+            prob_dict: dict[str, float] | None = None
+            if proba_matrix is not None:
+                row_probs = proba_matrix[row_idx]
+                conf = round(float(np.max(row_probs)), 4)
+                prob_dict = {
+                    cls_name: round(float(prob), 4)
+                    for cls_name, prob in zip(bundle.target_classes, row_probs, strict=False)
+                }
+            results.append(
+                {
+                    "predicted_class": predicted_class,
+                    "anomaly_score": None,
+                    "confidence_or_probability": conf,
+                    "probabilities": prob_dict,
+                    "decision_threshold": bundle.decision_threshold,
+                    "schema_compatibility_ok": True,
+                }
+            )
+    else:
+        scores = -bundle.estimator.decision_function(x_trans)
+        raw_preds = bundle.estimator.predict(x_trans)
+        for score, raw_flag in zip(scores, raw_preds, strict=False):
+            predicted_class = "ANOMALOUS" if int(raw_flag) == -1 else "NORMAL"
+            results.append(
+                {
+                    "predicted_class": predicted_class,
+                    "anomaly_score": round(float(score), 4),
+                    "confidence_or_probability": None,
+                    "probabilities": None,
+                    "decision_threshold": bundle.decision_threshold,
+                    "schema_compatibility_ok": True,
+                }
+            )
+
+    return results
