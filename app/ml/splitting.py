@@ -262,11 +262,25 @@ class LeakageSafeSplitter:
                     train_idx = [trainval_idx[i] for i in tr_rel.tolist()]
                     val_idx = [trainval_idx[i] for i in val_rel.tolist()]
                     if train_idx and val_idx and test_idx:
+                        all_classes = set(work_y.astype(str))
+                        tr_classes = set(work_y.iloc[train_idx].astype(str))
+                        va_classes = set(work_y.iloc[val_idx].astype(str))
+                        te_classes = set(work_y.iloc[test_idx].astype(str))
+                        if (
+                            tr_classes == all_classes
+                            and va_classes == all_classes
+                            and te_classes == all_classes
+                        ):
+                            notes.append(
+                                "Group-aware stratified split kept endpoint pairs disjoint "
+                                "across splits."
+                            )
+                            return train_idx, val_idx, test_idx, "group_stratified"
                         notes.append(
-                            "Group-aware stratified split kept endpoint pairs disjoint "
-                            "across splits."
+                            "Group-aware split omitted minority class(es) from at least one "
+                            "split due to few distinct endpoint pairs; falling back to stratified "
+                            "split."
                         )
-                        return train_idx, val_idx, test_idx, "group_stratified"
             except Exception as exc:
                 notes.append(
                     f"Group-aware split unavailable ({exc}); falling back to stratified split."

@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from threading import Event
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from app.core.exceptions import DataLeakageError, MLError, ModelCompatibilityError
+from app.core.exceptions import (
+    DataLeakageError,
+    MLError,
+    ModelCompatibilityError,
+    WorkerCancelledError,
+)
 from app.schemas.flow_schema import (
     FLOW_SCHEMA_VERSION,
     FlowFeatureEnvelope,
@@ -74,6 +81,107 @@ FORBIDDEN_FEATURE_TOKENS: frozenset[str] = frozenset(
 
 _NORMAL_LABEL_SYNONYMS = {"benign", "normal", "0", "0.0", "legitimate"}
 
+_DATASET_FEATURE_SOURCE_COLUMNS: dict[str, dict[str, tuple[str, ...]]] = {
+    "cicids2017": {
+        "protocol": ("Protocol", "protocol"),
+        "src_port": ("Source Port", "Src Port", "src_port"),
+        "dst_port": ("Destination Port", "Dst Port", "dst_port"),
+        "duration_sec": ("Flow Duration", "duration_sec"),
+        "fwd_packets": ("Total Fwd Packets", "Tot Fwd Pkts", "fwd_packets"),
+        "bwd_packets": ("Total Backward Packets", "Tot Bwd Pkts", "bwd_packets"),
+        "fwd_bytes": ("Total Length of Fwd Packets", "TotLen Fwd Pkts", "fwd_bytes"),
+        "bwd_bytes": ("Total Length of Bwd Packets", "TotLen Bwd Pkts", "bwd_bytes"),
+        "packets_per_sec": ("Flow Packets/s", "Flow Pkts/s", "packets_per_sec"),
+        "bytes_per_sec": ("Flow Bytes/s", "Flow Byts/s", "bytes_per_sec"),
+        "pkt_size_min": ("Min Packet Length", "Pkt Len Min", "pkt_size_min"),
+        "pkt_size_max": ("Max Packet Length", "Pkt Len Max", "pkt_size_max"),
+        "pkt_size_mean": ("Packet Length Mean", "Pkt Len Mean", "pkt_size_mean"),
+        "pkt_size_std": ("Packet Length Std", "Pkt Len Std", "pkt_size_std"),
+        "iat_min": ("Flow IAT Min", "iat_min"),
+        "iat_max": ("Flow IAT Max", "iat_max"),
+        "iat_mean": ("Flow IAT Mean", "iat_mean"),
+        "iat_std": ("Flow IAT Std", "iat_std"),
+        "syn_flag_count": ("SYN Flag Count", "SYN Flag Cnt", "syn_flag_count"),
+        "ack_flag_count": ("ACK Flag Count", "ACK Flag Cnt", "ack_flag_count"),
+        "fin_flag_count": ("FIN Flag Count", "FIN Flag Cnt", "fin_flag_count"),
+        "rst_flag_count": ("RST Flag Count", "RST Flag Cnt", "rst_flag_count"),
+    },
+    "unsw_nb15": {
+        "protocol": ("proto", "protocol"),
+        "src_port": ("sport", "src_port"),
+        "dst_port": ("dsport", "dst_port"),
+        "duration_sec": ("dur", "duration_sec"),
+        "fwd_packets": ("spkts", "fwd_packets"),
+        "bwd_packets": ("dpkts", "bwd_packets"),
+        "fwd_bytes": ("sbytes", "fwd_bytes"),
+        "bwd_bytes": ("dbytes", "bwd_bytes"),
+        "iat_mean": ("sinpkt", "iat_mean"),
+    },
+}
+
+_MISSING_STRINGS = frozenset({"", "nan", "none", "null", "na"})
+
+
+def _audit_raw_feature_quality(
+    work: pd.DataFrame,
+    *,
+    dataset_key: str,
+) -> dict[str, dict[str, int]]:
+    """Inspect mapped columns for missing, infinite, negative sentinel, and non-numeric values."""
+    missing_counts: dict[str, int] = {}
+    infinite_counts: dict[str, int] = {}
+    invalid_counts: dict[str, int] = {}
+    negative_counts: dict[str, int] = {}
+
+    source_map = _DATASET_FEATURE_SOURCE_COLUMNS.get(dataset_key, {})
+    columns_present = set(work.columns)
+
+    for feature_col in ALL_FLOW_FEATURE_COLUMNS:
+        candidates = source_map.get(feature_col, (feature_col,))
+        matched_col = next((c for c in candidates if c in columns_present), None)
+        if matched_col is None and feature_col in columns_present:
+            matched_col = feature_col
+        if matched_col is None:
+            continue
+
+        raw_series = work[matched_col]
+        str_lower = raw_series.astype(str).str.strip().str.lower()
+        is_missing = raw_series.isna() | str_lower.isin(_MISSING_STRINGS)
+
+        if feature_col == "protocol":
+            miss_n = int(is_missing.sum())
+            if miss_n > 0:
+                missing_counts[feature_col] = miss_n
+            continue
+
+        numeric = pd.to_numeric(raw_series, errors="coerce")
+        is_inf = pd.Series(np.isinf(numeric.fillna(0.0).to_numpy()), index=raw_series.index)
+        is_neg = (numeric < 0) & pd.Series(
+            np.isfinite(numeric.fillna(0.0).to_numpy()), index=raw_series.index
+        )
+        is_non_numeric = numeric.isna() & ~is_missing
+
+        miss_n = int(is_missing.sum())
+        inf_n = int(is_inf.sum())
+        neg_n = int(is_neg.sum())
+        inv_n = neg_n + int(is_non_numeric.sum())
+
+        if miss_n > 0:
+            missing_counts[feature_col] = miss_n
+        if inf_n > 0:
+            infinite_counts[feature_col] = inf_n
+        if neg_n > 0:
+            negative_counts[feature_col] = neg_n
+        if inv_n > 0:
+            invalid_counts[feature_col] = inv_n
+
+    return {
+        "missing_values_per_feature": missing_counts,
+        "infinite_values_per_feature": infinite_counts,
+        "invalid_values_per_feature": invalid_counts,
+        "negative_sentinel_counts_per_feature": negative_counts,
+    }
+
 
 def assert_no_forbidden_features(columns: Sequence[str]) -> None:
     """Reject target labels, identifiers, or raw endpoint/file attributes in model features."""
@@ -133,6 +241,7 @@ def prepare_dataset_frame(
     dataset_key: str,
     label_column: str | None = None,
     require_labels: bool = True,
+    cancel_event: Event | None = None,
 ) -> tuple[pd.DataFrame, pd.Series | None, pd.Series | None, dict[str, Any]]:
     """Map an imported dataset DataFrame into aegis.flow.v1 features + isolated targets."""
     if df.empty:
@@ -143,23 +252,55 @@ def prepare_dataset_frame(
     if "aegis_normalized_label" in work.columns and label_column is None:
         label_column = "aegis_normalized_label"
 
+    original_rows = int(len(work))
+    raw_quality = _audit_raw_feature_quality(work, dataset_key=dataset_key)
+
     feature_rows: list[dict[str, Any]] = []
     labels: list[str | None] = []
     groups: list[str | None] = []
     mapped_col_counts: dict[str, int] = {col: 0 for col in ALL_FLOW_FEATURE_COLUMNS}
 
-    for row in work.to_dict(orient="records"):
-        env = _map_row(row, dataset_key=dataset_key, label_column=label_column)
+    rows_rejected_mapping = 0
+    rows_rejected_invalid_label = 0
+    rejection_reasons: list[str] = []
+    max_reasons = 25
+
+    col_names = list(work.columns)
+    for row_idx, values in enumerate(work.itertuples(index=False, name=None)):
+        if cancel_event is not None and row_idx % 5000 == 0 and cancel_event.is_set():
+            raise WorkerCancelledError("ML preprocessing cancelled by user.")
+
+        row = dict(zip(col_names, values, strict=False))
+        try:
+            env = _map_row(row, dataset_key=dataset_key, label_column=label_column)
+        except Exception as exc:
+            rows_rejected_mapping += 1
+            if len(rejection_reasons) < max_reasons:
+                rejection_reasons.append(
+                    f"row {row_idx}: mapping rejected ({type(exc).__name__}: {exc})"
+                )
+            continue
+
+        raw_lbl = env.ground_truth_label
+        if raw_lbl is None and label_column and label_column in row:
+            raw_lbl = row.get(label_column)
+        norm_lbl = normalize_target_label(raw_lbl)
+
+        if require_labels and norm_lbl is None:
+            rows_rejected_invalid_label += 1
+            if len(rejection_reasons) < max_reasons:
+                rejection_reasons.append(
+                    f"row {row_idx}: rejected due to missing/invalid label ({raw_lbl!r})"
+                )
+            continue
+
         feat_dict = env.normalized_features.model_dump()
         feature_rows.append(feat_dict)
         for col, val in feat_dict.items():
             if val is not None:
                 mapped_col_counts[col] += 1
 
-        raw_lbl = env.ground_truth_label
-        if raw_lbl is None and label_column and label_column in row:
-            raw_lbl = row.get(label_column)
-        labels.append(normalize_target_label(raw_lbl))
+        labels.append(norm_lbl)
 
         src_ip = env.metadata.src_ip
         dst_ip = env.metadata.dst_ip
@@ -169,6 +310,12 @@ def prepare_dataset_frame(
         else:
             groups.append(None)
 
+    if not feature_rows:
+        reason_hint = rejection_reasons[0] if rejection_reasons else "no valid rows remained"
+        raise MLError(
+            f"No valid rows remained after schema mapping and label validation ({reason_hint})."
+        )
+
     x_df = pd.DataFrame(feature_rows, columns=list(ALL_FLOW_FEATURE_COLUMNS))
     for num_col in NUMERIC_FLOW_FEATURES:
         x_df[num_col] = pd.to_numeric(x_df[num_col], errors="coerce").astype("float64")
@@ -176,23 +323,16 @@ def prepare_dataset_frame(
 
     assert_no_forbidden_features(list(x_df.columns))
 
-    y_series = pd.Series(labels, name="ground_truth_label", dtype="object")
-    if require_labels:
-        valid_mask = y_series.notna()
-        dropped = int((~valid_mask).sum())
-        if dropped > 0:
-            x_df = x_df.loc[valid_mask].reset_index(drop=True)
-            y_series = y_series.loc[valid_mask].reset_index(drop=True)
-            groups = [g for g, keep in zip(groups, valid_mask, strict=False) if keep]
-        if x_df.empty:
-            raise MLError(
-                "No valid ground-truth labels found in the selected dataset "
-                "for supervised training."
-            )
-    else:
-        dropped = 0
-        if y_series.isna().all():
-            y_series = None
+    y_series: pd.Series | None = pd.Series(labels, name="ground_truth_label", dtype="object")
+    if y_series is not None and not require_labels and y_series.isna().all():
+        y_series = None
+
+    class_distribution: dict[str, int] = {}
+    valid_label_count = 0
+    if y_series is not None:
+        valid_labels = y_series.dropna().astype(str)
+        valid_label_count = int(len(valid_labels))
+        class_distribution = {str(k): int(v) for k, v in valid_labels.value_counts().items()}
 
     group_series: pd.Series | None = None
     if any(g is not None for g in groups):
@@ -201,15 +341,43 @@ def prepare_dataset_frame(
             name="endpoint_group",
         )
 
+    zero_duration_flows = int((x_df["duration_sec"] == 0.0).sum())
+    post_map_missing_per_feature = {
+        col: int(x_df[col].isna().sum())
+        for col in NUMERIC_FLOW_FEATURES
+        if int(x_df[col].isna().sum()) > 0
+    }
     populated_cols = [c for c, cnt in mapped_col_counts.items() if cnt > 0]
     missing_cols = [c for c, cnt in mapped_col_counts.items() if cnt == 0]
+    rows_retained = int(len(x_df))
+    rows_rejected = rows_rejected_mapping + rows_rejected_invalid_label
+
+    preprocessing_audit: dict[str, Any] = {
+        "schema_version": FLOW_SCHEMA_VERSION,
+        "dataset_key": dataset_key,
+        "original_rows": original_rows,
+        "rows_retained": rows_retained,
+        "rows_rejected": rows_rejected,
+        "rows_rejected_mapping": rows_rejected_mapping,
+        "rows_rejected_invalid_label": rows_rejected_invalid_label,
+        "rejection_reasons": rejection_reasons,
+        "zero_duration_flows": zero_duration_flows,
+        "valid_label_count": valid_label_count,
+        "class_distribution": class_distribution,
+        "final_feature_count": len(ALL_FLOW_FEATURE_COLUMNS),
+        **raw_quality,
+        "post_map_missing_per_feature": post_map_missing_per_feature,
+    }
+
     schema_report = {
         "schema_version": FLOW_SCHEMA_VERSION,
-        "total_mapped_rows": int(len(x_df)),
-        "rows_dropped_missing_label": dropped,
+        "total_mapped_rows": rows_retained,
+        "rows_dropped_missing_label": rows_rejected_invalid_label,
+        "rows_rejected_mapping": rows_rejected_mapping,
         "populated_features": populated_cols,
         "unavailable_features": missing_cols,
         "feature_count": len(ALL_FLOW_FEATURE_COLUMNS),
+        "preprocessing_audit": preprocessing_audit,
     }
     return x_df, y_series, group_series, schema_report
 

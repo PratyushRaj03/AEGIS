@@ -181,6 +181,7 @@ def train_ml_pipeline(
         dataset_key=dataset_key,
         label_column=label_column,
         require_labels=is_supervised,
+        cancel_event=cancel_event,
     )
     _check_cancel(cancel_event)
 

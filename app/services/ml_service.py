@@ -112,6 +112,19 @@ class MLService:
                 cancel_event=cancel_event,
             )
 
+            prep_audit = result.schema_report.get("preprocessing_audit", {})
+            logger.info(
+                "Preprocessing audit for %s: original=%s retained=%s rejected=%s "
+                "zero_duration=%s schema=%s features=%s",
+                imp.file_name,
+                prep_audit.get("original_rows"),
+                prep_audit.get("rows_retained"),
+                prep_audit.get("rows_rejected"),
+                prep_audit.get("zero_duration_flows"),
+                prep_audit.get("schema_version"),
+                prep_audit.get("final_feature_count"),
+            )
+
             existing_same_name = [
                 m for m in self._database.list_trained_models(limit=200)
                 if m.model_name == config.model_name
@@ -135,6 +148,7 @@ class MLService:
                     "dataset_key": imp.dataset_key,
                     "dataset_file": imp.file_name,
                     "random_seed": config.random_seed,
+                    "preprocessing_audit": prep_audit,
                     "val_metrics": result.val_metrics,
                     "test_metrics": result.test_metrics,
                 },
@@ -178,6 +192,13 @@ class MLService:
                 feature_importance=result.feature_importance,
                 decision_threshold=result.decision_threshold,
                 leakage_audit=result.leakage_audit.to_dict(),
+                preprocessing_config={
+                    "schema_version": FLOW_SCHEMA_VERSION,
+                    "scale_numeric": config.scale_numeric,
+                    "deduplicate_before_split": config.deduplicate_before_split,
+                    "fit_scope": "train_split_only",
+                    "preprocessing_audit": prep_audit,
+                },
             )
             self._database.update_processing_job(
                 job.id,
@@ -208,6 +229,7 @@ class MLService:
                 "model_type": registered.model_type,
                 "algorithm": registered.algorithm,
                 "artifact_path": registered.artifact_path,
+                "preprocessing_audit": prep_audit,
                 "test_metrics": result.test_metrics,
             }
 

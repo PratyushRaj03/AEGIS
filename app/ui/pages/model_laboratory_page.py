@@ -730,6 +730,8 @@ class ModelLaboratoryPage(BasePage):
         va = json.loads(exp.val_metrics_json or "{}")
         te = json.loads(exp.test_metrics_json or "{}")
         audit = json.loads(exp.leakage_audit_json or "{}")
+        prep_cfg = json.loads(exp.preprocessing_config_json or "{}")
+        prep_audit = prep_cfg.get("preprocessing_audit", {})
         fi = json.loads(exp.feature_importance_json or "[]")
 
         metric_keys = (
@@ -797,6 +799,26 @@ class ModelLaboratoryPage(BasePage):
             f"Cross-Split Overlap (tr-te): {audit.get('cross_split_feature_overlap_train_test')}",
             f"Notes: {audit.get('notes', [])}",
         ]
+        if prep_audit:
+            audit_lines.extend(
+                [
+                    "--- Preprocessing Audit ---",
+                    f"Schema Version: {prep_audit.get('schema_version')}  |  "
+                    f"Final Feature Count: {prep_audit.get('final_feature_count')}",
+                    f"Rows: original={prep_audit.get('original_rows')}, "
+                    f"retained={prep_audit.get('rows_retained')}, "
+                    f"rejected={prep_audit.get('rows_rejected')} "
+                    f"(zero-duration={prep_audit.get('zero_duration_flows')})",
+                    f"Valid Labels: {prep_audit.get('valid_label_count')}  |  "
+                    f"Class Dist: {prep_audit.get('class_distribution')}",
+                    f"Missing/Feature: {prep_audit.get('missing_values_per_feature')}",
+                    f"Infinite/Feature: {prep_audit.get('infinite_values_per_feature')}",
+                    f"Invalid/Negative Sentinel/Feature: "
+                    f"{prep_audit.get('invalid_values_per_feature')}",
+                ]
+            )
+            if prep_audit.get("rejection_reasons"):
+                audit_lines.append(f"Rejection Sample: {prep_audit.get('rejection_reasons')}")
         if exp.error_message:
             audit_lines.append(f"Error: {exp.error_message}")
         self._eval_audit_viewer.setPlainText("\n".join(audit_lines))

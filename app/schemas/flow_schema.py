@@ -10,40 +10,72 @@ from pydantic import BaseModel, Field
 FLOW_SCHEMA_VERSION = "aegis.flow.v1"
 
 _PROTOCOL_MAP: dict[str, str] = {
+    "0": "PROTO_0",
+    "1": "ICMP",
     "6": "TCP",
     "17": "UDP",
-    "1": "ICMP",
+    "58": "ICMPv6",
     "tcp": "TCP",
     "udp": "UDP",
     "icmp": "ICMP",
+    "icmpv6": "ICMPv6",
 }
 
 
-def _safe_float(value: Any) -> float | None:
-    if value is None or value == "":
-        return None
+def classify_numeric_value(value: Any) -> tuple[float | None, str]:
+    """Parse numeric value and classify issues ('ok', 'missing', 'nan', 'inf', 'invalid')."""
+    if value is None:
+        return None, "missing"
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped or stripped.lower() in {"nan", "none", "null", "na"}:
+            return None, "missing"
+        value = stripped
     try:
         parsed = float(value)
     except (TypeError, ValueError):
-        return None
-    if math.isnan(parsed) or math.isinf(parsed):
+        return None, "invalid"
+    if math.isnan(parsed):
+        return None, "nan"
+    if math.isinf(parsed):
+        return None, "inf"
+    return parsed, "ok"
+
+
+def _safe_float(value: Any) -> float | None:
+    parsed, status = classify_numeric_value(value)
+    return parsed if status == "ok" else None
+
+
+def _safe_non_negative_float(value: Any) -> float | None:
+    parsed, status = classify_numeric_value(value)
+    if status != "ok" or parsed is None or parsed < 0.0:
         return None
     return parsed
 
 
-def _safe_int(value: Any) -> int | None:
-    parsed = _safe_float(value)
+def _safe_non_negative_int(value: Any) -> int | None:
+    parsed = _safe_non_negative_float(value)
     if parsed is None:
         return None
     return int(round(parsed))
+
+
+def _safe_port(value: Any) -> int | None:
+    parsed = _safe_non_negative_int(value)
+    if parsed is None or parsed > 65535:
+        return None
+    return parsed
 
 
 def _normalize_protocol(value: Any) -> str | None:
     if value is None:
         return None
     key = str(value).strip().lower()
-    if not key or key in {"nan", "none"}:
+    if not key or key in {"nan", "none", "<missing>"}:
         return None
+    if key.endswith(".0") and key[:-2].isdigit():
+        key = key[:-2]
     return _PROTOCOL_MAP.get(key, key.upper())
 
 
@@ -122,6 +154,13 @@ def _derive_rates(
     return pps, bps
 
 
+def _microsec_to_sec(value: Any) -> float | None:
+    parsed = _safe_non_negative_float(value)
+    if parsed is None:
+        return None
+    return round(parsed / 1_000_000.0, 6)
+
+
 def map_pcap_flow_to_standard(
     flow_data: dict[str, Any],
     *,
@@ -129,36 +168,36 @@ def map_pcap_flow_to_standard(
 ) -> FlowFeatureEnvelope:
     """Map an extracted bidirectional PCAP flow dictionary into StandardFlowFeatures."""
     tcp_flags = flow_data.get("tcp_flags_counts") or {}
-    duration = _safe_float(flow_data.get("duration_sec"))
-    total_packets = _safe_int(flow_data.get("total_packets"))
-    total_bytes = _safe_int(flow_data.get("total_bytes"))
+    duration = _safe_non_negative_float(flow_data.get("duration_sec"))
+    total_packets = _safe_non_negative_int(flow_data.get("total_packets"))
+    total_bytes = _safe_non_negative_int(flow_data.get("total_bytes"))
     pps, bps = _derive_rates(duration, total_packets, total_bytes)
 
     normalized = StandardFlowFeatures(
         protocol=_normalize_protocol(flow_data.get("protocol")),
-        src_port=_safe_int(flow_data.get("src_port")),
-        dst_port=_safe_int(flow_data.get("dst_port")),
+        src_port=_safe_port(flow_data.get("src_port")),
+        dst_port=_safe_port(flow_data.get("dst_port")),
         duration_sec=duration,
-        fwd_packets=_safe_int(flow_data.get("fwd_packets")),
-        bwd_packets=_safe_int(flow_data.get("bwd_packets")),
+        fwd_packets=_safe_non_negative_int(flow_data.get("fwd_packets")),
+        bwd_packets=_safe_non_negative_int(flow_data.get("bwd_packets")),
         total_packets=total_packets,
-        fwd_bytes=_safe_int(flow_data.get("fwd_bytes")),
-        bwd_bytes=_safe_int(flow_data.get("bwd_bytes")),
+        fwd_bytes=_safe_non_negative_int(flow_data.get("fwd_bytes")),
+        bwd_bytes=_safe_non_negative_int(flow_data.get("bwd_bytes")),
         total_bytes=total_bytes,
         packets_per_sec=pps,
         bytes_per_sec=bps,
-        pkt_size_min=_safe_float(flow_data.get("pkt_size_min")),
-        pkt_size_max=_safe_float(flow_data.get("pkt_size_max")),
-        pkt_size_mean=_safe_float(flow_data.get("pkt_size_mean")),
-        pkt_size_std=_safe_float(flow_data.get("pkt_size_std")),
-        iat_min=_safe_float(flow_data.get("iat_min")),
-        iat_max=_safe_float(flow_data.get("iat_max")),
-        iat_mean=_safe_float(flow_data.get("iat_mean")),
-        iat_std=_safe_float(flow_data.get("iat_std")),
-        syn_flag_count=_safe_int(tcp_flags.get("SYN")) if tcp_flags else None,
-        ack_flag_count=_safe_int(tcp_flags.get("ACK")) if tcp_flags else None,
-        fin_flag_count=_safe_int(tcp_flags.get("FIN")) if tcp_flags else None,
-        rst_flag_count=_safe_int(tcp_flags.get("RST")) if tcp_flags else None,
+        pkt_size_min=_safe_non_negative_float(flow_data.get("pkt_size_min")),
+        pkt_size_max=_safe_non_negative_float(flow_data.get("pkt_size_max")),
+        pkt_size_mean=_safe_non_negative_float(flow_data.get("pkt_size_mean")),
+        pkt_size_std=_safe_non_negative_float(flow_data.get("pkt_size_std")),
+        iat_min=_safe_non_negative_float(flow_data.get("iat_min")),
+        iat_max=_safe_non_negative_float(flow_data.get("iat_max")),
+        iat_mean=_safe_non_negative_float(flow_data.get("iat_mean")),
+        iat_std=_safe_non_negative_float(flow_data.get("iat_std")),
+        syn_flag_count=_safe_non_negative_int(tcp_flags.get("SYN")) if tcp_flags else None,
+        ack_flag_count=_safe_non_negative_int(tcp_flags.get("ACK")) if tcp_flags else None,
+        fin_flag_count=_safe_non_negative_int(tcp_flags.get("FIN")) if tcp_flags else None,
+        rst_flag_count=_safe_non_negative_int(tcp_flags.get("RST")) if tcp_flags else None,
     )
     mapped, missing = _compute_field_coverage(normalized)
     metadata = FlowFeatureMetadata(
@@ -180,38 +219,46 @@ def map_pcap_flow_to_standard(
 
 
 def map_cicids2017_row_to_standard(row: dict[str, Any]) -> FlowFeatureEnvelope:
-    """Map a CICIDS2017 CSV row into StandardFlowFeatures without inventing missing fields."""
+    """Map a CICIDS2017 CSV row into StandardFlowFeatures, sanitizing negative sentinels."""
     cleaned = {str(k).strip(): v for k, v in row.items()}
     raw_label = cleaned.get("Label")
-    label = str(raw_label).strip() if raw_label is not None and str(raw_label).strip() else None
+    label_txt = str(raw_label).strip() if raw_label is not None else ""
+    label = (
+        label_txt
+        if label_txt and label_txt.lower() not in {"nan", "none", "null", "<missing>"}
+        else None
+    )
 
     raw_features = {k: v for k, v in cleaned.items() if k != "Label"}
 
-    # CICIDS2017 stores Flow Duration and IAT in microseconds
-    dur_us = _safe_float(cleaned.get("Flow Duration"))
-    duration_sec = round(dur_us / 1_000_000.0, 6) if dur_us is not None and dur_us >= 0 else None
+    # CICIDS2017 stores Flow Duration and IAT in microseconds; negative durations are clock-skew
+    # sentinels (-1, -12) that produce bogus negative rates (-2000000.0).
+    duration_sec = _microsec_to_sec(cleaned.get("Flow Duration"))
 
-    fwd_pkts = _safe_int(cleaned.get("Total Fwd Packets"))
-    bwd_pkts = _safe_int(cleaned.get("Total Backward Packets"))
+    fwd_pkts = _safe_non_negative_int(cleaned.get("Total Fwd Packets"))
+    bwd_pkts = _safe_non_negative_int(cleaned.get("Total Backward Packets"))
     total_pkts = (
         fwd_pkts + bwd_pkts if fwd_pkts is not None and bwd_pkts is not None else None
     )
 
-    fwd_bytes = _safe_int(cleaned.get("Total Length of Fwd Packets"))
-    bwd_bytes = _safe_int(cleaned.get("Total Length of Bwd Packets"))
+    fwd_bytes = _safe_non_negative_int(cleaned.get("Total Length of Fwd Packets"))
+    bwd_bytes = _safe_non_negative_int(cleaned.get("Total Length of Bwd Packets"))
     total_bytes = (
         fwd_bytes + bwd_bytes if fwd_bytes is not None and bwd_bytes is not None else None
     )
 
-    iat_min_us = _safe_float(cleaned.get("Flow IAT Min"))
-    iat_max_us = _safe_float(cleaned.get("Flow IAT Max"))
-    iat_mean_us = _safe_float(cleaned.get("Flow IAT Mean"))
-    iat_std_us = _safe_float(cleaned.get("Flow IAT Std"))
+    # Zero-duration or invalid-duration flows have undefined Flow Packets/s and Flow Bytes/s
+    if duration_sec is None or duration_sec <= 0.0:
+        packets_per_sec = None
+        bytes_per_sec = None
+    else:
+        packets_per_sec = _safe_non_negative_float(cleaned.get("Flow Packets/s"))
+        bytes_per_sec = _safe_non_negative_float(cleaned.get("Flow Bytes/s"))
 
     normalized = StandardFlowFeatures(
         protocol=_normalize_protocol(cleaned.get("Protocol")),
-        src_port=_safe_int(cleaned.get("Source Port")),
-        dst_port=_safe_int(cleaned.get("Destination Port")),
+        src_port=_safe_port(cleaned.get("Source Port")),
+        dst_port=_safe_port(cleaned.get("Destination Port")),
         duration_sec=duration_sec,
         fwd_packets=fwd_pkts,
         bwd_packets=bwd_pkts,
@@ -219,28 +266,20 @@ def map_cicids2017_row_to_standard(row: dict[str, Any]) -> FlowFeatureEnvelope:
         fwd_bytes=fwd_bytes,
         bwd_bytes=bwd_bytes,
         total_bytes=total_bytes,
-        packets_per_sec=_safe_float(cleaned.get("Flow Packets/s")),
-        bytes_per_sec=_safe_float(cleaned.get("Flow Bytes/s")),
-        pkt_size_min=_safe_float(cleaned.get("Min Packet Length")),
-        pkt_size_max=_safe_float(cleaned.get("Max Packet Length")),
-        pkt_size_mean=_safe_float(cleaned.get("Packet Length Mean")),
-        pkt_size_std=_safe_float(cleaned.get("Packet Length Std")),
-        iat_min=round(iat_min_us / 1_000_000.0, 6)
-        if iat_min_us is not None and iat_min_us >= 0
-        else None,
-        iat_max=round(iat_max_us / 1_000_000.0, 6)
-        if iat_max_us is not None and iat_max_us >= 0
-        else None,
-        iat_mean=round(iat_mean_us / 1_000_000.0, 6)
-        if iat_mean_us is not None and iat_mean_us >= 0
-        else None,
-        iat_std=round(iat_std_us / 1_000_000.0, 6)
-        if iat_std_us is not None and iat_std_us >= 0
-        else None,
-        syn_flag_count=_safe_int(cleaned.get("SYN Flag Count")),
-        ack_flag_count=_safe_int(cleaned.get("ACK Flag Count")),
-        fin_flag_count=_safe_int(cleaned.get("FIN Flag Count")),
-        rst_flag_count=_safe_int(cleaned.get("RST Flag Count")),
+        packets_per_sec=packets_per_sec,
+        bytes_per_sec=bytes_per_sec,
+        pkt_size_min=_safe_non_negative_float(cleaned.get("Min Packet Length")),
+        pkt_size_max=_safe_non_negative_float(cleaned.get("Max Packet Length")),
+        pkt_size_mean=_safe_non_negative_float(cleaned.get("Packet Length Mean")),
+        pkt_size_std=_safe_non_negative_float(cleaned.get("Packet Length Std")),
+        iat_min=_microsec_to_sec(cleaned.get("Flow IAT Min")),
+        iat_max=_microsec_to_sec(cleaned.get("Flow IAT Max")),
+        iat_mean=_microsec_to_sec(cleaned.get("Flow IAT Mean")),
+        iat_std=_microsec_to_sec(cleaned.get("Flow IAT Std")),
+        syn_flag_count=_safe_non_negative_int(cleaned.get("SYN Flag Count")),
+        ack_flag_count=_safe_non_negative_int(cleaned.get("ACK Flag Count")),
+        fin_flag_count=_safe_non_negative_int(cleaned.get("FIN Flag Count")),
+        rst_flag_count=_safe_non_negative_int(cleaned.get("RST Flag Count")),
     )
     mapped, missing = _compute_field_coverage(normalized)
     metadata = FlowFeatureMetadata(
@@ -273,38 +312,46 @@ def map_unsw_nb15_row_to_standard(row: dict[str, Any]) -> FlowFeatureEnvelope:
 
     raw_features = {k: v for k, v in cleaned.items() if k not in {"label", "attack_cat"}}
 
-    duration = _safe_float(cleaned.get("dur"))
-    fwd_pkts = _safe_int(cleaned.get("spkts"))
-    bwd_pkts = _safe_int(cleaned.get("dpkts"))
+    duration = _safe_non_negative_float(cleaned.get("dur"))
+    fwd_pkts = _safe_non_negative_int(cleaned.get("spkts"))
+    bwd_pkts = _safe_non_negative_int(cleaned.get("dpkts"))
     total_pkts = (
         fwd_pkts + bwd_pkts if fwd_pkts is not None and bwd_pkts is not None else None
     )
 
-    fwd_bytes = _safe_int(cleaned.get("sbytes"))
-    bwd_bytes = _safe_int(cleaned.get("dbytes"))
+    fwd_bytes = _safe_non_negative_int(cleaned.get("sbytes"))
+    bwd_bytes = _safe_non_negative_int(cleaned.get("dbytes"))
     total_bytes = (
         fwd_bytes + bwd_bytes if fwd_bytes is not None and bwd_bytes is not None else None
     )
 
     pps, bps = _derive_rates(duration, total_packets=total_pkts, total_bytes=total_bytes)
 
-    smean = _safe_float(cleaned.get("smean"))
-    dmean = _safe_float(cleaned.get("dmean"))
+    smean = _safe_non_negative_float(cleaned.get("smean"))
+    dmean = _safe_non_negative_float(cleaned.get("dmean"))
     if smean is not None and dmean is not None:
         pkt_size_mean = round((smean + dmean) / 2.0, 4)
     else:
         pkt_size_mean = smean if smean is not None else dmean
 
     # UNSW-NB15 stores sinpkt / dinpkt in milliseconds
-    sinpkt_ms = _safe_float(cleaned.get("sinpkt"))
-    dinpkt_ms = _safe_float(cleaned.get("dinpkt"))
-    iat_candidates = [v / 1000.0 for v in (sinpkt_ms, dinpkt_ms) if v is not None and v >= 0]
+    sinpkt_ms = _safe_non_negative_float(cleaned.get("sinpkt"))
+    dinpkt_ms = _safe_non_negative_float(cleaned.get("dinpkt"))
+    iat_candidates = [v / 1000.0 for v in (sinpkt_ms, dinpkt_ms) if v is not None]
     iat_mean = round(sum(iat_candidates) / len(iat_candidates), 6) if iat_candidates else None
+
+    rate_val = _safe_non_negative_float(cleaned.get("rate"))
+    if duration is None or duration <= 0.0:
+        packets_per_sec = None
+        bytes_per_sec = None
+    else:
+        packets_per_sec = rate_val if rate_val is not None else pps
+        bytes_per_sec = bps
 
     normalized = StandardFlowFeatures(
         protocol=_normalize_protocol(cleaned.get("proto")),
-        src_port=_safe_int(cleaned.get("sport")),
-        dst_port=_safe_int(cleaned.get("dsport")),
+        src_port=_safe_port(cleaned.get("sport")),
+        dst_port=_safe_port(cleaned.get("dsport")),
         duration_sec=duration,
         fwd_packets=fwd_pkts,
         bwd_packets=bwd_pkts,
@@ -312,8 +359,8 @@ def map_unsw_nb15_row_to_standard(row: dict[str, Any]) -> FlowFeatureEnvelope:
         fwd_bytes=fwd_bytes,
         bwd_bytes=bwd_bytes,
         total_bytes=total_bytes,
-        packets_per_sec=_safe_float(cleaned.get("rate")) or pps,
-        bytes_per_sec=bps,
+        packets_per_sec=packets_per_sec,
+        bytes_per_sec=bytes_per_sec,
         pkt_size_mean=pkt_size_mean,
         iat_mean=iat_mean,
     )
@@ -344,32 +391,35 @@ def map_generic_row_to_standard(
     label: str | None = None
     if label_column and label_column in cleaned:
         raw_lbl = cleaned[label_column]
-        if raw_lbl is not None and str(raw_lbl).strip():
-            label = str(raw_lbl).strip()
+        lbl_txt = str(raw_lbl).strip() if raw_lbl is not None else ""
+        if lbl_txt and lbl_txt.lower() not in {"nan", "none", "null", "<missing>"}:
+            label = lbl_txt
 
     raw_features = {k: v for k, v in cleaned.items() if k != label_column}
     lower_map = {k.lower(): v for k, v in raw_features.items()}
 
-    duration = _safe_float(lower_map.get("duration_sec") or lower_map.get("duration"))
-    total_packets = _safe_int(lower_map.get("total_packets") or lower_map.get("packets"))
-    total_bytes = _safe_int(lower_map.get("total_bytes") or lower_map.get("bytes"))
+    duration = _safe_non_negative_float(lower_map.get("duration_sec") or lower_map.get("duration"))
+    total_packets = _safe_non_negative_int(
+        lower_map.get("total_packets") or lower_map.get("packets")
+    )
+    total_bytes = _safe_non_negative_int(lower_map.get("total_bytes") or lower_map.get("bytes"))
     pps, bps = _derive_rates(duration, total_packets, total_bytes)
 
     normalized = StandardFlowFeatures(
         protocol=_normalize_protocol(lower_map.get("protocol") or lower_map.get("proto")),
-        src_port=_safe_int(lower_map.get("src_port") or lower_map.get("sport")),
-        dst_port=_safe_int(lower_map.get("dst_port") or lower_map.get("dport")),
+        src_port=_safe_port(lower_map.get("src_port") or lower_map.get("sport")),
+        dst_port=_safe_port(lower_map.get("dst_port") or lower_map.get("dport")),
         duration_sec=duration,
-        fwd_packets=_safe_int(lower_map.get("fwd_packets")),
-        bwd_packets=_safe_int(lower_map.get("bwd_packets")),
+        fwd_packets=_safe_non_negative_int(lower_map.get("fwd_packets")),
+        bwd_packets=_safe_non_negative_int(lower_map.get("bwd_packets")),
         total_packets=total_packets,
-        fwd_bytes=_safe_int(lower_map.get("fwd_bytes")),
-        bwd_bytes=_safe_int(lower_map.get("bwd_bytes")),
+        fwd_bytes=_safe_non_negative_int(lower_map.get("fwd_bytes")),
+        bwd_bytes=_safe_non_negative_int(lower_map.get("bwd_bytes")),
         total_bytes=total_bytes,
         packets_per_sec=pps,
         bytes_per_sec=bps,
-        pkt_size_mean=_safe_float(lower_map.get("pkt_size_mean")),
-        iat_mean=_safe_float(lower_map.get("iat_mean")),
+        pkt_size_mean=_safe_non_negative_float(lower_map.get("pkt_size_mean")),
+        iat_mean=_safe_non_negative_float(lower_map.get("iat_mean")),
     )
     mapped, missing = _compute_field_coverage(normalized)
     metadata = FlowFeatureMetadata(

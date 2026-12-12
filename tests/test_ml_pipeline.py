@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from pydantic import ValidationError
 
 from app.core.exceptions import DataLeakageError, MLError, ModelCompatibilityError
 from app.ml.feature_pipeline import (
@@ -18,7 +19,7 @@ from app.ml.feature_pipeline import (
 from app.ml.registry import ModelRegistry, predict_with_bundle
 from app.ml.splitting import LeakageSafeSplitter
 from app.ml.trainer import TrainingConfig, train_ml_pipeline
-from app.schemas.flow_schema import FLOW_SCHEMA_VERSION
+from app.schemas.flow_schema import FLOW_SCHEMA_VERSION, StandardFlowFeatures
 
 
 def make_synthetic_cicids_dataframe(rows_per_class: int = 36) -> pd.DataFrame:
@@ -237,3 +238,154 @@ def test_too_small_dataset_raises_ml_error() -> None:
     cfg = TrainingConfig(model_name="tiny_reject", algorithm="random_forest", n_estimators=10)
     with pytest.raises(MLError):
         train_ml_pipeline(df, dataset_key="cicids2017", config=cfg)
+
+
+def test_cicids2017_sentinel_zero_duration_nan_inf_and_invalid_label_regression() -> None:
+    """Regression: CICIDS2017 edge cases audit cleanly without Pydantic validation crashes."""
+    with pytest.raises(ValidationError):
+        StandardFlowFeatures(packets_per_sec=-2_000_000.0)
+
+    base = make_synthetic_cicids_dataframe(1).iloc[0].to_dict()
+    rows = [
+        # 0: Normal BENIGN flow with identifiers that must be excluded from X
+        {
+            **base,
+            "Flow ID": "192.168.10.10-172.16.0.1-40000-443-6",
+            "Timestamp": "07/07/2017 09:00:01",
+            "Label": "BENIGN",
+        },
+        # 1: DDoS flow
+        {
+            **base,
+            "Flow ID": "10.20.30.100-172.16.1.1-55000-80-6",
+            "Timestamp": "07/07/2017 09:00:02",
+            "Destination Port": 80,
+            "SYN Flag Count": 40,
+            "Label": "DDoS",
+        },
+        # 2: Zero-duration flow yielding infinite rates
+        {
+            **base,
+            "Flow Duration": 0,
+            "Flow Packets/s": np.inf,
+            "Flow Bytes/s": np.inf,
+            "Label": "BENIGN",
+        },
+        # 3: NaN rate & missing feature
+        {
+            **base,
+            "Flow Bytes/s": np.nan,
+            "Packet Length Std": None,
+            "Label": "BENIGN",
+        },
+        # 4: Exact CICFlowMeter negative sentinel failure (-1 us -> -2000000 pkt/s, -12000000 B/s)
+        {
+            **base,
+            "Flow Duration": -1,
+            "Flow Packets/s": -2_000_000.0,
+            "Flow Bytes/s": -12_000_000.0,
+            "Flow IAT Min": -13.0,
+            "Protocol": 0,
+            "Label": "BENIGN",
+        },
+        # 5: Invalid/missing label row (must be transparently rejected)
+        {
+            **base,
+            "Label": np.nan,
+        },
+    ]
+    df = pd.DataFrame(rows)
+
+    x_df, y_series, _, schema_report = prepare_dataset_frame(
+        df, dataset_key="cicids2017", label_column="Label", require_labels=True
+    )
+
+    assert list(x_df.columns) == list(ALL_FLOW_FEATURE_COLUMNS)
+    assert len(x_df.columns) == 24
+    for forbidden in ("Label", "Flow ID", "Timestamp", "Source IP", "Destination IP"):
+        assert forbidden not in x_df.columns
+
+    assert y_series is not None
+    assert y_series.tolist() == ["BENIGN", "DDoS", "BENIGN", "BENIGN", "BENIGN"]
+
+    # Genuine zero-duration preserved, undefined/sentinel rates set to NaN for train-only imputation
+    assert x_df.loc[2, "duration_sec"] == 0.0
+    assert pd.isna(x_df.loc[2, "packets_per_sec"])
+    assert pd.isna(x_df.loc[2, "bytes_per_sec"])
+    assert pd.isna(x_df.loc[3, "bytes_per_sec"])
+    assert pd.isna(x_df.loc[3, "pkt_size_std"])
+    assert pd.isna(x_df.loc[4, "duration_sec"])
+    assert pd.isna(x_df.loc[4, "packets_per_sec"])
+    assert pd.isna(x_df.loc[4, "bytes_per_sec"])
+    assert pd.isna(x_df.loc[4, "iat_min"])
+    assert x_df.loc[4, "protocol"] == "PROTO_0"
+
+    audit = schema_report["preprocessing_audit"]
+    assert audit["schema_version"] == FLOW_SCHEMA_VERSION
+    assert audit["final_feature_count"] == 24
+    assert audit["original_rows"] == 6
+    assert audit["rows_retained"] == 5
+    assert audit["rows_rejected"] == 1
+    assert audit["rows_rejected_invalid_label"] == 1
+    assert audit["zero_duration_flows"] == 1
+    assert audit["valid_label_count"] == 5
+    assert audit["class_distribution"] == {"BENIGN": 4, "DDoS": 1}
+    assert audit["missing_values_per_feature"]["bytes_per_sec"] >= 1
+    assert audit["missing_values_per_feature"]["pkt_size_std"] >= 1
+    assert audit["infinite_values_per_feature"]["packets_per_sec"] == 1
+    assert audit["infinite_values_per_feature"]["bytes_per_sec"] == 1
+    assert audit["invalid_values_per_feature"]["packets_per_sec"] == 1
+    assert audit["invalid_values_per_feature"]["bytes_per_sec"] == 1
+    assert audit["invalid_values_per_feature"]["duration_sec"] == 1
+    assert audit["invalid_values_per_feature"]["iat_min"] == 1
+    assert any("missing/invalid label" in reason for reason in audit["rejection_reasons"])
+
+
+def test_cicids2017_edge_case_training_uses_train_only_imputation(tmp_path: Path) -> None:
+    """Pipeline trains cleanly with negative sentinels and imputes NaNs on train split only."""
+    df = make_synthetic_cicids_dataframe(30)
+    # Inject CICFlowMeter negative sentinels, zero-duration infs, and NaNs across samples
+    df.loc[0, "Flow Duration"] = -1
+    df.loc[0, "Flow Packets/s"] = -2_000_000.0
+    df.loc[0, "Flow Bytes/s"] = -12_000_000.0
+    df.loc[1, "Flow Duration"] = 0
+    df.loc[1, "Flow Packets/s"] = np.inf
+    df.loc[1, "Flow Bytes/s"] = np.nan
+
+    cfg = TrainingConfig(
+        model_name="cicids_edge_rf",
+        algorithm="random_forest",
+        n_estimators=20,
+        max_depth=6,
+        random_seed=42,
+    )
+    result = train_ml_pipeline(df, dataset_key="cicids2017", label_column="Label", config=cfg)
+
+    assert set(result.target_classes) == {"BENIGN", "DDoS"}
+    audit = result.schema_report["preprocessing_audit"]
+    assert audit["original_rows"] == 60
+    assert audit["rows_retained"] == 60
+    assert audit["rows_rejected"] == 0
+    assert audit["zero_duration_flows"] == 1
+    assert audit["invalid_values_per_feature"]["packets_per_sec"] == 1
+
+    registry = ModelRegistry(tmp_path / "models")
+    art_path, sha256, _ = registry.save_bundle(
+        model_name=cfg.model_name,
+        model_version="v1",
+        model_type=cfg.model_type,
+        algorithm=cfg.algorithm,
+        schema_version=result.schema_version,
+        feature_columns=result.feature_columns,
+        target_classes=result.target_classes,
+        decision_threshold=result.decision_threshold,
+        preprocessor=result.preprocessor,
+        estimator=result.estimator,
+        label_encoder=result.label_encoder,
+        metadata={"preprocessing_audit": audit},
+    )
+    bundle = ModelRegistry.load_and_validate(art_path, expected_sha256=sha256)
+    x_edge, _, _, _ = prepare_dataset_frame(df.iloc[:4], dataset_key="cicids2017")
+    preds = predict_with_bundle(bundle, x_edge)
+    assert len(preds) == 4
+    assert all(p["predicted_class"] in {"BENIGN", "DDoS"} for p in preds)

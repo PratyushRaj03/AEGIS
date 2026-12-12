@@ -679,6 +679,7 @@ class DatabaseManager:
         feature_importance: list[dict[str, Any]] | None = None,
         decision_threshold: float | None = None,
         leakage_audit: dict[str, Any] | None = None,
+        preprocessing_config: dict[str, Any] | None = None,
         error_message: str | None = None,
     ) -> None:
         """Finalize an ML experiment with evaluation metrics and leakage audit."""
@@ -704,6 +705,8 @@ class DatabaseManager:
             exp.decision_threshold = decision_threshold
             if leakage_audit is not None:
                 exp.leakage_audit_json = json.dumps(leakage_audit, default=str)
+            if preprocessing_config is not None:
+                exp.preprocessing_config_json = json.dumps(preprocessing_config, default=str)
             exp.error_message = error_message
             exp.completed_at = datetime.now(UTC)
 
