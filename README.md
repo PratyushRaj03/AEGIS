@@ -2,8 +2,8 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 2 Complete & Merged to `main`** (`82897c7`) — Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis.
-> Machine learning model training, deep learning, LangGraph orchestration, and local LLM execution are intentionally scoped for Phases 3–5 and remain unstarted.
+> **Current Status:** **Phase 3 Complete** (on branch `feat/phase3-ml-detection`) — Machine Learning Threat Detection & Model Laboratory.
+> Multi-agent LangGraph orchestration, Ollama LLM execution, and autonomous incident response remain unstarted and scoped for Phases 4–5.
 
 ---
 
@@ -24,7 +24,7 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | :--- | :--- | :--- |
 | **Phase 1** | Repository initialization, core config/logging, SQLite metadata store, dark PySide6 workstation shell, 10-module navigation, unit & UI tests | **Complete** |
 | **Phase 2** | Streaming PCAP/PCAPNG ingestion (`Scapy`), bidirectional flow extraction, `CICIDS2017`/`UNSW-NB15` dataset framework (`Pandas`), `StandardFlowFeatures`, `PyQtGraph` Network Monitor, enhanced `System Logs` | **Complete & Merged (`main`)** |
-| **Phase 3** | Custom anomaly detection & classification models (`PyTorch`, `Scikit-learn`), Model Laboratory evaluation | Planned |
+| **Phase 3** | CPU-friendly ML threat classification (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`), `IsolationForest` anomaly detection, leakage-safe splitting, SHA-256 model registry, `Model Laboratory` UI, and `Network Monitor` flow inference | **Complete (`feat/phase3-ml-detection`)** |
 | **Phase 4** | Investigation Lab timeline & entity correlation, local Threat Intelligence IOC enrichment | Planned |
 | **Phase 5** | Multi-agent `LangGraph` + `Ollama` orchestration, internal `FastAPI` AI bridge, automated Incident Reports | Planned |
 
@@ -32,17 +32,17 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 
 ## Technology Stack
 
-### Installed (Phases 1 & 2)
+### Installed (Phases 1–3)
 - **Language:** Python 3.13.7 (compatible with Python 3.11+)
 - **Desktop GUI & Charts:** PySide6 `6.12.1`, PyQtGraph `0.14.0`, NumPy `2.5.5`
+- **Machine Learning:** Scikit-learn `1.10.0`, SciPy `1.18.1`, Joblib `1.6.0`
 - **Packet & Dataset Engineering:** Scapy `2.8.0` (streaming `PcapReader`/`PcapNgReader`), Pandas `3.1.2`
 - **Database & ORM:** SQLite (WAL mode) + SQLAlchemy `2.1.10`
 - **Configuration & Validation:** Pydantic `2.14.4`, `pydantic-settings` `2.16.4`, `python-dotenv` `1.2.4`
 - **Testing & Quality:** Pytest `9.2.0`, Ruff `0.17.6`
 
-### Future Integrations (Phases 3–5)
-- **ML & Deep Learning:** PyTorch, Scikit-learn
-- **AI & Orchestration:** LangGraph, LangChain, Ollama, FastAPI
+### Future Integrations (Phases 4–5)
+- **Deep Learning & Agents:** PyTorch (optional Phase 3+ extension), LangGraph, LangChain, Ollama, FastAPI
 
 ---
 
@@ -90,6 +90,15 @@ python run.py
 ### Network Monitor — Dataset Catalog, Class Imbalance & Normalization Explorer
 ![AEGIS Network Monitor Datasets](assets/images/network_monitor_datasets_preview.png)
 
+### Model Laboratory — Evaluation Workspace
+![AEGIS Model Laboratory Evaluation](assets/images/model_laboratory_eval_preview.png)
+
+### Model Laboratory — Honest Empty State (No Local Models Yet)
+![AEGIS Model Laboratory Empty](assets/images/model_laboratory_empty_preview.png)
+
+### Network Monitor — Flow Explorer with ML Predictions
+![AEGIS Network Monitor ML Inference](assets/images/network_monitor_ml_preview.png)
+
 ### System Logs — Search, Timestamp & Auto-Refresh
 ![AEGIS System Logs](assets/images/system_logs_preview.png)
 
@@ -105,10 +114,11 @@ AEGIS/
 │   ├── core/                    # Path resolution, exceptions, lifecycle bootstrap
 │   ├── database/                # SQLite DatabaseManager, schema upgrades, ORM models
 │   ├── datasets/                # Catalog (CICIDS2017/UNSW-NB15), inspector, normalizer
+│   ├── ml/                      # Preprocessing, leakage-safe splitting, trainers, evaluator, registry
 │   ├── schemas/                 # StandardFlowFeatures and source mapping adapters
-│   ├── services/                # SystemStatusService, TelemetryService, DatasetService
+│   ├── services/                # SystemStatusService, TelemetryService, DatasetService, MLService
 │   ├── telemetry/               # Streaming PCAP ingestor, flow extractor, privacy policy
-│   ├── workers/                 # QObject/QThread background workers & coordinator
+│   ├── workers/                 # QObject/QThread background ingestion & ML workers
 │   └── ui/                      # PySide6 MainWindow, components, pages, dialogs, themes
 ├── assets/                      # Icons and UI preview screenshots
 ├── docs/                        # Architecture, decisions, dev guide, phase/project logs
@@ -125,6 +135,6 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 2 Complete & Merged to `main` (`v0.2.0`, merge commit `82897c7`, `feat/phase2-telemetry` retained as backup)
+- **Active Phase:** Phase 3 Complete (`v0.3.0`, branch `feat/phase3-ml-detection`, awaiting review)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
-- **Next Step:** Phase 3 — Custom ML Anomaly Detection & Classification Models (unstarted; awaiting explicit authorization).
+- **Next Step:** Review/merge `feat/phase3-ml-detection`, import real local datasets (`CICIDS2017` / `UNSW-NB15`), then authorize Phase 4 (`Investigation Lab` & `Threat Intelligence`).

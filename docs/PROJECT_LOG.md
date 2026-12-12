@@ -4,6 +4,37 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-12 — Phase 3: Machine Learning Threat Detection
+
+### Features Implemented
+1. **ML Database & Registry Extensions (`app/database/models/ml.py`, `database.py`, `paths.py`)**
+   - Upgraded `DatabaseManager` to `SCHEMA_VERSION = "3.0.0-phase3"` with `MLExperiment`, `TrainedModel`, and `FlowPrediction` ORM tables, automatic per-model versioning (`v1`, `v2`, ...), active model toggling, and batch flow prediction persistence.
+   - Added `data/models/` and `data/experiments/` to `AppPaths` and ignored model binaries in `.gitignore`.
+
+2. **Schema-Aligned Preprocessing & Leakage Prevention (`app/ml/feature_pipeline.py`, `splitting.py`)**
+   - Built `prepare_dataset_frame()` mapping `CICIDS2017`, `UNSW-NB15`, and generic CSVs into the 24 canonical `aegis.flow.v1` features while excluding labels, IPs, and file/row identifiers.
+   - Built `LeakageSafeSplitter` enforcing pre-split feature deduplication, group-aware / time-ordered / stratified splitting, and cross-split feature-hash overlap auditing (`LeakageAuditReport`).
+   - Built `build_sklearn_preprocessor()` fitting `SimpleImputer` / `OneHotEncoder` / optional `StandardScaler` exclusively on `X_train`.
+
+3. **Supervised Classifiers, Anomaly Detection, Evaluation & Registry (`app/ml/trainer.py`, `evaluator.py`, `registry.py`)**
+   - Implemented `RandomForestClassifier`, `ExtraTreesClassifier`, `HistGradientBoostingClassifier`, and `IsolationForest`.
+   - Built `ModelEvaluator` computing separate Train/Val/Test metrics, confusion matrices, ROC/PR-AUC, validation-only binary threshold tuning, and feature importances, while strictly separating anomaly scores from attack probabilities.
+   - Built `ModelRegistry` persisting `.joblib` artifacts + `.meta.json` manifests with SHA-256 verification.
+
+4. **Background Workers, Model Laboratory & Network Monitor Integration (`app/services/ml_service.py`, `app/workers/ml_workers.py`, `app/ui/pages/model_laboratory_page.py`, `network_monitor_page.py`)**
+   - Built `MLService` and `QThread` workers (`MLTrainingWorker`, `MLInferenceWorker`).
+   - Built 4-tab `ModelLaboratoryPage` (`Model Overview`, `Training Workspace`, `Evaluation Workspace`, `Model Registry`) and wired `Evaluate Flows (ML)` into `NetworkMonitorPage`.
+
+### Modifications & Bug Fixes
+- **Sequential QThread Shutdown Synchronization (`app/workers/ingestion_workers.py`, `tests/test_ml_ui.py`, `tests/test_network_ui.py`):**
+  - *Issue:* Running `test_ml_training_worker_cancellation` followed by `test_network_monitor_ui_pcap_and_csv_import_workflow` triggered a Qt `Fatal Python error: Aborted` because `loop.exec()` exited on `worker.finished` before `QThread` finished unwinding in C++.
+  - *Fix:* Synchronized cancellation tests on `thread.finished` and added `QCoreApplication.processEvents()` inside `WorkerCoordinator.shutdown()`. Verified all 31 tests pass cleanly in sequence.
+- **EmptyState Multi-Line Height (`app/ui/components/empty_state.py`):**
+  - *Issue:* 4-line empty-state descriptions inside `ModelLaboratoryPage` clipped slightly at the bottom line.
+  - *Fix:* Raised `desc_lbl.setMinimumHeight(68)`.
+
+---
+
 ## 2026-12-11 — Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
 
 ### Features Implemented

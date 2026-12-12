@@ -39,3 +39,19 @@ This document records major technical choices made during AEGIS development and 
 ## ADR-012: `--no-ff` Merge Strategy & Backup Branch Retention for Phase 2
 - **Decision:** Merge `origin/feat/phase2-telemetry` (`d265287`) into `main` using `git merge --no-ff` (`82897c7` on 2026-12-11) and retain `feat/phase2-telemetry` instead of squashing or deleting it immediately.
 - **Reasoning:** Preserves all 9 atomic Phase 2 development commits in history, keeps a clean merge boundary for rollback/auditing, and avoids unrequested branch deletion.
+
+---
+
+## Phase 3 Decisions
+
+## ADR-013: CPU-Friendly Scikit-learn Baselines Prior to Deep Learning
+- **Decision:** Implement `RandomForestClassifier`, `ExtraTreesClassifier`, `HistGradientBoostingClassifier`, and `IsolationForest` using Scikit-learn `1.10.0` before introducing heavy GPU/PyTorch deep learning models.
+- **Reasoning:** Tabular flow features (`aegis.flow.v1`) perform strongly with tree/gradient-boosted ensembles on standard laptop CPUs with fast training, deterministic `random_seed` reproducibility, and interpretable feature importances.
+
+## ADR-014: Pre-Split Feature Deduplication & Train-Only `ColumnTransformer`
+- **Decision:** Deduplicate exact feature vectors before splitting (`LeakageSafeSplitter`), prefer endpoint-pair group splits when cardinality permits, fit `ColumnTransformer` strictly on `X_train`, and tune binary thresholds exclusively on `X_val`.
+- **Reasoning:** Cybersecurity flow datasets frequently contain repeated flows and host-pair bursts; splitting without deduplication or fitting scalers/imputers globally leaks test distribution into training and inflates reported accuracy artificially.
+
+## ADR-015: Separate Anomaly Scores from Attack Probabilities & SHA-256 Model Bundles
+- **Decision:** Persist `anomaly_score` separately from `confidence_or_probability` in `FlowPrediction`, and validate `.joblib` artifacts via SHA-256 checksum + `aegis.flow.v1` schema checks (`ModelRegistry`).
+- **Reasoning:** Prevents `IsolationForest` outlier scores from being misinterpreted as calibrated attack probabilities and ensures incompatible or tampered artifacts fail cleanly before inference.

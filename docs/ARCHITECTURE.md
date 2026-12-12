@@ -68,7 +68,27 @@ AEGIS is a layered, local-first native desktop cybersecurity workstation designe
 
 ---
 
-## 4. Future AI & ML Architecture (Phases 3–5 — Unstarted)
-- **Phase 3 (ML Detection — Unstarted):** `PyTorch` and `Scikit-learn` inference pipelines will consume `StandardFlowFeatures` from `flow_features` and `processed_datasets/`, surfacing calibrated anomaly scores in `Threat Detection` and `Model Laboratory`.
-- **Phases 4–5 (Correlation & Multi-Agent AI — Unstarted):** `Investigation Lab` will correlate flows and logs; a local `FastAPI` bridge will connect `LangGraph` + `Ollama` agents to SQLite evidence stores for auditable autonomous investigation and reporting.
-- **Release Baseline Note:** All Phase 2 subsystems above were merged into `main` via `--no-ff` commit `82897c7` on 2026-12-11 after passing security audit, Ruff, and 22 Pytest checks; `load_csv_dataframe()` remains in-memory after chunked reads for full-table duplicate/correlation analysis.
+## 4. Phase 3 Machine Learning Architecture (`app/ml/`, `app/services/ml_service.py`, `app/workers/ml_workers.py`)
+
+### Feature Schema & Preprocessing (`app/ml/feature_pipeline.py`)
+- Models strictly consume the **24 canonical attributes** of `aegis.flow.v1` (`protocol` categorical + 23 numeric flow duration, directional packet/byte, packet-size, IAT, and TCP-flag features).
+- `assert_no_forbidden_features()` rejects target labels (`Label`, `attack_cat`, `aegis_normalized_label`), IP addresses (`src_ip`, `dst_ip`), IDs, timestamps, or file metadata from entering `X`.
+- `build_sklearn_preprocessor()` uses `SimpleImputer(strategy="median", keep_empty_features=True)` (plus optional `StandardScaler`) for numeric features and `OneHotEncoder(handle_unknown="ignore")` for `protocol`, **fitted exclusively on `X_train`**.
+
+### Data Leakage Prevention & Splitting (`app/ml/splitting.py`)
+- `LeakageSafeSplitter` inspects conflicting labels, removes exact duplicate feature vectors before splitting (`deduplicate_before_split=True`), supports `group_stratified` (`StratifiedGroupKFold` on endpoint pairs), `time_ordered`, and `stratified` splits, and writes a `LeakageAuditReport` verifying `0` cross-split feature-hash overlap.
+
+### Training, Evaluation & Model Registry (`app/ml/trainer.py`, `evaluator.py`, `registry.py`)
+- **Supervised Threat Classification:** `RandomForestClassifier`, `ExtraTreesClassifier`, `HistGradientBoostingClassifier` (supporting `class_weight="balanced"`). Binary decision thresholds are tuned on **Validation** probabilities only; final **Test** splits remain untouched until final evaluation.
+- **Anomaly Detection:** `IsolationForest` fitted on benign training flows when available (or full `X_train`), producing continuous anomaly scores (`-decision_function`) explicitly distinguished from attack probabilities.
+- **Artifact Storage & Versioning:** Versioned `.joblib` bundles + `.meta.json` sidecars stored in `data/models/` (gitignored), validated on load via SHA-256 checksum and `FLOW_SCHEMA_VERSION == "aegis.flow.v1"`.
+- **Database Tracking:** `ml_experiments`, `trained_models`, and `flow_predictions` in SQLite (`3.0.0-phase3`) link every flow prediction in `NetworkMonitorPage` back to a validated model version and `network_flows.id`.
+
+### Hardware & Reproducibility Notes
+- Configured for CPU-only workstations (`n_jobs=1`, deterministic `random_seed` propagated to splits, estimators, and permutation importance).
+
+---
+
+## 5. Future AI Architecture (Phases 4–5 — Unstarted)
+- **Phase 4 (Correlation & Threat Intel — Unstarted):** `Investigation Lab` and `Threat Intelligence` IOC enrichment.
+- **Phase 5 (Multi-Agent AI — Unstarted):** Local `FastAPI` bridge connecting `LangGraph` + `Ollama` agents to SQLite evidence stores for auditable autonomous investigation and reporting.

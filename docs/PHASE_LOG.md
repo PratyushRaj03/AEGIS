@@ -4,6 +4,49 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 3: Machine Learning Threat Detection
+
+- **Status:** **COMPLETE** (on feature branch `feat/phase3-ml-detection`, awaiting review before merge)
+- **Completion Date:** 2026-12-12
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase3-ml-detection`)
+- **Dataset Availability Note:** Local `data/raw_datasets/`, `data/processed_datasets/`, and `data/aegis.db` (`dataset_imports`) currently contain **0** real public benchmark CSVs (`CICIDS2017` / `UNSW-NB15`). Therefore, no real-world model claim is made; all automated tests and preview captures used deterministic synthetic fixtures solely to verify pipeline correctness.
+
+### Deliverables Completed
+- CPU-friendly ML stack (`scikit-learn==1.10.0`, `joblib==1.6.0`, `scipy==1.18.1`) pinned in `requirements.txt`
+- SQLite schema `3.0.0-phase3` (`MLExperiment`, `TrainedModel`, `FlowPrediction`) and `data/models/` + `data/experiments/` paths
+- Schema-aligned `aegis.flow.v1` feature pipeline with forbidden-column guards and train-only `ColumnTransformer`
+- `LeakageSafeSplitter` (deduplication before split, group-aware/time-ordered/stratified split, cross-split hash audit)
+- Supervised models (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`) + `IsolationForest` anomaly detection
+- Separate Train/Val/Test evaluation reports, confusion matrices, ROC/PR-AUC, validation-only threshold tuning, and feature importance
+- SHA-256 + schema-validated `.joblib` `ModelRegistry`
+- `MLService`, `MLTrainingWorker`, `MLInferenceWorker`, `ModelLaboratoryPage`, and `NetworkMonitorPage` flow evaluation integration
+
+### Verification & Tests Executed
+- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!** (0 errors)
+- `.\.venv\Scripts\pytest.exe` → **31 passed in 4.93s** (22 Phase 1–2 tests + 9 ML pipeline unit tests + 2 ML UI/worker integration tests)
+- Real project startup check (`data/aegis.db`): `REAL_STARTUP_OK 0 10 0 0` (verified honest empty states when 0 datasets/models exist locally)
+- Isolated synthetic preview run: trained `ui_preview_rf`, evaluated PCAP flow via `NetworkMonitorPage`, and visually verified `ModelLaboratoryPage` & `CommandCenterPage` screenshots
+
+### Phase 3 Commit History (Branch `feat/phase3-ml-detection`)
+| Hash | Commit Title |
+| :--- | :--- |
+| `4384354` | `chore: install scikit-learn and joblib for Phase 3 ML pipelines` |
+| `8b24768` | `feat(db): extend SQLite schema for ML experiments, model registry, and predictions` |
+| `e508d89` | `feat(ml): add network flow preprocessing pipeline and leakage-safe splitting` |
+| `d8bfeb7` | `feat(ml): implement supervised classification, anomaly detection, evaluation, and registry` |
+| `ef0bc26` | `feat(ml): add MLService, QThread ML workers, and ApplicationContext wiring` |
+| `b045dcc` | `feat(ui): implement Model Laboratory workstation and Network Monitor ML inference` |
+| `d2d413a` | `test(ml): add Phase 3 ML pipeline, worker, and Model Laboratory UI tests` |
+| `4f978d5` | `fix(ui): expand EmptyState description height and update Phase 3 UI previews` |
+
+*(Final Phase 3 documentation commit appended immediately after this log entry; see `git log`.)*
+
+### Deferred to Future Phases (Strict Scope Control)
+- **Phase 4:** `Investigation Lab` correlation and `Threat Intelligence` IOC lookups.
+- **Phase 5:** `LangGraph`, `Ollama` local LLM integration, `FastAPI` AI bridge, and automated `Incident Reports`.
+
+---
+
 ## Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
 
 - **Status:** **COMPLETE & MERGED TO `main`**

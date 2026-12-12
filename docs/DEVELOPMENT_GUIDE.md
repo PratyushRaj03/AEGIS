@@ -50,6 +50,12 @@ On startup, AEGIS creates `data/aegis.db` (SQLite), `data/raw_datasets/`, `data/
 2. Select a dataset type (`Auto-Detect`, `CICIDS2017`, `UNSW-NB15`, or `Custom CSV`) and click **Import CSV Dataset**.
 3. AEGIS copies the raw CSV to `data/raw_datasets/`, inspects missing/`+/-inf`/duplicate/imbalance metrics, writes a normalized CSV to `data/processed_datasets/`, and displays the full inspection & normalization audit log.
 
+### Training & Evaluating ML Models (`Model Laboratory`)
+1. Ensure at least one labeled CSV dataset (e.g., `CICIDS2017` or `UNSW-NB15`) has been imported locally via **Network Monitor**.
+2. Open **Model Laboratory -> Training Workspace**, choose the imported dataset, algorithm (`random_forest`, `extra_trees`, `hist_gradient_boosting`, or `isolation_forest`), split strategy, and random seed, then click **Start Training Job**.
+3. Inspect **Train / Validation / Final Test** metrics, confusion matrix, feature importances, and leakage audit in **Evaluation Workspace**, and validate/activate artifacts in **Model Registry** (`data/models/*.joblib`).
+4. In **Network Monitor -> Flow Explorer**, select a validated model and click **Evaluate Flows (ML)** to score imported PCAP flows with traceable `FlowPrediction` records.
+
 ---
 
 ## 4. Testing & Code Quality
