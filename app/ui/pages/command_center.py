@@ -214,9 +214,9 @@ class CommandCenterPage(BasePage):
         incident_empty = EmptyStateWidget(
             "No Security Incidents Recorded",
             (
-                "AEGIS does not fabricate synthetic security alerts in Phase 1. Verified "
+                "AEGIS never fabricates synthetic security alerts. Verified "
                 "incident narratives and AI-generated executive reports will appear here once "
-                "detection and reporting engines are active."
+                "autonomous triage and reporting engines are active."
             ),
             badge_text="NO LIVE EVENTS",
             badge_variant="planned",

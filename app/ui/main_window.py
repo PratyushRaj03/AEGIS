@@ -168,14 +168,17 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def _show_notifications(self) -> None:
+        snapshot = self._context.status_service.build_snapshot()
+        db_state = "Connected" if snapshot.database_connected else "Unavailable"
         QMessageBox.information(
             self,
             "AEGIS Notifications",
             (
-                "0 active security alerts.\n\n"
-                "Phase 1 Foundation Status:\n"
-                "• Desktop shell, SQLite metadata store, and rotating logger are active.\n"
-                "• Autonomous detection and AI agent notifications start in Phase 3+."
+                "0 active autonomous alerts.\n\n"
+                f"Workstation Posture ({self._context.settings.phase_label}):\n"
+                f"• SQLite Store: {db_state}\n"
+                f"• Rotating Logger: {snapshot.log_size_kb:.1f} KB\n"
+                f"• AI Orchestration: {snapshot.ai_engine_state}"
             ),
         )
 

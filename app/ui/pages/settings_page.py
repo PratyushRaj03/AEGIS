@@ -23,7 +23,7 @@ from app.ui.pages.base_page import BasePage
 
 
 class SettingsPage(BasePage):
-    """Read-only Phase 1 configuration, runtime paths, and AI endpoint posture view."""
+    """Read-only configuration, runtime paths, and AI endpoint posture view."""
 
     about_requested = Signal()
 
@@ -63,12 +63,12 @@ class SettingsPage(BasePage):
 
         # Future AI service endpoints
         ai_panel = SectionPanel(
-            "Local AI & Service Endpoints (Inactive in Phase 1)",
-            badge_text="STANDBY · PHASE 2+",
+            "Local AI & Service Endpoints (Standby — Phase 4/5)",
+            badge_text="STANDBY · PHASE 4+",
             badge_variant="standby",
         )
         ai_table = QTableWidget(2, 3)
-        ai_table.setHorizontalHeaderLabels(["Service", "Configured Endpoint", "Phase 1 State"])
+        ai_table.setHorizontalHeaderLabels(["Service", "Configured Endpoint", "Current State"])
         ai_table.verticalHeader().setVisible(False)
         ai_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         ai_table.setMinimumHeight(104)
@@ -78,7 +78,7 @@ class SettingsPage(BasePage):
         ai_table.setItem(0, 2, QTableWidgetItem("DISABLED (Phase 5 Target)"))
         ai_table.setItem(1, 0, QTableWidgetItem("Internal FastAPI AI Bridge"))
         ai_table.setItem(1, 1, QTableWidgetItem(self._settings.ai_service_url))
-        ai_table.setItem(1, 2, QTableWidgetItem("DISABLED (Phase 2+ Target)"))
+        ai_table.setItem(1, 2, QTableWidgetItem("DISABLED (Phase 4+ Target)"))
         a_header = ai_table.horizontalHeader()
         a_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         a_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
