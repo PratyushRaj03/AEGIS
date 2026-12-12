@@ -206,3 +206,26 @@ class CrossDatasetEvaluation(Base):
         DateTime(timezone=True), nullable=False, default=_utc_now
     )
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class GeneralizationReportRecord(Base):
+    """Persists Phase 3.5 ML generalization investigations and benchmark comparisons."""
+
+    __tablename__ = "ml_generalization_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    report_uid: Mapped[str] = mapped_column(
+        String(36), unique=True, nullable=False, default=_new_uid, index=True
+    )
+    dataset_a_import_id: Mapped[int | None] = mapped_column(
+        ForeignKey("dataset_imports.id", ondelete="SET NULL"), nullable=True
+    )
+    dataset_b_import_id: Mapped[int | None] = mapped_column(
+        ForeignKey("dataset_imports.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="completed")
+    report_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utc_now, index=True
+    )

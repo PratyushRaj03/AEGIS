@@ -21,6 +21,7 @@ from app.database.models.metadata import AppMetadata, SystemEventRecord
 from app.database.models.ml import (
     CrossDatasetEvaluation,
     FlowPrediction,
+    GeneralizationReportRecord,
     MLExperiment,
     TrainedModel,
 )
@@ -39,7 +40,7 @@ logger = get_logger("database")
 class DatabaseManager:
     """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
-    SCHEMA_VERSION = "3.1.0-phase3"
+    SCHEMA_VERSION = "3.2.0-phase3.5"
     BATCH_SIZE = 500
 
     def __init__(self, database_path: Path) -> None:
@@ -886,6 +887,45 @@ class DatabaseManager:
         """Fetch a single CrossDatasetEvaluation by primary key."""
         with self.session_scope() as session:
             return session.get(CrossDatasetEvaluation, evaluation_id)
+
+    def save_generalization_report(
+        self,
+        *,
+        dataset_a_import_id: int | None,
+        dataset_b_import_id: int | None,
+        title: str,
+        report: dict[str, Any],
+    ) -> GeneralizationReportRecord:
+        """Persist a completed ML generalization investigation report."""
+        with self.session_scope() as session:
+            rec = GeneralizationReportRecord(
+                dataset_a_import_id=dataset_a_import_id,
+                dataset_b_import_id=dataset_b_import_id,
+                title=title,
+                status="completed",
+                report_json=json.dumps(report, default=str),
+            )
+            session.add(rec)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def list_generalization_reports(self, limit: int = 25) -> list[GeneralizationReportRecord]:
+        """Return persisted Phase 3.5 generalization reports newest first."""
+        with self.session_scope() as session:
+            stmt = (
+                select(GeneralizationReportRecord)
+                .order_by(GeneralizationReportRecord.id.desc())
+                .limit(limit)
+            )
+            return list(session.scalars(stmt).all())
+
+    def get_generalization_report(
+        self, report_id: int
+    ) -> GeneralizationReportRecord | None:
+        """Fetch a single GeneralizationReportRecord by primary key."""
+        with self.session_scope() as session:
+            return session.get(GeneralizationReportRecord, report_id)
 
     def list_trained_models(self, limit: int = 50) -> list[TrainedModel]:
         """Return registered ML models ordered newest first."""

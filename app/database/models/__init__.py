@@ -6,6 +6,7 @@ from app.database.models.metadata import AppMetadata, SystemEventRecord
 from app.database.models.ml import (
     CrossDatasetEvaluation,
     FlowPrediction,
+    GeneralizationReportRecord,
     MLExperiment,
     TrainedModel,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "DatasetMetadata",
     "FlowFeature",
     "FlowPrediction",
+    "GeneralizationReportRecord",
     "MLExperiment",
     "NetworkCapture",
     "NetworkFlow",

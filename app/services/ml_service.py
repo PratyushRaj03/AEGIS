@@ -15,6 +15,7 @@ from app.database.database import DatabaseManager
 from app.datasets.inspector import load_csv_dataframe
 from app.ml.cross_dataset import evaluate_model_cross_dataset
 from app.ml.feature_pipeline import extract_features_from_network_flows, prepare_dataset_frame
+from app.ml.generalization import run_generalization_benchmark_suite
 from app.ml.registry import ModelRegistry, predict_with_bundle
 from app.ml.trainer import TrainingConfig, train_ml_pipeline
 from app.schemas.flow_schema import FLOW_SCHEMA_VERSION
@@ -594,3 +595,75 @@ class MLService:
             progress_callback=_eval_cb,
             cancel_event=cancel_event,
         )
+
+    def list_generalization_reports(self, limit: int = 25):
+        """Return Phase 3.5 generalization investigation records ordered newest first."""
+        return self._database.list_generalization_reports(limit=limit)
+
+    def get_generalization_report(self, report_id: int):
+        """Fetch a single GeneralizationReportRecord by ID."""
+        return self._database.get_generalization_report(report_id)
+
+    def run_generalization_investigation(
+        self,
+        *,
+        dataset_a_import_id: int,
+        dataset_b_import_id: int,
+        random_seed: int = 42,
+        fast_mode: bool = False,
+        progress_callback: Callable[[int, str], None] | None = None,
+        cancel_event: Event | None = None,
+    ) -> dict[str, Any]:
+        """Run Phase 3.5 split audit + cross-attack benchmark suite without mutating models."""
+        if dataset_a_import_id == dataset_b_import_id:
+            raise MLError("Select two distinct dataset imports for generalization comparison.")
+
+        imp_a = self._database.get_dataset_import(dataset_a_import_id)
+        imp_b = self._database.get_dataset_import(dataset_b_import_id)
+        if imp_a is None or imp_b is None:
+            raise MLError("One or both dataset imports were not found.")
+
+        path_a = Path(imp_a.raw_file_path)
+        path_b = Path(imp_b.raw_file_path)
+        if not path_a.exists() or not path_b.exists():
+            raise MLError("Source CSV file for one or both selected datasets is missing on disk.")
+
+        if progress_callback:
+            progress_callback(4, f"Loading {imp_a.file_name} & {imp_b.file_name}...")
+        df_a = load_csv_dataframe(path_a, cancel_event=cancel_event)
+        df_b = load_csv_dataframe(path_b, cancel_event=cancel_event)
+
+        report = run_generalization_benchmark_suite(
+            df_a,
+            df_b,
+            dataset_a_key=imp_a.dataset_key,
+            dataset_b_key=imp_b.dataset_key,
+            dataset_a_name=imp_a.file_name,
+            dataset_b_name=imp_b.file_name,
+            label_col_a=imp_a.label_column,
+            label_col_b=imp_b.label_column,
+            random_seed=random_seed,
+            fast_mode=fast_mode,
+            progress_callback=progress_callback,
+            cancel_event=cancel_event,
+        )
+        title = f"Phase 3.5 Audit: {imp_a.file_name} <-> {imp_b.file_name}"
+        rec = self._database.save_generalization_report(
+            dataset_a_import_id=imp_a.id,
+            dataset_b_import_id=imp_b.id,
+            title=title,
+            report=report,
+        )
+        self._database.record_system_event(
+            level="INFO",
+            source="services.ml",
+            title=f"ML Generalization Investigation Completed (#{rec.id})",
+            detail=(
+                f"{title} | candidates={len(report.get('candidates', []))} | "
+                f"splits_audited={len(report.get('split_strategy_audits', []))}"
+            ),
+            is_demo=False,
+        )
+        if progress_callback:
+            progress_callback(100, f"Generalization investigation complete: {title}")
+        return {"report_id": rec.id, "title": title, **report}
