@@ -11,6 +11,7 @@ from app.core.exceptions import InitializationError
 from app.core.paths import AppPaths
 from app.database.database import DatabaseManager
 from app.services.dataset_service import DatasetService
+from app.services.ml_service import MLService
 from app.services.system_status import SystemStatusService
 from app.services.telemetry_service import TelemetryService
 
@@ -25,6 +26,7 @@ class ApplicationContext:
     status_service: SystemStatusService
     telemetry_service: TelemetryService
     dataset_service: DatasetService
+    ml_service: MLService
     log_file: Path
 
 
@@ -78,6 +80,7 @@ def bootstrap_application(
     )
     telemetry_service = TelemetryService(database=database)
     dataset_service = DatasetService(database=database, paths=paths)
+    ml_service = MLService(database=database, paths=paths)
     logger.info("AEGIS core services ready")
 
     return ApplicationContext(
@@ -87,6 +90,7 @@ def bootstrap_application(
         status_service=status_service,
         telemetry_service=telemetry_service,
         dataset_service=dataset_service,
+        ml_service=ml_service,
         log_file=log_file,
     )
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
@@ -187,7 +186,8 @@ def prepare_dataset_frame(
             groups = [g for g, keep in zip(groups, valid_mask, strict=False) if keep]
         if x_df.empty:
             raise MLError(
-                "No valid ground-truth labels found in the selected dataset for supervised training."
+                "No valid ground-truth labels found in the selected dataset "
+                "for supervised training."
             )
     else:
         dropped = 0

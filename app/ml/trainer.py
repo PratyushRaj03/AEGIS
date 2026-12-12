@@ -62,7 +62,9 @@ SUPPORTED_ALGORITHMS: dict[str, dict[str, str]] = {
     "isolation_forest": {
         "label": "Isolation Forest (Anomaly Detection)",
         "model_type": "anomaly_detection",
-        "description": "Unsupervised anomaly scorer identifying flows deviating from normal traffic.",
+        "description": (
+            "Unsupervised anomaly scorer identifying flows deviating from normal traffic."
+        ),
     },
 }
 
@@ -257,9 +259,10 @@ def train_ml_pipeline(
             progress_callback(78, "Evaluating train, validation, and held-out test splits...")
 
         e0 = time.perf_counter()
-        tr_proba = estimator.predict_proba(x_train_t) if hasattr(estimator, "predict_proba") else None
-        va_proba = estimator.predict_proba(x_val_t) if hasattr(estimator, "predict_proba") else None
-        te_proba = estimator.predict_proba(x_test_t) if hasattr(estimator, "predict_proba") else None
+        has_proba = hasattr(estimator, "predict_proba")
+        tr_proba = estimator.predict_proba(x_train_t) if has_proba else None
+        va_proba = estimator.predict_proba(x_val_t) if has_proba else None
+        te_proba = estimator.predict_proba(x_test_t) if has_proba else None
 
         if len(target_classes) == 2 and va_proba is not None:
             # Determine non-BENIGN positive index if BENIGN is present

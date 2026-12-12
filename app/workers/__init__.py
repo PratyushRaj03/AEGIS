@@ -5,9 +5,12 @@ from app.workers.ingestion_workers import (
     PcapImportWorker,
     WorkerCoordinator,
 )
+from app.workers.ml_workers import MLInferenceWorker, MLTrainingWorker
 
 __all__ = [
     "DatasetImportWorker",
+    "MLInferenceWorker",
+    "MLTrainingWorker",
     "PcapImportWorker",
     "WorkerCoordinator",
 ]

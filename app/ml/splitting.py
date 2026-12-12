@@ -263,7 +263,8 @@ class LeakageSafeSplitter:
                     val_idx = [trainval_idx[i] for i in val_rel.tolist()]
                     if train_idx and val_idx and test_idx:
                         notes.append(
-                            "Group-aware stratified split kept endpoint pairs disjoint across splits."
+                            "Group-aware stratified split kept endpoint pairs disjoint "
+                            "across splits."
                         )
                         return train_idx, val_idx, test_idx, "group_stratified"
             except Exception as exc:
