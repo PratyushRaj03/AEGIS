@@ -81,3 +81,60 @@ class MLInferenceWorker(BaseIngestionWorker):
             self.failed.emit(str(exc))
         finally:
             self.finished.emit()
+
+
+class CrossDatasetEvaluationWorker(BaseIngestionWorker):
+    """Runs leakage-free cross-dataset evaluation (with optional binary training) off GUI thread."""
+
+    def __init__(
+        self,
+        ml_service: MLService,
+        *,
+        mode: str,
+        external_import_id: int,
+        source_import_id: int | None = None,
+        source_model_id: int | None = None,
+        experiment_name: str = "",
+        config: TrainingConfig | None = None,
+    ) -> None:
+        super().__init__()
+        self._ml_service = ml_service
+        self._mode = mode
+        self._external_import_id = external_import_id
+        self._source_import_id = source_import_id
+        self._source_model_id = source_model_id
+        self._experiment_name = experiment_name
+        self._config = config
+
+    @Slot()
+    def run(self) -> None:
+        """Execute cross-dataset experiment on a worker thread cleanly."""
+        try:
+            if self._mode == "train_and_evaluate":
+                assert self._source_import_id is not None
+                summary = self._ml_service.run_binary_cross_dataset_experiment(
+                    source_import_id=self._source_import_id,
+                    external_import_id=self._external_import_id,
+                    experiment_name=self._experiment_name,
+                    config=self._config,
+                    progress_callback=self.progress_changed.emit,
+                    cancel_event=self.cancel_event,
+                )
+            else:
+                assert self._source_model_id is not None
+                summary = self._ml_service.evaluate_model_across_datasets(
+                    source_model_id=self._source_model_id,
+                    external_import_id=self._external_import_id,
+                    experiment_name=self._experiment_name,
+                    progress_callback=self.progress_changed.emit,
+                    cancel_event=self.cancel_event,
+                )
+            self.completed.emit(summary)
+        except WorkerCancelledError as exc:
+            logger.info("CrossDatasetEvaluationWorker cancelled: %s", exc)
+            self.cancelled.emit(str(exc))
+        except Exception as exc:
+            logger.error("CrossDatasetEvaluationWorker failed: %s", exc)
+            self.failed.emit(str(exc))
+        finally:
+            self.finished.emit()

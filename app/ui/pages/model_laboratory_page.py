@@ -42,7 +42,7 @@ from app.ui.pages.base_page import BasePage
 from app.ui.resources.icons import render_svg_icon
 from app.ui.themes.dark_theme import COLORS
 from app.workers.ingestion_workers import WorkerCoordinator
-from app.workers.ml_workers import MLTrainingWorker
+from app.workers.ml_workers import CrossDatasetEvaluationWorker, MLTrainingWorker
 
 
 class ModelLaboratoryPage(BasePage):
@@ -59,11 +59,12 @@ class ModelLaboratoryPage(BasePage):
         super().__init__(parent)
         self._ml = ml_service
         self._workers = worker_coordinator
-        self._active_worker: MLTrainingWorker | None = None
+        self._active_worker: MLTrainingWorker | CrossDatasetEvaluationWorker | None = None
         self._metric_cards: dict[str, MetricCard] = {}
         self._dataset_ids: list[int] = []
         self._experiment_ids: list[int] = []
         self._model_ids: list[int] = []
+        self._cross_eval_ids: list[int] = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -174,6 +175,7 @@ class ModelLaboratoryPage(BasePage):
         self._tabs.addTab(self._build_overview_tab(), "Model Overview")
         self._tabs.addTab(self._build_training_tab(), "Training Workspace")
         self._tabs.addTab(self._build_evaluation_tab(), "Evaluation Workspace")
+        self._tabs.addTab(self._build_cross_dataset_tab(), "Cross-Dataset Audit")
         self._tabs.addTab(self._build_registry_tab(), "Model Registry")
         self._root_layout.addWidget(self._tabs, 1)
 
@@ -462,7 +464,170 @@ class ModelLaboratoryPage(BasePage):
         return tab
 
     # ------------------------------------------------------------------
-    # Tab 4: Model Registry
+    # Tab 4: Cross-Dataset Generalization Audit
+    # ------------------------------------------------------------------
+
+    def _build_cross_dataset_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(10)
+
+        cfg_panel = SectionPanel(
+            "Cross-Dataset Generalization Runner (Zero Leakage)",
+            badge_text="BINARY TRANSFER",
+            badge_variant="info",
+        )
+        form = QFormLayout()
+        form.setSpacing(6)
+
+        self._cross_mode_combo = QComboBox()
+        self._cross_mode_combo.addItem(
+            "Train binary (BENIGN/ATTACK) model on Source -> Evaluate on External",
+            "train_and_evaluate",
+        )
+        self._cross_mode_combo.addItem(
+            "Evaluate existing Registered Model on External Dataset",
+            "evaluate_existing",
+        )
+        self._cross_mode_combo.currentIndexChanged.connect(self._on_cross_mode_changed)
+        form.addRow("Evaluation Mode:", self._cross_mode_combo)
+
+        self._cross_source_combo = QComboBox()
+        form.addRow("Source Training Dataset:", self._cross_source_combo)
+
+        self._cross_model_combo = QComboBox()
+        self._cross_model_combo.setEnabled(False)
+        form.addRow("Selected Model:", self._cross_model_combo)
+
+        self._cross_external_combo = QComboBox()
+        form.addRow("External Evaluation Dataset:", self._cross_external_combo)
+
+        self._cross_exp_name_input = QLineEdit("")
+        self._cross_exp_name_input.setPlaceholderText(
+            "Optional name, e.g. Experiment A: Morning -> Afternoon DDoS"
+        )
+        form.addRow("Experiment Title:", self._cross_exp_name_input)
+
+        lbl_map = QLabel("BENIGN -> BENIGN  |  Bot -> ATTACK  |  DDoS -> ATTACK (audit-isolated)")
+        lbl_map.setObjectName("MutedText")
+        form.addRow("Label Mapping:", lbl_map)
+
+        btn_row = QHBoxLayout()
+        self._run_cross_btn = QPushButton("Run Cross-Dataset Evaluation")
+        self._run_cross_btn.setObjectName("ActionButton")
+        self._run_cross_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._run_cross_btn.clicked.connect(self._on_run_cross_eval_clicked)
+        btn_row.addWidget(self._run_cross_btn)
+        btn_row.addStretch(1)
+        form.addRow("", btn_row)
+        cfg_panel.body_layout.addLayout(form)
+        layout.addWidget(cfg_panel)
+
+        # Saved Cross-Dataset Evaluation selector
+        sel_row = QHBoxLayout()
+        sel_lbl = QLabel("Completed Audits:")
+        sel_lbl.setObjectName("MutedText")
+        sel_row.addWidget(sel_lbl)
+        self._cross_eval_combo = QComboBox()
+        self._cross_eval_combo.currentIndexChanged.connect(self._on_cross_eval_selected)
+        sel_row.addWidget(self._cross_eval_combo, 1)
+        self._cross_status_lbl = QLabel("Status: No cross-dataset audits run yet")
+        self._cross_status_lbl.setObjectName("MutedText")
+        sel_row.addWidget(self._cross_status_lbl)
+        layout.addLayout(sel_row)
+
+        # Comparison Metrics + Confusion Matrix
+        top_grid = QGridLayout()
+        top_grid.setSpacing(10)
+
+        metrics_panel = SectionPanel(
+            "In-Domain Test vs Cross-Dataset Metrics",
+            badge_text="NO EXTERNAL REFIT",
+            badge_variant="live",
+        )
+        self._cross_metrics_table = QTableWidget(0, 4)
+        self._cross_metrics_table.setHorizontalHeaderLabels(
+            ["Metric", "In-Domain Test", "Cross-Dataset", "Delta"]
+        )
+        self._cross_metrics_table.verticalHeader().setVisible(False)
+        self._cross_metrics_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._cross_metrics_table.setMinimumHeight(210)
+        cm_hdr = self._cross_metrics_table.horizontalHeader()
+        cm_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3):
+            cm_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        metrics_panel.body_layout.addWidget(self._cross_metrics_table)
+        top_grid.addWidget(metrics_panel, 0, 0)
+
+        cm_panel = SectionPanel(
+            "External Confusion Matrix & Class Breakdown",
+            badge_text="UNSEEN DATA",
+            badge_variant="info",
+        )
+        self._cross_cm_table = QTableWidget(0, 0)
+        self._cross_cm_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._cross_cm_table.setMinimumHeight(105)
+        cm_panel.body_layout.addWidget(self._cross_cm_table)
+
+        self._cross_class_table = QTableWidget(0, 5)
+        self._cross_class_table.setHorizontalHeaderLabels(
+            ["Class", "Precision", "Recall", "F1-Score", "Support"]
+        )
+        self._cross_class_table.verticalHeader().setVisible(False)
+        self._cross_class_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._cross_class_table.setMinimumHeight(100)
+        cc_hdr = self._cross_class_table.horizontalHeader()
+        cc_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3, 4):
+            cc_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        cm_panel.body_layout.addWidget(self._cross_class_table)
+        top_grid.addWidget(cm_panel, 0, 1)
+        top_grid.setColumnStretch(0, 1)
+        top_grid.setColumnStretch(1, 1)
+        layout.addLayout(top_grid)
+
+        # Distribution shift table + Leakage/Limitations audit
+        bot_grid = QGridLayout()
+        bot_grid.setSpacing(10)
+
+        shift_panel = SectionPanel(
+            "Top Feature Distribution Shifts (Source vs External)",
+            badge_text="KS / Z-SHIFT",
+            badge_variant="info",
+        )
+        self._cross_shift_table = QTableWidget(0, 5)
+        self._cross_shift_table.setHorizontalHeaderLabels(
+            ["Feature", "KS Stat", "Z-Shift", "Source Mean", "External Mean"]
+        )
+        self._cross_shift_table.verticalHeader().setVisible(False)
+        self._cross_shift_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._cross_shift_table.setMinimumHeight(165)
+        sh_hdr = self._cross_shift_table.horizontalHeader()
+        sh_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3, 4):
+            sh_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        shift_panel.body_layout.addWidget(self._cross_shift_table)
+        bot_grid.addWidget(shift_panel, 0, 0)
+
+        audit_panel = SectionPanel(
+            "Leakage Audit, Preprocessing & Transfer Limitations",
+            badge_text="AUDIT TRAIL",
+            badge_variant="live",
+        )
+        self._cross_audit_viewer = QPlainTextEdit()
+        self._cross_audit_viewer.setObjectName("DetailViewer")
+        self._cross_audit_viewer.setReadOnly(True)
+        self._cross_audit_viewer.setMinimumHeight(165)
+        audit_panel.body_layout.addWidget(self._cross_audit_viewer)
+        bot_grid.addWidget(audit_panel, 0, 1)
+        bot_grid.setColumnStretch(0, 1)
+        bot_grid.setColumnStretch(1, 1)
+        layout.addLayout(bot_grid)
+        return tab
+
+    # ------------------------------------------------------------------
+    # Tab 5: Model Registry
     # ------------------------------------------------------------------
 
     def _build_registry_tab(self) -> QWidget:
@@ -552,6 +717,7 @@ class ModelLaboratoryPage(BasePage):
         self._progress_bar.setValue(5)
         self._status_lbl.setText(f"Training {config.model_name} ({config.algorithm})...")
         self._start_train_btn.setEnabled(False)
+        self._run_cross_btn.setEnabled(False)
         self._cancel_btn.setEnabled(True)
 
         worker = MLTrainingWorker(self._ml, import_id, config)
@@ -565,7 +731,7 @@ class ModelLaboratoryPage(BasePage):
     def _on_cancel_clicked(self) -> None:
         if self._active_worker is not None:
             self._active_worker.request_cancel()
-            self._status_lbl.setText("Cancelling training job safely...")
+            self._status_lbl.setText("Cancelling ML job safely...")
             self._cancel_btn.setEnabled(False)
 
     def _on_worker_progress(self, pct: int, message: str) -> None:
@@ -576,6 +742,7 @@ class ModelLaboratoryPage(BasePage):
         self._active_worker = None
         self._progress_bar.setValue(100)
         self._start_train_btn.setEnabled(True)
+        self._run_cross_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         self._status_lbl.setText(
             f"Trained {summary['model_name']} {summary['model_version']} ({summary['algorithm']})."
@@ -588,6 +755,7 @@ class ModelLaboratoryPage(BasePage):
         self._active_worker = None
         self._progress_bar.setValue(0)
         self._start_train_btn.setEnabled(True)
+        self._run_cross_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         self._status_lbl.setText(f"Training cancelled: {reason}")
         self.reload_all_views()
@@ -597,6 +765,7 @@ class ModelLaboratoryPage(BasePage):
         self._active_worker = None
         self._progress_bar.setValue(0)
         self._start_train_btn.setEnabled(True)
+        self._run_cross_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         self._show_error(error_msg)
         self.reload_all_views()
@@ -606,6 +775,130 @@ class ModelLaboratoryPage(BasePage):
         self._status_lbl.setText("ML operation reported an error.")
         self._error_banner.setText(f"ML Error: {message}")
         self._error_banner.setVisible(True)
+
+    # ------------------------------------------------------------------
+    # Cross-Dataset Evaluation Actions
+    # ------------------------------------------------------------------
+
+    def _on_cross_mode_changed(self) -> None:
+        mode = self._cross_mode_combo.currentData()
+        is_existing = mode == "evaluate_existing"
+        self._cross_model_combo.setEnabled(is_existing)
+        self._cross_source_combo.setEnabled(not is_existing)
+
+    def _on_run_cross_eval_clicked(self) -> None:
+        if self._active_worker is not None:
+            return
+        ext_idx = self._cross_external_combo.currentIndex()
+        if ext_idx < 0 or ext_idx >= len(self._dataset_ids):
+            self._show_error("Select an external evaluation dataset first.")
+            return
+        external_import_id = self._dataset_ids[ext_idx]
+        mode = self._cross_mode_combo.currentData()
+        exp_title = self._cross_exp_name_input.text().strip()
+
+        if mode == "train_and_evaluate":
+            src_idx = self._cross_source_combo.currentIndex()
+            if src_idx < 0 or src_idx >= len(self._dataset_ids):
+                self._show_error("Select a source training dataset first.")
+                return
+            source_import_id = self._dataset_ids[src_idx]
+            if source_import_id == external_import_id:
+                self._show_error("Source training and external evaluation datasets must differ.")
+                return
+            cfg = TrainingConfig(
+                model_name=f"cross_eval_src{source_import_id}_binary_rf",
+                algorithm="random_forest",
+                n_estimators=40,
+                max_depth=12,
+                random_seed=self._seed_spin.value(),
+                label_mapping_mode="binary_attack",
+                strict_label_map=True,
+            )
+            self.start_cross_dataset_evaluation(
+                mode="train_and_evaluate",
+                external_import_id=external_import_id,
+                source_import_id=source_import_id,
+                experiment_name=exp_title,
+                config=cfg,
+            )
+        else:
+            m_idx = self._cross_model_combo.currentIndex()
+            if m_idx < 0 or m_idx >= len(self._model_ids):
+                self._show_error("Select a registered model to evaluate.")
+                return
+            self.start_cross_dataset_evaluation(
+                mode="evaluate_existing",
+                external_import_id=external_import_id,
+                source_model_id=self._model_ids[m_idx],
+                experiment_name=exp_title,
+            )
+
+    def start_cross_dataset_evaluation(
+        self,
+        *,
+        mode: str,
+        external_import_id: int,
+        source_import_id: int | None = None,
+        source_model_id: int | None = None,
+        experiment_name: str = "",
+        config: TrainingConfig | None = None,
+    ) -> None:
+        """Run cross-dataset evaluation on a background QThread worker."""
+        self._error_banner.setVisible(False)
+        self._progress_bar.setValue(5)
+        self._status_lbl.setText("Running leakage-free cross-dataset evaluation...")
+        self._start_train_btn.setEnabled(False)
+        self._run_cross_btn.setEnabled(False)
+        self._cancel_btn.setEnabled(True)
+
+        worker = CrossDatasetEvaluationWorker(
+            self._ml,
+            mode=mode,
+            external_import_id=external_import_id,
+            source_import_id=source_import_id,
+            source_model_id=source_model_id,
+            experiment_name=experiment_name,
+            config=config,
+        )
+        self._active_worker = worker
+        worker.progress_changed.connect(self._on_worker_progress)
+        worker.completed.connect(self._on_cross_eval_completed)
+        worker.cancelled.connect(self._on_cross_eval_cancelled)
+        worker.failed.connect(self._on_cross_eval_failed)
+        self._workers.start_worker(worker)
+
+    def _on_cross_eval_completed(self, summary: dict) -> None:
+        self._active_worker = None
+        self._progress_bar.setValue(100)
+        self._start_train_btn.setEnabled(True)
+        self._run_cross_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+        cm = summary.get("cross_metrics", {})
+        self._status_lbl.setText(
+            f"Cross-dataset audit complete ({summary.get('experiment_name')}): "
+            f"F1={cm.get('f1_weighted')} | FPR={cm.get('benign_false_positive_rate')}"
+        )
+        self.reload_all_views()
+        self.models_updated.emit()
+
+    def _on_cross_eval_cancelled(self, reason: str) -> None:
+        self._active_worker = None
+        self._progress_bar.setValue(0)
+        self._start_train_btn.setEnabled(True)
+        self._run_cross_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+        self._status_lbl.setText(f"Cross-dataset evaluation cancelled: {reason}")
+        self.reload_all_views()
+
+    def _on_cross_eval_failed(self, error_msg: str) -> None:
+        self._active_worker = None
+        self._progress_bar.setValue(0)
+        self._start_train_btn.setEnabled(True)
+        self._run_cross_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+        self._show_error(error_msg)
+        self.reload_all_views()
 
     # ------------------------------------------------------------------
     # Refresh & Evaluation Rendering
@@ -621,10 +914,15 @@ class ModelLaboratoryPage(BasePage):
         datasets = self._ml.list_available_datasets(limit=50)
         self._dataset_ids = [d.id for d in datasets]
         self._train_dataset_combo.clear()
+        self._cross_source_combo.clear()
+        self._cross_external_combo.clear()
         for d in datasets:
-            self._train_dataset_combo.addItem(
-                f"#{d.id} {d.file_name} ({d.dataset_key}, {d.total_rows} rows)"
-            )
+            label_txt = f"#{d.id} {d.file_name} ({d.dataset_key}, {d.total_rows} rows)"
+            self._train_dataset_combo.addItem(label_txt)
+            self._cross_source_combo.addItem(label_txt)
+            self._cross_external_combo.addItem(label_txt)
+        if len(datasets) >= 2:
+            self._cross_external_combo.setCurrentIndex(1)
         if datasets:
             self._dataset_readiness_lbl.setText(
                 f"{len(datasets)} imported dataset(s) available locally."
@@ -717,6 +1015,145 @@ class ModelLaboratoryPage(BasePage):
             self._registry_table.setItem(row, 5, QTableWidgetItem(m.validation_status.upper()))
             self._registry_table.setItem(row, 6, QTableWidgetItem("YES" if m.is_active else "NO"))
             self._registry_table.setItem(row, 7, QTableWidgetItem(f"{m.artifact_sha256[:16]}..."))
+
+        self._cross_model_combo.clear()
+        for m in models:
+            self._cross_model_combo.addItem(
+                f"#{m.id} {m.model_name} {m.model_version} ({m.algorithm})"
+            )
+
+        cross_evals = self._ml.list_cross_dataset_evaluations(limit=50)
+        self._cross_eval_ids = [ev.id for ev in cross_evals]
+        self._cross_eval_combo.blockSignals(True)
+        self._cross_eval_combo.clear()
+        for ev in cross_evals:
+            self._cross_eval_combo.addItem(
+                f"#{ev.id} {ev.experiment_name} — {ev.status.upper()}"
+            )
+        self._cross_eval_combo.blockSignals(False)
+        if cross_evals:
+            self._on_cross_eval_selected()
+        else:
+            self._cross_status_lbl.setText("Status: No cross-dataset audits run yet")
+
+    def _on_cross_eval_selected(self) -> None:
+        idx = self._cross_eval_combo.currentIndex()
+        if idx < 0 or idx >= len(self._cross_eval_ids):
+            return
+        ev = self._ml.get_cross_dataset_evaluation(self._cross_eval_ids[idx])
+        if ev is None:
+            return
+
+        self._cross_status_lbl.setText(
+            f"Status: {ev.status.upper()}  |  Model: {ev.model_name} {ev.model_version}  |  "
+            f"Threshold: {ev.decision_threshold}"
+        )
+        in_m = json.loads(ev.in_domain_metrics_json or "{}")
+        cr_m = json.loads(ev.cross_metrics_json or "{}")
+        delta = json.loads(ev.performance_delta_json or "{}")
+        cm_data = json.loads(ev.confusion_matrix_json or "{}")
+        shift = json.loads(ev.distribution_shift_json or "{}")
+        leak = json.loads(ev.leakage_audit_json or "{}")
+        prep = json.loads(ev.preprocessing_audit_json or "{}")
+        lbl_map = json.loads(ev.label_mapping_json or "{}")
+        limitations = json.loads(ev.limitations_json or "[]")
+
+        rows = (
+            ("sample_count", "Sample Count", None),
+            ("accuracy", "Accuracy", "accuracy_delta"),
+            ("precision_weighted", "Precision (Weighted)", "precision_weighted_delta"),
+            ("recall_weighted", "Recall (Weighted)", "recall_weighted_delta"),
+            ("f1_weighted", "F1-Score (Weighted)", "f1_weighted_delta"),
+            ("f1_macro", "F1-Score (Macro)", "f1_macro_delta"),
+            ("roc_auc", "ROC-AUC", "roc_auc_delta"),
+            ("pr_auc", "PR-AUC", "pr_auc_delta"),
+            ("benign_false_positive_rate", "BENIGN False Positive Rate", None),
+            ("attack_false_negative_rate", "ATTACK False Negative Rate", None),
+        )
+        self._cross_metrics_table.setRowCount(len(rows) + 2)
+        for r_i, (k, label, d_key) in enumerate(rows):
+            self._cross_metrics_table.setItem(r_i, 0, QTableWidgetItem(label))
+            self._cross_metrics_table.setItem(r_i, 1, QTableWidgetItem(str(in_m.get(k, "—"))))
+            self._cross_metrics_table.setItem(r_i, 2, QTableWidgetItem(str(cr_m.get(k, "—"))))
+            d_val = delta.get(d_key, "—") if d_key else "—"
+            self._cross_metrics_table.setItem(r_i, 3, QTableWidgetItem(str(d_val)))
+        self._cross_metrics_table.setItem(len(rows), 0, QTableWidgetItem("Training Time (s)"))
+        self._cross_metrics_table.setItem(
+            len(rows), 1, QTableWidgetItem(str(ev.train_duration_sec or "—"))
+        )
+        self._cross_metrics_table.setItem(len(rows), 2, QTableWidgetItem("0 (frozen)"))
+        self._cross_metrics_table.setItem(len(rows), 3, QTableWidgetItem("—"))
+        self._cross_metrics_table.setItem(len(rows) + 1, 0, QTableWidgetItem("Evaluation Time (s)"))
+        self._cross_metrics_table.setItem(len(rows) + 1, 1, QTableWidgetItem("—"))
+        self._cross_metrics_table.setItem(
+            len(rows) + 1, 2, QTableWidgetItem(str(ev.eval_duration_sec or "—"))
+        )
+        self._cross_metrics_table.setItem(len(rows) + 1, 3, QTableWidgetItem("—"))
+
+        if cm_data and cm_data.get("matrix"):
+            lbls = cm_data["labels"]
+            mat = cm_data["matrix"]
+            self._cross_cm_table.setRowCount(len(lbls))
+            self._cross_cm_table.setColumnCount(len(lbls))
+            self._cross_cm_table.setHorizontalHeaderLabels([f"Pred:{x}" for x in lbls])
+            self._cross_cm_table.setVerticalHeaderLabels([f"True:{x}" for x in lbls])
+            for r_i, rv in enumerate(mat):
+                for c_i, val in enumerate(rv):
+                    self._cross_cm_table.setItem(r_i, c_i, QTableWidgetItem(str(val)))
+        else:
+            self._cross_cm_table.setRowCount(0)
+            self._cross_cm_table.setColumnCount(0)
+
+        per_cls = cr_m.get("per_class", {})
+        self._cross_class_table.setRowCount(len(per_cls))
+        for r_i, (c_name, st) in enumerate(per_cls.items()):
+            self._cross_class_table.setItem(r_i, 0, QTableWidgetItem(c_name))
+            self._cross_class_table.setItem(r_i, 1, QTableWidgetItem(str(st["precision"])))
+            self._cross_class_table.setItem(r_i, 2, QTableWidgetItem(str(st["recall"])))
+            self._cross_class_table.setItem(r_i, 3, QTableWidgetItem(str(st["f1_score"])))
+            self._cross_class_table.setItem(r_i, 4, QTableWidgetItem(str(st["support"])))
+
+        top_shifted = shift.get("top_shifted_features", [])
+        self._cross_shift_table.setRowCount(len(top_shifted))
+        for r_i, item in enumerate(top_shifted):
+            self._cross_shift_table.setItem(r_i, 0, QTableWidgetItem(str(item["feature"])))
+            self._cross_shift_table.setItem(r_i, 1, QTableWidgetItem(str(item["ks_statistic"])))
+            self._cross_shift_table.setItem(
+                r_i, 2, QTableWidgetItem(str(item["standardized_mean_shift"]))
+            )
+            self._cross_shift_table.setItem(r_i, 3, QTableWidgetItem(str(item["source_mean"])))
+            self._cross_shift_table.setItem(r_i, 4, QTableWidgetItem(str(item["external_mean"])))
+
+        audit_lines = [
+            f"Source Dataset: {ev.source_dataset_name}",
+            f"External Dataset: {ev.external_dataset_name}",
+            f"Model: {ev.model_name} {ev.model_version}  |  Schema: {ev.schema_version}",
+            f"Label Mapping: {lbl_map.get('spec')}  |  "
+            f"Model Projection: {lbl_map.get('model_projection')}",
+            "--- Distribution Shift Summary ---",
+            f"Source Class Props: {shift.get('source_class_proportions')}  |  "
+            f"External Class Props: {shift.get('external_class_proportions')}",
+            f"Attack Rate Shift: {shift.get('attack_rate_shift')}  |  "
+            f"Source Proto: {shift.get('source_protocol_distribution')}  |  "
+            f"External Proto: {shift.get('external_protocol_distribution')}",
+            "--- Zero-Leakage & Preprocessing Audit ---",
+            f"Fit Scope: {leak.get('fit_scope')}  |  External Refit: {leak.get('external_refit')}  "
+            f"|  External Threshold Tuned: {leak.get('threshold_tuned_on_external')}",
+            f"Saved Threshold Preserved: {leak.get('saved_decision_threshold_preserved')}  |  "
+            f"Feature Order Verified: {leak.get('feature_order_verified')}",
+            f"External Exact Duplicates: {leak.get('external_exact_duplicates')}  |  "
+            f"Cross-Dataset Overlap Rows: {leak.get('cross_dataset_feature_overlap_rows')}  |  "
+            f"Endpoint Overlap: {leak.get('cross_dataset_endpoint_group_overlap')}",
+            f"Unavailable External Features: {leak.get('unavailable_external_features')}",
+            f"External Rows: original={prep.get('original_rows')}, "
+            f"retained={prep.get('rows_retained')}, rejected={prep.get('rows_rejected')} "
+            f"(orig_labels={prep.get('original_class_distribution')})",
+            "--- Transfer Limitations ---",
+            *[f"- {lim}" for lim in limitations],
+        ]
+        if ev.error_message:
+            audit_lines.append(f"Error: {ev.error_message}")
+        self._cross_audit_viewer.setPlainText("\n".join(audit_lines))
 
     def _on_experiment_selected(self) -> None:
         idx = self._eval_exp_combo.currentIndex()
