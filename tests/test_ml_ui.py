@@ -206,3 +206,57 @@ def test_model_laboratory_cross_dataset_audit_tab_workflow(
         assert "Transfer Limitations" in audit_txt
     finally:
         window.close()
+
+
+def test_model_laboratory_generalization_analysis_tab_workflow(
+    qapp,
+    isolated_context: ApplicationContext,
+    tmp_path: Path,
+) -> None:
+    """Verify Phase 3.5 Generalization Analysis tab runs worker and renders tables cleanly."""
+    df_a = make_synthetic_cicids_dataframe(22).copy()
+    df_a.loc[df_a["Label"] == "DDoS", "Label"] = "Bot"
+    df_b = make_synthetic_cicids_dataframe(22).copy()
+
+    path_a = tmp_path / "gen_a.csv"
+    path_b = tmp_path / "gen_b.csv"
+    df_a.to_csv(path_a, index=False)
+    df_b.to_csv(path_b, index=False)
+
+    imp_a = isolated_context.dataset_service.import_csv_dataset(
+        path_a, dataset_key_hint="cicids2017"
+    )
+    imp_b = isolated_context.dataset_service.import_csv_dataset(
+        path_b, dataset_key_hint="cicids2017"
+    )
+
+    window = MainWindow(isolated_context)
+    try:
+        assert window.navigate_to("model_laboratory") is True
+        lab = window.stack.currentWidget()
+        assert isinstance(lab, ModelLaboratoryPage)
+
+        loop = QEventLoop()
+        done = {"ok": False}
+
+        def _on_done():
+            done["ok"] = True
+            loop.quit()
+
+        lab.models_updated.connect(_on_done)
+        QTimer.singleShot(20000, loop.quit)
+        lab.start_generalization_investigation(
+            dataset_a_import_id=imp_a["import_id"],
+            dataset_b_import_id=imp_b["import_id"],
+            fast_mode=True,
+        )
+        loop.exec()
+        assert done["ok"] is True
+
+        assert lab._gen_candidates_table.rowCount() == 12
+        assert lab._gen_splits_table.rowCount() == 6
+        assert lab._gen_shift_table.rowCount() > 0
+        summary_txt = lab._gen_summary_viewer.toPlainText()
+        assert "Scientific Findings & Known Limitations" in summary_txt
+    finally:
+        window.close()
