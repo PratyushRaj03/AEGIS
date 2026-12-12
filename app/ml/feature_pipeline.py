@@ -11,7 +11,7 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, RobustScaler, StandardScaler
 
 from app.core.exceptions import (
     DataLeakageError,
@@ -57,6 +57,14 @@ NUMERIC_FLOW_FEATURES: tuple[str, ...] = (
 )
 
 ALL_FLOW_FEATURE_COLUMNS: tuple[str, ...] = CATEGORICAL_FLOW_FEATURES + NUMERIC_FLOW_FEATURES
+
+PORT_AGNOSTIC_NUMERIC_FEATURES: tuple[str, ...] = tuple(
+    col for col in NUMERIC_FLOW_FEATURES if col not in {"src_port", "dst_port"}
+)
+
+PORT_AGNOSTIC_FEATURE_COLUMNS: tuple[str, ...] = (
+    CATEGORICAL_FLOW_FEATURES + PORT_AGNOSTIC_NUMERIC_FEATURES
+)
 
 FORBIDDEN_FEATURE_TOKENS: frozenset[str] = frozenset(
     {
@@ -203,6 +211,10 @@ def validate_schema_compatibility(
     if schema_version != FLOW_SCHEMA_VERSION:
         raise ModelCompatibilityError(
             f"Incompatible feature schema '{schema_version}'. Expected '{FLOW_SCHEMA_VERSION}'."
+        )
+    if not feature_columns:
+        raise ModelCompatibilityError(
+            f"Model defines zero feature columns for {FLOW_SCHEMA_VERSION}."
         )
     unknown = [col for col in feature_columns if col not in ALL_FLOW_FEATURE_COLUMNS]
     if unknown:
@@ -498,13 +510,24 @@ def extract_features_from_network_flows(flows: Sequence[Any]) -> tuple[pd.DataFr
     return x_df, flow_ids
 
 
-def build_sklearn_preprocessor(*, scale_numeric: bool = False) -> ColumnTransformer:
+def build_sklearn_preprocessor(
+    *,
+    numeric_features: Sequence[str] | None = None,
+    scale_numeric: bool = False,
+    scaler_type: Literal["none", "standard", "robust"] = "none",
+) -> ColumnTransformer:
     """Create a scikit-learn ColumnTransformer strictly fitted on training splits."""
+    selected_numeric = list(numeric_features or NUMERIC_FLOW_FEATURES)
     num_steps: list[tuple[str, Any]] = [
         ("imputer", SimpleImputer(strategy="median", keep_empty_features=True))
     ]
-    if scale_numeric:
+    effective_scaler = scaler_type
+    if effective_scaler == "none" and scale_numeric:
+        effective_scaler = "standard"
+    if effective_scaler == "standard":
         num_steps.append(("scaler", StandardScaler()))
+    elif effective_scaler == "robust":
+        num_steps.append(("scaler", RobustScaler()))
 
     cat_pipeline = Pipeline(
         steps=[
@@ -515,7 +538,7 @@ def build_sklearn_preprocessor(*, scale_numeric: bool = False) -> ColumnTransfor
 
     return ColumnTransformer(
         transformers=[
-            ("num", Pipeline(steps=num_steps), list(NUMERIC_FLOW_FEATURES)),
+            ("num", Pipeline(steps=num_steps), selected_numeric),
             ("cat", cat_pipeline, list(CATEGORICAL_FLOW_FEATURES)),
         ],
         remainder="drop",

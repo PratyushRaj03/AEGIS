@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedGroupKFold, train_test_split
 
@@ -103,6 +104,7 @@ class LeakageSafeSplitter:
         y_series: pd.Series | None = None,
         *,
         groups: pd.Series | None = None,
+        timestamps: pd.Series | None = None,
     ) -> SplitBundle:
         """Split features and optional labels while auditing duplicates and group leakage."""
         assert_no_forbidden_features(list(X_df.columns))
@@ -117,6 +119,11 @@ class LeakageSafeSplitter:
         work_x = X_df.reset_index(drop=True).copy()
         work_y = y_series.reset_index(drop=True).copy() if y_series is not None else None
         work_groups = groups.reset_index(drop=True).copy() if groups is not None else None
+        work_ts = (
+            timestamps.reset_index(drop=True).copy()
+            if timestamps is not None and len(timestamps) == len(work_x)
+            else None
+        )
 
         # Check conflicting labels on identical feature vectors and deduplicate before splitting
         hashes = _row_hashes(work_x)
@@ -140,10 +147,32 @@ class LeakageSafeSplitter:
                     work_y = work_y.loc[keep_mask].reset_index(drop=True)
                 if work_groups is not None:
                     work_groups = work_groups.loc[keep_mask].reset_index(drop=True)
+                if work_ts is not None:
+                    work_ts = work_ts.loc[keep_mask].reset_index(drop=True)
                 hashes = [h for h, keep in zip(hashes, keep_mask, strict=False) if keep]
                 notes.append(
                     f"Removed {dups_removed} exact duplicate feature rows before splitting "
                     "to prevent train/test memorization leakage."
+                )
+
+        if self.strategy == "time_ordered" and work_ts is not None:
+            parsed_ts = pd.to_datetime(work_ts, errors="coerce", dayfirst=True)
+            valid_ratio = float(parsed_ts.notna().mean()) if len(parsed_ts) else 0.0
+            if valid_ratio >= 0.90:
+                sort_order = np.argsort(
+                    parsed_ts.to_numpy(dtype="datetime64[ns]"), kind="mergesort"
+                )
+                work_x = work_x.iloc[sort_order].reset_index(drop=True)
+                if work_y is not None:
+                    work_y = work_y.iloc[sort_order].reset_index(drop=True)
+                if work_groups is not None:
+                    work_groups = work_groups.iloc[sort_order].reset_index(drop=True)
+                hashes = [hashes[int(i)] for i in sort_order]
+                notes.append("Sorted records chronologically by Timestamp before splitting.")
+            else:
+                notes.append(
+                    f"Only {valid_ratio:.1%} timestamps valid; "
+                    "time-ordered split used capture row order."
                 )
 
         if len(work_x) < 15:

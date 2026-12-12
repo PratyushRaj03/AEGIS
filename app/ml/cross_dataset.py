@@ -280,11 +280,11 @@ def evaluate_model_cross_dataset(
         bundle, label_map=effective_map
     )
 
-    if len(bundle.feature_columns) != len(ALL_FLOW_FEATURE_COLUMNS) or set(
-        bundle.feature_columns
-    ) != set(ALL_FLOW_FEATURE_COLUMNS):
+    if len(bundle.feature_columns) < 2 or not any(
+        col in NUMERIC_FLOW_FEATURES for col in bundle.feature_columns
+    ):
         raise ModelCompatibilityError(
-            "Model feature columns do not match the canonical 24 aegis.flow.v1 attributes."
+            "Model feature columns must contain canonical numeric aegis.flow.v1 attributes."
         )
 
     if progress_callback:

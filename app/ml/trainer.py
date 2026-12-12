@@ -28,6 +28,9 @@ from app.ml.evaluator import (
 )
 from app.ml.feature_pipeline import (
     ALL_FLOW_FEATURE_COLUMNS,
+    NUMERIC_FLOW_FEATURES,
+    PORT_AGNOSTIC_FEATURE_COLUMNS,
+    PORT_AGNOSTIC_NUMERIC_FEATURES,
     build_sklearn_preprocessor,
     get_transformed_feature_names,
     prepare_dataset_frame,
@@ -78,6 +81,8 @@ class TrainingConfig(BaseModel):
     test_size: float = Field(default=0.20, ge=0.05, le=0.40)
     val_size: float = Field(default=0.15, ge=0.05, le=0.40)
     split_strategy: Literal["auto", "group_stratified", "stratified", "time_ordered"] = "auto"
+    feature_set: Literal["all_24", "port_agnostic_22"] = "all_24"
+    scaler_type: Literal["none", "standard", "robust"] = "none"
     label_mapping_mode: Literal["preserve", "binary_attack"] = "preserve"
     strict_label_map: bool = False
     deduplicate_before_split: bool = True
@@ -85,7 +90,9 @@ class TrainingConfig(BaseModel):
     use_class_weight_balanced: bool = True
     n_estimators: int = Field(default=150, ge=10, le=500)
     max_depth: int | None = Field(default=16, ge=2, le=64)
+    min_samples_leaf: int = Field(default=1, ge=1, le=200)
     learning_rate: float = Field(default=0.08, ge=0.005, le=0.5)
+    l2_regularization: float = Field(default=0.0, ge=0.0, le=10.0)
     max_iter: int = Field(default=150, ge=20, le=500)
     contamination: float = Field(default=0.05, ge=0.001, le=0.49)
 
@@ -135,6 +142,7 @@ def _build_estimator(config: TrainingConfig) -> Any:
         return RandomForestClassifier(
             n_estimators=config.n_estimators,
             max_depth=config.max_depth,
+            min_samples_leaf=config.min_samples_leaf,
             class_weight=cw,
             random_state=config.random_seed,
             n_jobs=1,
@@ -143,6 +151,7 @@ def _build_estimator(config: TrainingConfig) -> Any:
         return ExtraTreesClassifier(
             n_estimators=config.n_estimators,
             max_depth=config.max_depth,
+            min_samples_leaf=config.min_samples_leaf,
             class_weight=cw,
             random_state=config.random_seed,
             n_jobs=1,
@@ -152,6 +161,8 @@ def _build_estimator(config: TrainingConfig) -> Any:
             max_iter=config.max_iter,
             learning_rate=config.learning_rate,
             max_depth=config.max_depth,
+            min_samples_leaf=max(20, config.min_samples_leaf),
+            l2_regularization=config.l2_regularization,
             class_weight=cw,
             random_state=config.random_seed,
         )
@@ -208,6 +219,24 @@ def train_ml_pipeline(
     if progress_callback:
         progress_callback(25, "Running leakage-safe train/val/test split...")
 
+    selected_feature_cols = (
+        list(PORT_AGNOSTIC_FEATURE_COLUMNS)
+        if config.feature_set == "port_agnostic_22"
+        else list(ALL_FLOW_FEATURE_COLUMNS)
+    )
+    selected_numeric = (
+        PORT_AGNOSTIC_NUMERIC_FEATURES
+        if config.feature_set == "port_agnostic_22"
+        else NUMERIC_FLOW_FEATURES
+    )
+
+    ts_col = next((c for c in df.columns if str(c).strip() == "Timestamp"), None)
+    timestamps_series = (
+        df[ts_col].reset_index(drop=True)
+        if ts_col is not None and len(df) == len(x_df)
+        else None
+    )
+
     splitter = LeakageSafeSplitter(
         test_size=config.test_size,
         val_size=config.val_size,
@@ -215,13 +244,22 @@ def train_ml_pipeline(
         strategy=config.split_strategy,
         deduplicate_before_split=config.deduplicate_before_split,
     )
-    splits = splitter.split(x_df, y_series, groups=group_series)
+    splits = splitter.split(
+        x_df[selected_feature_cols],
+        y_series,
+        groups=group_series,
+        timestamps=timestamps_series,
+    )
     _check_cancel(cancel_event)
 
     # Fit preprocessing strictly on X_train only
     if progress_callback:
         progress_callback(40, "Fitting preprocessing pipeline on training split only...")
-    preprocessor = build_sklearn_preprocessor(scale_numeric=config.scale_numeric)
+    preprocessor = build_sklearn_preprocessor(
+        numeric_features=selected_numeric,
+        scale_numeric=config.scale_numeric,
+        scaler_type=config.scaler_type,
+    )
     x_train_t = preprocessor.fit_transform(splits.X_train)
     x_val_t = preprocessor.transform(splits.X_val)
     x_test_t = preprocessor.transform(splits.X_test)
@@ -387,7 +425,7 @@ def train_ml_pipeline(
     return TrainingRunResult(
         config=config,
         schema_version=FLOW_SCHEMA_VERSION,
-        feature_columns=list(ALL_FLOW_FEATURE_COLUMNS),
+        feature_columns=selected_feature_cols,
         target_classes=target_classes,
         class_distribution=class_dist,
         dataset_rows_used=splits.audit.deduplicated_rows,
