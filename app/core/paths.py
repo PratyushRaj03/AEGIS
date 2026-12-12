@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,3 +67,28 @@ class AppPaths:
         self.experiments_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.database_file.parent.mkdir(parents=True, exist_ok=True)
+
+
+_SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def sanitize_filename_stem(raw_name: str, fallback: str = "artifact") -> str:
+    """Sanitize a filename stem to safe ASCII characters without path traversal segments."""
+    cleaned = _SAFE_STEM_RE.sub("_", raw_name.strip()).strip("._")
+    return cleaned or fallback
+
+
+def ensure_within_directory(
+    candidate: Path | str,
+    base_dir: Path,
+    *,
+    label: str = "path",
+) -> Path:
+    """Resolve candidate and verify it stays strictly within base_dir."""
+    resolved_base = base_dir.expanduser().resolve()
+    resolved_target = Path(candidate).expanduser().resolve()
+    if not resolved_target.is_relative_to(resolved_base):
+        raise ValueError(
+            f"Security policy blocked {label} outside permitted directory '{resolved_base.name}'."
+        )
+    return resolved_target

@@ -10,7 +10,7 @@ from typing import Any
 
 from app.config.logging_config import get_logger
 from app.core.exceptions import MLError, ModelCompatibilityError, WorkerCancelledError
-from app.core.paths import AppPaths
+from app.core.paths import AppPaths, ensure_within_directory
 from app.database.database import DatabaseManager
 from app.datasets.inspector import load_csv_dataframe
 from app.ml.cross_dataset import evaluate_model_cross_dataset
@@ -30,6 +30,30 @@ class MLService:
         self._database = database
         self._paths = paths
         self._registry = ModelRegistry(paths.models_dir)
+
+    def _resolve_safe_dataset_path(self, raw_file_path: str) -> Path:
+        """Validate stored dataset CSV paths against missing files and directory escape."""
+        candidate = Path(raw_file_path)
+        resolved = candidate.expanduser().resolve()
+        # Managed copies inside data/ must not escape via traversal or symlinks
+        raw_text = str(raw_file_path).replace("\\", "/")
+        if "data/raw_datasets" in raw_text or self._paths.data_dir.resolve() in resolved.parents:
+            try:
+                resolved = ensure_within_directory(
+                    resolved,
+                    self._paths.data_dir,
+                    label="dataset storage path",
+                )
+            except ValueError as exc:
+                raise MLError(str(exc)) from exc
+        if not resolved.exists() or not resolved.is_file():
+            raise MLError(
+                f"Dataset source file is missing on disk: {resolved}. "
+                "Re-import the CSV dataset before running ML operations."
+            )
+        if resolved.suffix.lower() != ".csv":
+            raise MLError(f"Invalid dataset file extension '{resolved.suffix}'; expected .csv.")
+        return resolved
 
     def list_available_datasets(self, limit: int = 25):
         """Return locally imported datasets available for ML training."""
@@ -65,12 +89,7 @@ class MLService:
         if imp is None:
             raise MLError(f"Dataset import #{import_id} was not found.")
 
-        source_path = Path(imp.raw_file_path)
-        if not source_path.exists():
-            raise MLError(
-                f"Dataset source file is missing on disk: {source_path}. "
-                "Re-import the CSV dataset before training."
-            )
+        source_path = self._resolve_safe_dataset_path(imp.raw_file_path)
 
         job = self._database.create_processing_job(
             job_type="ml_training",
@@ -279,6 +298,7 @@ class MLService:
             bundle = ModelRegistry.load_and_validate(
                 model.artifact_path,
                 expected_sha256=model.artifact_sha256,
+                allowed_dir=self._paths.models_dir,
             )
             self._database.update_model_validation_status(
                 model.id, validation_status="validated"
@@ -326,6 +346,7 @@ class MLService:
         bundle = ModelRegistry.load_and_validate(
             model.artifact_path,
             expected_sha256=model.artifact_sha256,
+            allowed_dir=self._paths.models_dir,
         )
 
         flows = self._database.list_flows_by_ids(flow_ids=flow_ids, limit=500)
@@ -404,9 +425,7 @@ class MLService:
         if ext_imp is None:
             raise MLError(f"External dataset import #{external_import_id} was not found.")
 
-        ext_path = Path(ext_imp.raw_file_path)
-        if not ext_path.exists():
-            raise MLError(f"External dataset file missing on disk: {ext_path}")
+        ext_path = self._resolve_safe_dataset_path(ext_imp.raw_file_path)
 
         src_exp = self._database.get_ml_experiment(model.experiment_id)
         src_import_id = src_exp.dataset_import_id if src_exp is not None else None
@@ -444,6 +463,7 @@ class MLService:
             bundle = ModelRegistry.load_and_validate(
                 model.artifact_path,
                 expected_sha256=model.artifact_sha256,
+                allowed_dir=self._paths.models_dir,
             )
 
             in_domain_metrics = json.loads(src_exp.test_metrics_json or "{}") if src_exp else {}
@@ -623,10 +643,8 @@ class MLService:
         if imp_a is None or imp_b is None:
             raise MLError("One or both dataset imports were not found.")
 
-        path_a = Path(imp_a.raw_file_path)
-        path_b = Path(imp_b.raw_file_path)
-        if not path_a.exists() or not path_b.exists():
-            raise MLError("Source CSV file for one or both selected datasets is missing on disk.")
+        path_a = self._resolve_safe_dataset_path(imp_a.raw_file_path)
+        path_b = self._resolve_safe_dataset_path(imp_b.raw_file_path)
 
         if progress_callback:
             progress_callback(4, f"Loading {imp_a.file_name} & {imp_b.file_name}...")

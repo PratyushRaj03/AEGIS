@@ -57,6 +57,21 @@ def bootstrap_application(
             app_version=settings.app_version,
             active_phase=settings.phase_label,
         )
+        recovered = database.recover_interrupted_runs()
+        if any(recovered.values()):
+            logger.warning("Recovered interrupted background runs: %s", recovered)
+            database.record_system_event(
+                level="WARNING",
+                source="core.application",
+                title="Recovered Interrupted Background Runs",
+                detail=(
+                    f"Marked interrupted runs failed on startup: "
+                    f"jobs={recovered['processing_jobs']}, "
+                    f"experiments={recovered['ml_experiments']}, "
+                    f"cross_evals={recovered['cross_dataset_evaluations']}."
+                ),
+                is_demo=False,
+            )
         database.record_system_event(
             level="INFO",
             source="core.application",

@@ -115,11 +115,26 @@ class ModelRegistry:
         artifact_path: Path | str,
         *,
         expected_sha256: str | None = None,
+        allowed_dir: Path | None = None,
+        require_sha256: bool = True,
     ) -> LoadedModelBundle:
-        """Load a model artifact, verify SHA-256 integrity, and enforce aegis.flow.v1."""
-        path = Path(artifact_path)
+        """Load a model artifact, enforce path containment and SHA-256, and validate schema."""
+        path = Path(artifact_path).expanduser().resolve()
+        if allowed_dir is not None:
+            resolved_dir = allowed_dir.expanduser().resolve()
+            if not path.is_relative_to(resolved_dir):
+                raise ModelCompatibilityError(
+                    f"Refusing to load model artifact '{path.name}' outside permitted models dir."
+                )
+
         if not path.exists() or not path.is_file():
             raise ModelCompatibilityError(f"Model artifact not found: {path}")
+
+        if require_sha256 and not (expected_sha256 and expected_sha256.strip()):
+            raise ModelCompatibilityError(
+                f"Missing expected SHA-256 digest for '{path.name}'; "
+                "refusing unverified joblib deserialization."
+            )
 
         if expected_sha256:
             actual_sha = compute_artifact_sha256(path)

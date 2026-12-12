@@ -1032,6 +1032,39 @@ class DatabaseManager:
             logger.error("SQLite health check failed: %s", exc)
             return False
 
+    def recover_interrupted_runs(self) -> dict[str, int]:
+        """Mark leftover 'running' jobs/experiments/evals from crashes as cleanly failed."""
+        now = datetime.now(UTC)
+        reason = "Interrupted by unexpected shutdown prior to completion."
+        counts = {
+            "processing_jobs": 0,
+            "ml_experiments": 0,
+            "cross_dataset_evaluations": 0,
+        }
+        with self.session_scope() as session:
+            for job in session.scalars(
+                select(ProcessingJob).where(ProcessingJob.status == "running")
+            ).all():
+                job.status = "failed"
+                job.error_message = reason
+                job.completed_at = now
+                counts["processing_jobs"] += 1
+            for exp in session.scalars(
+                select(MLExperiment).where(MLExperiment.status == "running")
+            ).all():
+                exp.status = "failed"
+                exp.error_message = reason
+                exp.completed_at = now
+                counts["ml_experiments"] += 1
+            for ev in session.scalars(
+                select(CrossDatasetEvaluation).where(CrossDatasetEvaluation.status == "running")
+            ).all():
+                ev.status = "failed"
+                ev.error_message = reason
+                ev.completed_at = now
+                counts["cross_dataset_evaluations"] += 1
+        return counts
+
     def dispose(self) -> None:
         """Release all pooled database connections."""
         self._engine.dispose()

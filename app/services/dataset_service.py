@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from app.config.logging_config import get_logger
 from app.core.exceptions import DatasetError, WorkerCancelledError
-from app.core.paths import AppPaths
+from app.core.paths import AppPaths, ensure_within_directory, sanitize_filename_stem
 from app.database.database import DatabaseManager
 from app.datasets.inspector import DatasetInspector
 from app.datasets.normalizer import DatasetNormalizer
@@ -69,9 +69,11 @@ class DatasetService:
             raw_stored_path = str(resolved)
             if copy_to_raw_store:
                 self._paths.raw_datasets_dir.mkdir(parents=True, exist_ok=True)
-                raw_copy = (
-                    self._paths.raw_datasets_dir
-                    / f"{resolved.stem}_{uuid4().hex[:8]}{resolved.suffix}"
+                safe_stem = sanitize_filename_stem(resolved.stem, fallback="dataset")
+                raw_copy = ensure_within_directory(
+                    self._paths.raw_datasets_dir / f"{safe_stem}_{uuid4().hex[:8]}.csv",
+                    self._paths.raw_datasets_dir,
+                    label="raw dataset storage path",
                 )
                 shutil.copy2(resolved, raw_copy)
                 raw_stored_path = str(raw_copy)

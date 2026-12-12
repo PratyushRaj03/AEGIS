@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from app.config.logging_config import get_logger
+from app.core.paths import ensure_within_directory, sanitize_filename_stem
 from app.datasets.inspector import DatasetInspectionReport
 from app.schemas.flow_schema import (
     FlowFeatureEnvelope,
@@ -225,10 +226,15 @@ class DatasetNormalizer:
             }
         )
 
-        # Save processed dataset separate from raw source CSV
-        stem = Path(report.file_name).stem
-        out_path = processed_dir / f"{stem}_normalized_{uuid4().hex[:8]}.csv"
-        work.to_csv(out_path, index=False, encoding="utf-8")
+        # Save processed dataset separate from raw source CSV (formula-neutralized for text)
+        stem = sanitize_filename_stem(Path(report.file_name).stem, fallback="dataset")
+        out_path = ensure_within_directory(
+            processed_dir / f"{stem}_normalized_{uuid4().hex[:8]}.csv",
+            processed_dir,
+            label="normalized dataset export",
+        )
+        export_df = self._neutralize_csv_formulas(work, numeric_cols=numeric_cols)
+        export_df.to_csv(out_path, index=False, encoding="utf-8")
         logger.info(
             "Normalized dataset %s -> %s (%d -> %d rows)",
             report.file_name,
@@ -249,6 +255,38 @@ class DatasetNormalizer:
             normalization_log=log,
             feature_envelopes=envelopes,
         )
+
+    @staticmethod
+    def _neutralize_csv_formulas(
+        df: pd.DataFrame, *, numeric_cols: set[str] | list[str]
+    ) -> pd.DataFrame:
+        """Neutralize leading spreadsheet formula characters in non-numeric CSV export cells."""
+        out = df.copy()
+        num_set = set(numeric_cols)
+        formula_prefixes = ("=", "+", "@", "\t", "\r")
+
+        def _safe_cell(val: Any) -> Any:
+            if val is None or not isinstance(val, str):
+                return val
+            stripped = val.lstrip()
+            if not stripped:
+                return val
+            if stripped.startswith(formula_prefixes):
+                return f"'{val}"
+            if stripped.startswith("-"):
+                try:
+                    float(stripped)
+                    return val
+                except ValueError:
+                    return f"'{val}"
+            return val
+
+        for col in out.columns:
+            if col not in num_set and (
+                out[col].dtype == object or pd.api.types.is_string_dtype(out[col].dtype)
+            ):
+                out[col] = out[col].map(_safe_cell)
+        return out
 
     @staticmethod
     def _normalize_label_value(value: Any) -> str:
