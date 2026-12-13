@@ -21,12 +21,13 @@ from app.agents.schemas import (
     EvidenceItem,
     SeverityLevel,
 )
-from app.config.logging_config import get_logger
+from app.config.logging_config import get_logger, redact_sensitive_text
 from app.core.exceptions import AgentError
 from app.core.paths import ensure_within_directory
 from app.database.database import DatabaseManager
 
 logger = get_logger("agents.threat_intel")
+_MAX_TI_HTTP_BYTES = 1_048_576
 
 _VALID_SEVERITIES = {"info", "low", "medium", "high", "critical"}
 
@@ -158,9 +159,15 @@ class OptionalHttpThreatIntelAdapter(ThreatIntelAdapter):
         req = Request(url, headers={"Accept": "application/json"}, method="GET")
         try:
             with urlopen(req, timeout=self.timeout_sec) as resp:  # noqa: S310
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                raw = resp.read(_MAX_TI_HTTP_BYTES + 1)
+                if len(raw) > _MAX_TI_HTTP_BYTES:
+                    self.last_error = "External TI response exceeded 1 MB limit."
+                    return None
+                data = json.loads(raw.decode("utf-8", errors="replace"))
         except (URLError, HTTPError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-            self.last_error = f"External TI lookup unreachable ({exc.__class__.__name__})"
+            self.last_error = redact_sensitive_text(
+                f"External TI lookup unreachable ({exc.__class__.__name__})"
+            )
             return None
         if isinstance(data, dict) and data.get("matched"):
             return data
@@ -220,12 +227,19 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
         )
 
     def _validate_parameters(self, parameters: dict[str, Any]) -> None:
-        max_ind = int(parameters.get("max_flow_indicators", 25))
-        if max_ind < 1 or max_ind > 500:
-            raise AgentError("max_flow_indicators must be between 1 and 500.")
+        self._parse_int_param(parameters, "max_flow_indicators", 25, min_val=1, max_val=500)
         indicators = parameters.get("indicators", [])
         if not isinstance(indicators, list):
             raise AgentError("'indicators' parameter must be a JSON list of strings.")
+        feed_name = str(parameters.get("local_feed_file", "local_indicators.json")).strip()
+        if feed_name and not feed_name.lower().endswith(".json"):
+            raise AgentError("'local_feed_file' must reference a .json file.")
+        ext_enabled = bool(parameters.get("enable_external_adapter", self._external_enabled))
+        ext_url = str(parameters.get("external_adapter_url", self._external_url)).strip()
+        if ext_enabled and ext_url:
+            parsed = urlparse(ext_url)
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise AgentError("External Threat Intelligence URL must use http:// or https://.")
 
     def _analyze(
         self,

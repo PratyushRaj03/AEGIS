@@ -199,6 +199,57 @@ class BaseSecurityAgent(ABC):
         if cancel_event is not None and cancel_event.is_set():
             raise WorkerCancelledError("Agent execution cancelled by analyst.")
 
+    @staticmethod
+    def _parse_int_param(
+        parameters: dict[str, Any],
+        key: str,
+        default: int,
+        *,
+        min_val: int | None = None,
+        max_val: int | None = None,
+    ) -> int:
+        val = parameters.get(key, default)
+        if val is None:
+            return default
+        if isinstance(val, (bool, float)):
+            raise AgentError(f"Parameter '{key}' must be an integer, got {type(val).__name__}.")
+        try:
+            parsed = int(val)
+        except (TypeError, ValueError) as exc:
+            raise AgentError(f"Parameter '{key}' must be a valid integer.") from exc
+        if min_val is not None and parsed < min_val:
+            raise AgentError(f"Parameter '{key}' must be >= {min_val}.")
+        if max_val is not None and parsed > max_val:
+            raise AgentError(f"Parameter '{key}' must be <= {max_val}.")
+        return parsed
+
+    @staticmethod
+    def _parse_float_param(
+        parameters: dict[str, Any],
+        key: str,
+        default: float,
+        *,
+        min_val: float | None = None,
+        max_val: float | None = None,
+        exclusive_min: float | None = None,
+    ) -> float:
+        val = parameters.get(key, default)
+        if val is None:
+            return default
+        if isinstance(val, bool):
+            raise AgentError(f"Parameter '{key}' must be numeric, got bool.")
+        try:
+            parsed = float(val)
+        except (TypeError, ValueError) as exc:
+            raise AgentError(f"Parameter '{key}' must be numeric.") from exc
+        if exclusive_min is not None and parsed <= exclusive_min:
+            raise AgentError(f"Parameter '{key}' must be > {exclusive_min}.")
+        if min_val is not None and parsed < min_val:
+            raise AgentError(f"Parameter '{key}' must be >= {min_val}.")
+        if max_val is not None and parsed > max_val:
+            raise AgentError(f"Parameter '{key}' must be <= {max_val}.")
+        return parsed
+
     def _validate_parameters(self, parameters: dict[str, Any]) -> None:  # noqa: B027
         """Validate optional runtime parameters; override in concrete agents."""
 

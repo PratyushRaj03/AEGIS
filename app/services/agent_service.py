@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 from typing import Any
 
 from app.agents.base import BaseSecurityAgent
@@ -16,7 +16,7 @@ from app.agents.network_monitoring_agent import NetworkMonitoringAgent
 from app.agents.schemas import AgentInput, AgentMetadata, AgentResult
 from app.agents.threat_detection_agent import ThreatDetectionAgent
 from app.agents.threat_intel_agent import ThreatIntelligenceAgent
-from app.config.logging_config import get_logger
+from app.config.logging_config import get_logger, redact_sensitive_text
 from app.config.settings import AppSettings
 from app.core.exceptions import AgentError, WorkerCancelledError
 from app.core.paths import AppPaths
@@ -51,6 +51,18 @@ class AgentService:
             timeout_sec=settings.ollama_timeout_sec,
         )
         self._agents: dict[str, BaseSecurityAgent] = self._build_agents()
+        self._active_lock = Lock()
+        self._active_agents: set[str] = set()
+
+    @classmethod
+    def _redact_payload(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return redact_sensitive_text(value)
+        if isinstance(value, list):
+            return [cls._redact_payload(item) for item in value]
+        if isinstance(value, dict):
+            return {str(k): cls._redact_payload(v) for k, v in value.items()}
+        return value
 
     def _build_agents(self) -> dict[str, BaseSecurityAgent]:
         agents: list[BaseSecurityAgent] = [
@@ -131,6 +143,35 @@ class AgentService:
         agent = self.get_agent(agent_input.agent_id)
         meta = agent.metadata
 
+        with self._active_lock:
+            if meta.agent_id in self._active_agents:
+                raise AgentError(
+                    f"{meta.name} is already running; wait for completion or cancel the active run."
+                )
+            self._active_agents.add(meta.agent_id)
+
+        try:
+            return self._execute_agent_tracked(
+                agent,
+                agent_input,
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
+            )
+        finally:
+            with self._active_lock:
+                self._active_agents.discard(meta.agent_id)
+
+    def _execute_agent_tracked(
+        self,
+        agent: BaseSecurityAgent,
+        agent_input: AgentInput,
+        *,
+        progress_callback: Callable[[int, str], None] | None = None,
+        cancel_event: Event | None = None,
+    ) -> dict[str, Any]:
+        meta = agent.metadata
+        safe_input_payload = self._redact_payload(agent_input.model_dump())
+
         job = self._database.create_processing_job(
             job_type="agent_run",
             target_name=meta.name,
@@ -140,7 +181,7 @@ class AgentService:
             agent_id=meta.agent_id,
             agent_name=meta.name,
             job_id=job.id,
-            input_payload=agent_input.model_dump(),
+            input_payload=safe_input_payload,
             execution_mode="ollama_hybrid" if agent_input.use_llm else "deterministic_fallback",
             llm_model=agent_input.llm_model,
         )

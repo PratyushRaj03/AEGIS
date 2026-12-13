@@ -12,7 +12,6 @@ import numpy as np
 from app.agents.base import AgentDraftOutput, BaseSecurityAgent, ProgressCallback
 from app.agents.llm_client import OllamaClient
 from app.agents.schemas import AgentFinding, AgentInput, AgentMetadata, EvidenceItem
-from app.core.exceptions import AgentError
 from app.database.database import DatabaseManager
 
 
@@ -50,18 +49,14 @@ class NetworkMonitoringAgent(BaseSecurityAgent):
         )
 
     def _validate_parameters(self, parameters: dict[str, Any]) -> None:
-        flow_limit = int(parameters.get("flow_limit", 500))
-        if flow_limit < 1 or flow_limit > 5000:
-            raise AgentError("flow_limit must be between 1 and 5000.")
-        high_bytes = int(parameters.get("high_bytes_threshold", 1_000_000))
-        if high_bytes < 1:
-            raise AgentError("high_bytes_threshold must be positive.")
-        high_pps = float(parameters.get("high_packet_rate_threshold", 5_000.0))
-        if high_pps <= 0.0:
-            raise AgentError("high_packet_rate_threshold must be > 0.")
-        fanout = int(parameters.get("scan_port_fanout_threshold", 8))
-        if fanout < 2:
-            raise AgentError("scan_port_fanout_threshold must be >= 2.")
+        if parameters.get("capture_id") is not None:
+            self._parse_int_param(parameters, "capture_id", 1, min_val=1)
+        self._parse_int_param(parameters, "flow_limit", 500, min_val=1, max_val=5000)
+        self._parse_int_param(parameters, "high_bytes_threshold", 1_000_000, min_val=1)
+        self._parse_float_param(
+            parameters, "high_packet_rate_threshold", 5_000.0, exclusive_min=0.0
+        )
+        self._parse_int_param(parameters, "scan_port_fanout_threshold", 8, min_val=2)
 
     @staticmethod
     def _format_epoch(epoch_val: float | None) -> str | None:

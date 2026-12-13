@@ -10,7 +10,6 @@ from typing import Any
 from app.agents.base import AgentDraftOutput, BaseSecurityAgent, ProgressCallback
 from app.agents.llm_client import OllamaClient
 from app.agents.schemas import AgentFinding, AgentInput, AgentMetadata, EvidenceItem
-from app.core.exceptions import AgentError
 from app.database.database import DatabaseManager
 
 
@@ -52,9 +51,7 @@ class InvestigationAgent(BaseSecurityAgent):
         )
 
     def _validate_parameters(self, parameters: dict[str, Any]) -> None:
-        lookback = int(parameters.get("lookback_runs_per_agent", 1))
-        if lookback < 1 or lookback > 20:
-            raise AgentError("lookback_runs_per_agent must be between 1 and 20.")
+        self._parse_int_param(parameters, "lookback_runs_per_agent", 1, min_val=1, max_val=20)
 
     def _load_upstream_payloads(self, agent_input: AgentInput) -> list[dict[str, Any]]:
         """Load supplied context_data results or latest completed DB agent_runs."""

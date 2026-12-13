@@ -9,10 +9,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from app.config.logging_config import get_logger
+from app.config.logging_config import get_logger, redact_sensitive_text
 from app.core.exceptions import LLMUnavailableError
 
 logger = get_logger("agents.llm")
+_MAX_HTTP_RESPONSE_BYTES = 1_048_576
 
 _DEFENSIVE_SYSTEM_GUARD = (
     "You are a defensive cybersecurity analyst assistant inside AEGIS. "
@@ -53,14 +54,28 @@ class OllamaClient:
             raise ValueError(f"Invalid Ollama base URL '{raw_url}': expected http(s)://host:port.")
         return raw_url.strip().rstrip("/")
 
+    @staticmethod
+    def _read_bounded_json(resp: Any) -> Any:
+        raw = resp.read(_MAX_HTTP_RESPONSE_BYTES + 1)
+        if len(raw) > _MAX_HTTP_RESPONSE_BYTES:
+            raise LLMUnavailableError("Ollama response exceeded 1 MB safety limit.")
+        return json.loads(raw.decode("utf-8", errors="replace"))
+
     def check_health(self) -> OllamaHealthStatus:
         """Probe /api/tags to verify whether a local Ollama instance and models exist."""
         url = f"{self.base_url}/api/tags"
         req = Request(url, headers={"Accept": "application/json"}, method="GET")
         try:
             with urlopen(req, timeout=min(self.timeout_sec, 4)) as resp:  # noqa: S310
-                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
-        except (URLError, HTTPError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+                payload = self._read_bounded_json(resp)
+        except (
+            URLError,
+            HTTPError,
+            TimeoutError,
+            OSError,
+            json.JSONDecodeError,
+            LLMUnavailableError,
+        ) as exc:
             return OllamaHealthStatus(
                 available=False,
                 base_url=self.base_url,
@@ -124,10 +139,18 @@ class OllamaClient:
         )
         try:
             with urlopen(req, timeout=self.timeout_sec) as resp:  # noqa: S310
-                parsed = json.loads(resp.read().decode("utf-8", errors="replace"))
-        except (URLError, HTTPError, TimeoutError, OSError, json.JSONDecodeError) as exc:
-            logger.warning("Ollama synthesis unavailable for %s: %s", agent_name, exc)
-            raise LLMUnavailableError(f"Ollama request failed: {exc}") from exc
+                parsed = self._read_bounded_json(resp)
+        except (
+            URLError,
+            HTTPError,
+            TimeoutError,
+            OSError,
+            json.JSONDecodeError,
+            LLMUnavailableError,
+        ) as exc:
+            safe_err = redact_sensitive_text(str(exc))
+            logger.warning("Ollama synthesis unavailable for %s: %s", agent_name, safe_err)
+            raise LLMUnavailableError(f"Ollama request failed: {safe_err}") from exc
 
         if not isinstance(parsed, dict) or not str(parsed.get("response", "")).strip():
             raise LLMUnavailableError("Ollama returned an empty or malformed response.")

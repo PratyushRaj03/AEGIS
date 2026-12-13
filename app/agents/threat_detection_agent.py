@@ -49,12 +49,10 @@ class ThreatDetectionAgent(BaseSecurityAgent):
         )
 
     def _validate_parameters(self, parameters: dict[str, Any]) -> None:
-        flow_limit = int(parameters.get("flow_limit", 200))
-        if flow_limit < 1 or flow_limit > 2000:
-            raise AgentError("flow_limit must be between 1 and 2000.")
-        min_conf = float(parameters.get("min_confidence", 0.5))
-        if min_conf < 0.0 or min_conf > 1.0:
-            raise AgentError("min_confidence must be between 0.0 and 1.0.")
+        if parameters.get("model_id") is not None:
+            self._parse_int_param(parameters, "model_id", 1, min_val=1)
+        self._parse_int_param(parameters, "flow_limit", 200, min_val=1, max_val=2000)
+        self._parse_float_param(parameters, "min_confidence", 0.5, min_val=0.0, max_val=1.0)
 
     def _select_target_model(self, requested_model_id: int | None):
         models = self._ml_service.list_models(limit=50)

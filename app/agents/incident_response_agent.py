@@ -46,6 +46,10 @@ class IncidentResponseAgent(BaseSecurityAgent):
             ),
         )
 
+    def _validate_parameters(self, parameters: dict[str, Any]) -> None:
+        if parameters.get("source_run_id") is not None:
+            self._parse_int_param(parameters, "source_run_id", 1, min_val=1)
+
     def _collect_findings(self, agent_input: AgentInput) -> tuple[list[dict[str, Any]], list[str]]:
         ctx_findings = agent_input.context_data.get("findings")
         if isinstance(ctx_findings, list) and ctx_findings:

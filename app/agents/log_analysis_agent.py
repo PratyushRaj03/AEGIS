@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from datetime import datetime
 from pathlib import Path
 from threading import Event
@@ -69,15 +69,14 @@ class LogAnalysisAgent(BaseSecurityAgent):
         )
 
     def _validate_parameters(self, parameters: dict[str, Any]) -> None:
-        max_lines = int(parameters.get("max_lines", 1000))
-        if max_lines < 10 or max_lines > 20_000:
-            raise AgentError("max_lines must be between 10 and 20000.")
-        burst = int(parameters.get("failure_burst_threshold", 3))
-        if burst < 2:
-            raise AgentError("failure_burst_threshold must be >= 2.")
-        window = int(parameters.get("time_window_minutes", 10))
-        if window < 1 or window > 1440:
-            raise AgentError("time_window_minutes must be between 1 and 1440.")
+        self._parse_int_param(parameters, "max_lines", 1000, min_val=10, max_val=20_000)
+        self._parse_int_param(parameters, "failure_burst_threshold", 3, min_val=2)
+        self._parse_int_param(parameters, "time_window_minutes", 10, min_val=1, max_val=1440)
+        level_filter = str(parameters.get("level_filter", "ALL")).strip().upper()
+        if level_filter not in {"ALL", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise AgentError(
+                f"Invalid level_filter '{level_filter}'; expected ALL/DEBUG/INFO/WARNING/ERROR."
+            )
 
     @staticmethod
     def _parse_timestamp(raw_ts: str) -> datetime | None:
@@ -109,11 +108,13 @@ class LogAnalysisAgent(BaseSecurityAgent):
         warnings: list[str] = []
 
         if self._log_file.exists() and self._log_file.is_file():
-            raw_lines = self._log_file.read_text(encoding="utf-8", errors="replace").splitlines()
-            for idx, line in enumerate(
-                raw_lines[-max_lines:], start=max(1, len(raw_lines) - max_lines + 1)
-            ):
+            # Stream log line-by-line keeping only the last max_lines in memory
+            with self._log_file.open("r", encoding="utf-8", errors="replace") as handle:
+                tail_rows = deque(enumerate(handle, start=1), maxlen=max_lines)
+
+            for idx, raw_line in tail_rows:
                 self._check_cancelled(cancel_event)
+                line = raw_line.rstrip("\r\n")
                 if not line.strip():
                     continue
                 match = _LOG_LINE_RE.match(line)
