@@ -31,9 +31,7 @@ def test_model_registry_enforces_sha256_and_directory_containment(
     """Missing SHA-256, out-of-dir artifacts, and corrupted joblib fail before loading."""
     df_csv = tmp_path / "sec_train.csv"
     make_synthetic_cicids_dataframe(24).to_csv(df_csv, index=False)
-    imp = isolated_context.dataset_service.import_csv_dataset(
-        df_csv, dataset_key_hint="cicids2017"
-    )
+    imp = isolated_context.dataset_service.import_csv_dataset(df_csv, dataset_key_hint="cicids2017")
     cfg = TrainingConfig(
         model_name="sec_rf",
         algorithm="random_forest",
@@ -200,16 +198,24 @@ def test_phase1_sqlite_migration_and_interrupted_run_recovery(tmp_path: Path) ->
     try:
         # Point settings DB cleanly to legacy.db when testing explicit DatabaseManager recovery
         recovered_db = DatabaseManager(db_path)
+        ar = recovered_db.create_agent_run(
+            agent_id="network_monitoring",
+            agent_name="Network Monitoring Agent",
+            job_id=None,
+            input_payload={"agent_id": "network_monitoring"},
+        )
         counts = recovered_db.recover_interrupted_runs()
         assert counts == {
             "processing_jobs": 1,
             "ml_experiments": 1,
             "cross_dataset_evaluations": 1,
+            "agent_runs": 1,
         }
         assert recovered_db.get_ml_experiment(exp.id).status == "failed"  # type: ignore[union-attr]
         assert (
             recovered_db.get_cross_dataset_evaluation(ev.id).status == "failed"  # type: ignore[union-attr]
         )
+        assert recovered_db.get_agent_run(ar.id).status == "failed"  # type: ignore[union-attr]
         recovered_db.dispose()
     finally:
         shutdown_application(ctx)
