@@ -4,6 +4,23 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-13 — Phase 4: Individual Defensive AI Agents & Workbench
+
+### Features Implemented
+1. **Modular Defensive Agent Framework (`app/agents/`)**
+   - Built `BaseSecurityAgent`, typed Pydantic contracts (`AgentInput`, `AgentFinding`, `EvidenceItem`, `AgentResult`, `AgentMetadata`), and optional stdlib `OllamaClient` (`check_health`, grounded `synthesize_analysis`, deterministic fallback).
+   - Implemented 6 independent agents: `NetworkMonitoringAgent` (telemetry/flow heuristics), `ThreatDetectionAgent` (Phase 3 ML model validation, inference & explanation without retraining), `LogAnalysisAgent` (rotating log parsing, redaction, error burst & SQLite event correlation), `ThreatIntelligenceAgent` (offline JSON + opt-in keyless HTTP IOC adapters distinguishing verified vs RFC1918 vs unavailable indicators), `InvestigationAgent` (chronological traceable timeline across upstream runs), and `IncidentResponseAgent` (advisory-only prioritized defensive guidance).
+2. **Persistence, Background Worker & Desktop Workbench (`agent.py`, `agent_service.py`, `agent_workers.py`, `ai_agents_page.py`)**
+   - Upgraded SQLite schema to `4.0.0-phase4` (`AgentRunRecord` table `agent_runs`) and extended `recover_interrupted_runs()`.
+   - Wired `AgentService` into `ApplicationContext`, `AgentExecutionWorker` into `WorkerCoordinator`, and built `AIAgentsPage` featuring roster, parameter editor, findings/evidence/reasoning/metrics inspectors, Ollama status probe, and Execution History tab (`57` tests passing, `ruff check .` clean).
+
+### Modifications & Bug Fixes (2026-12-13)
+- **Phase 4 Final Security, Reliability & UI Audit (`llm_client.py`, `threat_intel_agent.py`, `log_analysis_agent.py`, `base.py`, `agent_service.py`, `ai_agents_page.py`):** Added 1 MB HTTP response caps on `OllamaClient` and `OptionalHttpThreatIntelAdapter`, strict non-boolean `_parse_int_param`/`_parse_float_param` validators, `deque(maxlen=max_lines)` log streaming, recursive `redact_sensitive_text` on persisted `agent_runs.input_json`, per-`agent_id` concurrency lock, and 3 regression tests (`60` total passing tests, `ruff check .` clean).
+- **Phase 3 Integration Merge (`main` `3e5fe64`):** Merged `feat/phase3-ml-detection` (`f16525d`) into `main` with `--no-ff`, verified `49 passed`, `ruff check .`, startup + 5/5 SHA-256 model validation, and pushed `origin/main`.
+- **Flow Timestamp & MetricCard API Fixes (`network_monitoring_agent.py`, `ai_agents_page.py`):** Fixed `NetworkFlow.first_seen` epoch float formatting via `datetime.fromtimestamp(..., tz=UTC)` and aligned `AIAgentsPage` calls to `MetricCard.update_data()` and `StatusBadge.set_state()`.
+
+---
+
 ## 2026-12-12 — Phase 3: Machine Learning Threat Detection
 
 ### Features Implemented

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config.logging_config import get_logger
 from app.core.exceptions import DatabaseError
+from app.database.models.agent import AgentRunRecord
 from app.database.models.base import Base
 from app.database.models.dataset import DatasetImport, DatasetMetadata
 from app.database.models.metadata import AppMetadata, SystemEventRecord
@@ -40,7 +41,7 @@ logger = get_logger("database")
 class DatabaseManager:
     """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
-    SCHEMA_VERSION = "3.2.0-phase3.5"
+    SCHEMA_VERSION = "4.0.0-phase4"
     BATCH_SIZE = 500
 
     def __init__(self, database_path: Path) -> None:
@@ -94,7 +95,7 @@ class DatabaseManager:
         workspace_name: str,
         app_version: str,
         *,
-        active_phase: str = "Phase 3 — ML Threat Detection",
+        active_phase: str = "Phase 4 — Individual AI Agents",
     ) -> None:
         """Create/upgrade tables, seed catalog metadata, and update runtime metadata."""
         try:
@@ -126,8 +127,7 @@ class DatabaseManager:
         with self._engine.begin() as conn:
             # Ensure future columns on system_events / app_metadata exist if an older DB is opened.
             columns = {
-                row[1]
-                for row in conn.execute(text("PRAGMA table_info(system_events)")).fetchall()
+                row[1] for row in conn.execute(text("PRAGMA table_info(system_events)")).fetchall()
             }
             if "is_demo" not in columns:
                 conn.execute(
@@ -432,9 +432,7 @@ class DatabaseManager:
                 or 0
             )
             latest_provenance = session.scalar(
-                select(NetworkCapture.source_provenance)
-                .order_by(NetworkCapture.id.desc())
-                .limit(1)
+                select(NetworkCapture.source_provenance).order_by(NetworkCapture.id.desc()).limit(1)
             )
             return {
                 "capture_count": int(cap_row[0] or 0),
@@ -473,6 +471,20 @@ class DatabaseManager:
                     | NetworkFlow.dst_ip.ilike(needle)
                     | NetworkFlow.protocol.ilike(needle)
                 )
+            stmt = stmt.order_by(NetworkFlow.first_seen.desc(), NetworkFlow.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
+    def list_network_flows(
+        self,
+        *,
+        capture_id: int | None = None,
+        limit: int = 500,
+    ) -> list[NetworkFlow]:
+        """Return persisted bidirectional network flows, optionally filtered by capture ID."""
+        with self.session_scope() as session:
+            stmt = select(NetworkFlow)
+            if capture_id is not None:
+                stmt = stmt.where(NetworkFlow.capture_id == capture_id)
             stmt = stmt.order_by(NetworkFlow.first_seen.desc(), NetworkFlow.id.desc()).limit(limit)
             return list(session.scalars(stmt).all())
 
@@ -738,9 +750,7 @@ class DatabaseManager:
         with self.session_scope() as session:
             existing_count = int(
                 session.scalar(
-                    select(func.count(TrainedModel.id)).where(
-                        TrainedModel.model_name == model_name
-                    )
+                    select(func.count(TrainedModel.id)).where(TrainedModel.model_name == model_name)
                 )
                 or 0
             )
@@ -881,9 +891,7 @@ class DatabaseManager:
             )
             return list(session.scalars(stmt).all())
 
-    def get_cross_dataset_evaluation(
-        self, evaluation_id: int
-    ) -> CrossDatasetEvaluation | None:
+    def get_cross_dataset_evaluation(self, evaluation_id: int) -> CrossDatasetEvaluation | None:
         """Fetch a single CrossDatasetEvaluation by primary key."""
         with self.session_scope() as session:
             return session.get(CrossDatasetEvaluation, evaluation_id)
@@ -920,9 +928,7 @@ class DatabaseManager:
             )
             return list(session.scalars(stmt).all())
 
-    def get_generalization_report(
-        self, report_id: int
-    ) -> GeneralizationReportRecord | None:
+    def get_generalization_report(self, report_id: int) -> GeneralizationReportRecord | None:
         """Fetch a single GeneralizationReportRecord by primary key."""
         with self.session_scope() as session:
             return session.get(GeneralizationReportRecord, report_id)
@@ -1040,6 +1046,7 @@ class DatabaseManager:
             "processing_jobs": 0,
             "ml_experiments": 0,
             "cross_dataset_evaluations": 0,
+            "agent_runs": 0,
         }
         with self.session_scope() as session:
             for job in session.scalars(
@@ -1063,7 +1070,108 @@ class DatabaseManager:
                 ev.error_message = reason
                 ev.completed_at = now
                 counts["cross_dataset_evaluations"] += 1
+            for ar in session.scalars(
+                select(AgentRunRecord).where(AgentRunRecord.status == "running")
+            ).all():
+                ar.status = "failed"
+                ar.error_message = reason
+                ar.completed_at = now
+                counts["agent_runs"] += 1
         return counts
+
+    # ------------------------------------------------------------------
+    # Phase 4: Individual AI Agent Execution Persistence
+    # ------------------------------------------------------------------
+
+    def create_agent_run(
+        self,
+        *,
+        agent_id: str,
+        agent_name: str,
+        job_id: int | None,
+        input_payload: dict[str, Any],
+        execution_mode: str = "deterministic_fallback",
+        llm_model: str | None = None,
+    ) -> AgentRunRecord:
+        """Create a new running AgentRunRecord in SQLite."""
+        with self.session_scope() as session:
+            record = AgentRunRecord(
+                agent_id=agent_id,
+                agent_name=agent_name,
+                job_id=job_id,
+                status="running",
+                execution_mode=execution_mode,
+                llm_used=False,
+                llm_model=llm_model,
+                input_json=json.dumps(input_payload, default=str),
+            )
+            session.add(record)
+            session.flush()
+            session.refresh(record)
+            return record
+
+    def complete_agent_run(
+        self,
+        run_id: int,
+        *,
+        status: str,
+        execution_mode: str | None = None,
+        llm_used: bool = False,
+        llm_model: str | None = None,
+        llm_status_note: str = "",
+        summary: str = "",
+        findings: list[dict[str, Any]] | None = None,
+        evidence: list[dict[str, Any]] | None = None,
+        reasoning_steps: list[str] | None = None,
+        metrics: dict[str, Any] | None = None,
+        warnings: list[str] | None = None,
+        error_message: str | None = None,
+        duration_sec: float | None = None,
+    ) -> AgentRunRecord | None:
+        """Update an existing AgentRunRecord with completion results or failure diagnostics."""
+        with self.session_scope() as session:
+            record = session.get(AgentRunRecord, run_id)
+            if record is None:
+                return None
+            record.status = status
+            if execution_mode is not None:
+                record.execution_mode = execution_mode
+            record.llm_used = llm_used
+            if llm_model is not None:
+                record.llm_model = llm_model
+            record.llm_status_note = llm_status_note
+            record.summary = summary
+            findings_list = findings or []
+            evidence_list = evidence or []
+            record.findings_count = len(findings_list)
+            record.evidence_count = len(evidence_list)
+            record.findings_json = json.dumps(findings_list, default=str)
+            record.evidence_json = json.dumps(evidence_list, default=str)
+            record.reasoning_json = json.dumps(reasoning_steps or [], default=str)
+            record.metrics_json = json.dumps(metrics or {}, default=str)
+            record.warnings_json = json.dumps(warnings or [], default=str)
+            record.error_message = error_message
+            record.duration_sec = duration_sec
+            record.completed_at = datetime.now(UTC)
+            session.flush()
+            session.refresh(record)
+            return record
+
+    def list_agent_runs(
+        self, *, agent_id: str | None = None, limit: int = 50
+    ) -> list[AgentRunRecord]:
+        """Return persisted AgentRunRecord entries ordered newest first."""
+        with self.session_scope() as session:
+            stmt = select(AgentRunRecord)
+            if agent_id:
+                stmt = stmt.where(AgentRunRecord.agent_id == agent_id)
+            stmt = stmt.order_by(AgentRunRecord.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
+    def get_agent_run(self, run_id: int) -> AgentRunRecord | None:
+        """Fetch an individual AgentRunRecord by primary key."""
+        with self.session_scope() as session:
+            return session.get(AgentRunRecord, run_id)
 
     def dispose(self) -> None:
         """Release all pooled database connections."""

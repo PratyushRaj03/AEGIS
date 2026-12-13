@@ -120,13 +120,13 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="threat_detection",
         title="Threat Detection",
         nav_label="Threat Detection",
-        subtitle="ML anomaly scoring, signature matching, and alert triage",
-        planned_phase="Phase 4 (Planned)",
+        subtitle="Real-time alert queue and signature matching workspace",
+        planned_phase="Phase 5 (Planned)",
         implemented=False,
         status_badge="PLANNED",
         description=(
-            "Detection pipeline combining custom PyTorch and Scikit-learn classifiers "
-            "with deterministic heuristics to surface anomalous network and host activity."
+            "Unified real-time alert triage console scheduled to integrate streaming telemetry, "
+            "ML model scoring, and orchestrated investigation handoff."
         ),
         planned_capabilities=(
             "Real-time anomaly scoring with calibrated confidence thresholds",
@@ -140,12 +140,12 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         title="Investigation Lab",
         nav_label="Investigation Lab",
         subtitle="Interactive evidence workspace, timeline reconstruction, and log correlation",
-        planned_phase="Phase 4 (Planned)",
+        planned_phase="Phase 5 (Planned)",
         implemented=False,
         status_badge="PLANNED",
         description=(
-            "Analyst workbench for correlating security logs, inspecting artifacts, and "
-            "reviewing autonomous LangGraph investigation traces step by step."
+            "Dedicated case-file canvas scheduled to visualize LangGraph multi-agent "
+            "investigation graphs alongside entity relationship graphs."
         ),
         planned_capabilities=(
             "Multi-source log correlation and timeline reconstruction",
@@ -158,13 +158,13 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="threat_intelligence",
         title="Threat Intelligence",
         nav_label="Threat Intelligence",
-        subtitle="IOC enrichment, reputation lookups, and local threat knowledge base",
-        planned_phase="Phase 4 (Planned)",
+        subtitle="IOC repository viewer and external STIX/TAXII feed synchronization",
+        planned_phase="Phase 5 (Planned)",
         implemented=False,
         status_badge="PLANNED",
         description=(
-            "Local indicator-of-compromise (IOC) repository and enrichment pipeline for "
-            "IPs, domains, file hashes, and adversary TTP context."
+            "Dedicated IOC feed manager scheduled to expand the Threat Intelligence Agent's "
+            "offline JSON store with STIX/TAXII synchronization and reputation caching."
         ),
         planned_capabilities=(
             "Local IOC cache and STIX/TAXII feed ingestion",
@@ -177,20 +177,21 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="ai_agents",
         title="AI Agents",
         nav_label="AI Agents",
-        subtitle="Multi-agent LangGraph orchestration and local Ollama LLM runtime",
-        planned_phase="Phase 5 (Planned)",
-        implemented=False,
-        status_badge="PLANNED",
+        subtitle="Independent defensive cybersecurity agents & optional Ollama analysis",
+        planned_phase="Phase 4 (Active)",
+        implemented=True,
+        status_badge="ACTIVE",
         description=(
-            "Control plane for specialized cybersecurity agents (Triage, Network Analyst, "
-            "Log Investigator, Threat Intel, Report Writer) coordinated via LangGraph."
+            "Control plane for 6 independent defensive agents (Network Monitoring, Threat "
+            "Detection, Log Analysis, Threat Intelligence, Investigation, Incident Response) "
+            "with deterministic fallback and optional local Ollama synthesis."
         ),
         planned_capabilities=(
-            "LangGraph state-machine visualization and execution tracing",
-            "Local Ollama model routing and prompt/tool sandboxing",
-            "Deterministic audit trails for every agent tool call",
+            "Independent on-demand agent execution in background QThreads with cancellation",
+            "Traceable evidence chains linking SQLite flows, ML predictions, logs, and IOCs",
+            "Advisory-only defensive response guidance requiring explicit human approval",
         ),
-        future_stack=("LangGraph", "LangChain", "Ollama", "FastAPI"),
+        future_stack=("Pydantic", "Scikit-learn", "Ollama", "SQLite"),
     ),
     ModuleDescriptor(
         key="incident_reports",
@@ -305,6 +306,8 @@ class SystemStatusService:
         net_overview = self._database.get_network_overview() if db_ok else {}
         trained_models = self._database.list_trained_models(limit=100) if db_ok else []
         validated_models = [m for m in trained_models if m.validation_status == "validated"]
+        agent_runs = self._database.list_agent_runs(limit=50) if db_ok else []
+        completed_agent_runs = [r for r in agent_runs if r.status == "completed"]
 
         log_size_kb = 0.0
         if self._log_file.exists():
@@ -351,18 +354,23 @@ class SystemStatusService:
             SubsystemIndicator(
                 key="threat_detection",
                 label="Threat Detection",
-                value="STANDBY",
-                state="planned",
-                detail="Placeholder — Automated detection triage scheduled for Phase 4",
-                is_demo=True,
+                value="AGENT READY",
+                state="active" if model_count > 0 else "standby",
+                detail=(
+                    "Threat Detection Agent & ML scoring active; live stream triage in Phase 5"
+                ),
+                is_demo=False,
             ),
             SubsystemIndicator(
                 key="ai_agents",
-                label="Active AI Agents",
-                value="0 / 0 ONLINE",
-                state="standby",
-                detail="Local LangGraph & Ollama orchestration disabled in Phase 3",
-                is_demo=True,
+                label="AI Agents",
+                value=f"6 READY · {len(completed_agent_runs)} RUN(S)",
+                state="active" if db_ok else "error",
+                detail=(
+                    "6 independent defensive agents online (deterministic fallback; "
+                    f"{'Ollama enabled' if self._settings.llm_enabled else 'Ollama optional'})"
+                ),
+                is_demo=False,
             ),
             SubsystemIndicator(
                 key="model_status",
@@ -388,8 +396,8 @@ class SystemStatusService:
 
         return SystemStatusSnapshot(
             generated_at_utc=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            app_state="ONLINE (PHASE 3)",
-            ai_engine_state="STANDBY · PHASE 4+",
+            app_state="ONLINE (PHASE 4)",
+            ai_engine_state="6 AGENTS READY · PHASE 4",
             database_connected=db_ok,
             database_path=str(self._paths.database_file),
             log_file_path=str(self._log_file),

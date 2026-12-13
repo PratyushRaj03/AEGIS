@@ -18,6 +18,7 @@ from app.services.system_status import ModuleDescriptor, SystemStatusSnapshot
 from app.ui.components.sidebar import SidebarNav
 from app.ui.components.top_header import TopHeader
 from app.ui.dialogs.about_dialog import AboutDialog
+from app.ui.pages.ai_agents_page import AIAgentsPage
 from app.ui.pages.base_page import BasePage
 from app.ui.pages.command_center import CommandCenterPage
 from app.ui.pages.model_laboratory_page import ModelLaboratoryPage
@@ -108,6 +109,13 @@ class MainWindow(QMainWindow):
                 ml_service=self._context.ml_service,
             )
             page.telemetry_updated.connect(self.refresh_status)
+            return page
+        if module.key == "ai_agents":
+            page = AIAgentsPage(
+                self._context.agent_service,
+                self.worker_coordinator,
+            )
+            page.agents_updated.connect(self.refresh_status)
             return page
         if module.key == "model_laboratory":
             page = ModelLaboratoryPage(

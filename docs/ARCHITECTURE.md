@@ -92,6 +92,21 @@ AEGIS is a layered, local-first native desktop cybersecurity workstation designe
 
 ---
 
-## 5. Future AI Architecture (Phases 4–5 — Unstarted)
-- **Phase 4 (Correlation & Threat Intel — Unstarted):** `Investigation Lab` and `Threat Intelligence` IOC enrichment.
-- **Phase 5 (Multi-Agent AI — Unstarted):** Local `FastAPI` bridge connecting `LangGraph` + `Ollama` agents to SQLite evidence stores for auditable autonomous investigation and reporting.
+## 5. Phase 4 Individual AI Agents Architecture (`app/agents/`, `app/services/agent_service.py`, `app/workers/agent_workers.py`)
+
+### Modular Agent Layer & Deterministic Fallback
+- **Common Contract (`app/agents/base.py`, `schemas.py`):** Every defensive agent inherits `BaseSecurityAgent`, validates typed `AgentInput` parameters, enforces `Event`-based cancellation, records ordered `reasoning_steps` + traceable `EvidenceItem` references, and returns `AgentResult` (`deterministic_fallback` vs `ollama_hybrid`).
+- **Optional Local LLM Adapter (`app/agents/llm_client.py`):** `OllamaClient` probes `GET /api/tags` and calls `POST /api/generate` via stdlib `urllib.request` strictly on demand with defensive system guardrails. If Ollama is disabled or unreachable, agents automatically fall back to deterministic rule/statistical/metadata analysis without error.
+- **Six Independent Agents:**
+  1. `NetworkMonitoringAgent` consumes `network_captures`, `network_flows`, and `telemetry_events` (reusing `DatabaseManager`).
+  2. `ThreatDetectionAgent` reuses `MLService` (`validate_registered_model`, `evaluate_network_flows`, `get_latest_predictions_by_flow`) without retraining models.
+  3. `LogAnalysisAgent` inspects rotating `logs/aegis.log` and SQLite `system_events` with regex redaction.
+  4. `ThreatIntelligenceAgent` pairs `LocalJsonThreatIntelAdapter` (`data/threat_intel/local_indicators.json`) with `OptionalHttpThreatIntelAdapter` while classifying RFC1918 vs unverified public indicators honestly.
+  5. `InvestigationAgent` correlates persisted `agent_runs` or explicit `context_data` into a chronological incident timeline with zero Phase 5 LangGraph state-graph orchestration.
+  6. `IncidentResponseAgent` generates prioritized advisory defensive recommendations (`P1`–`P4`) with zero automated OS/network mutations.
+- **Persistence & Desktop Execution:** `AgentRunRecord` (`agent_runs`, schema `4.0.0-phase4`) stores inputs, outputs, warnings, and timings; `AgentExecutionWorker` runs agents on background `QThread`s feeding `AIAgentsPage`.
+
+---
+
+## 6. Future Multi-Agent Architecture (Phase 5 — Unstarted)
+- **Phase 5 (Multi-Agent Orchestration & Incident Reports — Unstarted):** Local `FastAPI` bridge connecting `LangGraph` state-machine workflows across the Phase 4 agents, interactive Investigation/Threat Intel visualization pages, and automated `Incident Reports` export.

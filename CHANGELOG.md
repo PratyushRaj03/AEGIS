@@ -2,6 +2,36 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.4.1] - 2026-12-13 — Phase 4 Final Engineering, Security & Reliability Audit
+
+### Security & Reliability Hardening
+- **Bounded HTTP Response Reads (`app/agents/llm_client.py`, `app/agents/threat_intel_agent.py`):** Capped Ollama and optional HTTP Threat Intelligence responses at `1 MB` (`1,048,576` bytes) before JSON parsing to prevent memory exhaustion, and validated `external_adapter_url` (`http`/`https`) + `local_feed_file` (`.json`) up front.
+- **Strict Type Validation & Boolean Rejection (`app/agents/base.py` & all agents):** Added `_parse_int_param()` and `_parse_float_param()` rejecting `bool` coercion and invalid types explicitly with `AgentError`.
+- **Bounded Streaming Log Tail (`app/agents/log_analysis_agent.py`):** Replaced full-file `.read_text().splitlines()` allocation with `collections.deque(..., maxlen=max_lines)` line streaming so memory scales with `max_lines` rather than total log size.
+- **Secret Redaction & Duplicate Execution Guard (`app/services/agent_service.py`):** Recursively redacted persisted `AgentRunRecord.input_json` payloads via `redact_sensitive_text()` and added per-`agent_id` in-process concurrency locking (`_active_agents`) to prevent duplicate simultaneous runs of the same agent.
+- **UI State Polishing (`app/ui/pages/ai_agents_page.py`):** Guarded roster signal recursion in `_select_agent()` (`blockSignals`) and displayed explicit empty-state messages in Findings/Evidence detail panes when 0 items match.
+- **Regression Tests (`tests/test_agents.py`, `tests/test_agents_ui.py`):** Added 3 audit tests covering boolean coercion, URL/extension validation, HTTP payload size caps, persisted secret redaction, streaming tail memory bounds, duplicate-run locking, all 6 agent selections, and responsive `1080x680` layout (`60` passing tests, `ruff check .` clean).
+
+## [0.4.0] - 2026-12-13 — Phase 4: Individual Defensive AI Agents & Workbench
+
+### Merged Prior Release
+- Merged `feat/phase3-ml-detection` (`f16525d`) into `main` via `--no-ff` merge commit `3e5fe64` (`49 passed`, `ruff check .` clean, startup & 5/5 SHA-256 model checks verified, pushed to `origin/main`).
+
+### Added
+- **Modular Agent Core & Optional Ollama Adapter (`app/agents/schemas.py`, `base.py`, `llm_client.py`):**
+  - Defined strict Pydantic `AgentInput`, `AgentFinding`, `EvidenceItem`, `AgentResult`, and `AgentMetadata` contracts plus shared cancellation, parameter validation, and grounded Ollama synthesis (`OllamaClient`) with automatic deterministic fallback when Ollama is disabled or unreachable.
+- **Six Independent Defensive Agents (`app/agents/`):**
+  - `NetworkMonitoringAgent` (`network_monitoring_agent.py`): consumes SQLite flows & buckets to detect multi-port fan-out, high-byte transfers, high packet-rate bursts, asymmetric unidirectional floods, and 3-sigma volume spikes.
+  - `ThreatDetectionAgent` (`threat_detection_agent.py`): validates registered Phase 3 ML models (SHA-256 + `aegis.flow.v1`) without retraining, explains flagged predictions via feature importances & flow metrics, and keeps anomaly scores separate from attack probabilities.
+  - `LogAnalysisAgent` (`log_analysis_agent.py`): parses rotating application logs cleanly, redacts secret patterns, clusters `ERROR`/`WARNING` temporal bursts, flags security/integrity keywords, and correlates SQLite `SystemEventRecord`s.
+  - `ThreatIntelligenceAgent` (`threat_intel_agent.py`): offline JSON IOC store (`data/threat_intel/local_indicators.json` with CIDR + path confinement) plus opt-in keyless HTTP adapter; distinguishes verified hits, RFC1918 private IPs, and unavailable external intelligence.
+  - `InvestigationAgent` (`investigation_agent.py`): correlates persisted agent runs or explicit context findings into a chronological incident timeline with multi-agent entity linking and traceable `run_ref:evidence_id` links (zero LangGraph orchestration).
+  - `IncidentResponseAgent` (`incident_response_agent.py`): synthesizes prioritized defensive guidance (`P1`–`P4`) strictly marked `ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED` with `auto_executed=False`.
+- **Persistence, Service, Worker & AI Agents UI (`agent_runs`, `AgentService`, `AgentExecutionWorker`, `AIAgentsPage`):**
+  - Extended SQLite schema (`SCHEMA_VERSION = "4.0.0-phase4"`) with `AgentRunRecord` (`agent_runs` table) and crash recovery for interrupted agent runs.
+  - Built 2-tab `AIAgentsPage` workbench featuring 6-agent roster, live parameter JSON editor, background `QThread` execution & cancellation, Ollama connectivity probe, Findings/Evidence/Reasoning/Metrics inspectors, and Execution History audit trail.
+- **Tests (`tests/test_agents.py`, `tests/test_agents_ui.py`):** Added 8 comprehensive unit, fallback, traceability, cancellation, and UI integration tests (`57` total passing tests, `ruff check .` clean).
+
 ## [0.3.6] - 2026-12-13 — Phase 3 Pre-Merge Security, Reliability & Release Audit
 
 ### Security & Reliability Hardening

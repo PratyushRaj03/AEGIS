@@ -31,9 +31,9 @@ class AppSettings(BaseSettings):
         min_length=1,
         max_length=128,
     )
-    app_version: str = Field(default="0.3.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.4.0", min_length=1, max_length=32)
     phase_label: str = Field(
-        default="Phase 3 — ML Threat Detection", min_length=1, max_length=64
+        default="Phase 4 — Individual AI Agents", min_length=1, max_length=64
     )
     environment: EnvironmentName = "development"
     debug: bool = False
@@ -54,6 +54,10 @@ class AppSettings(BaseSettings):
 
     llm_enabled: bool = False
     ollama_base_url: str = Field(default="http://127.0.0.1:11434")
+    ollama_model: str = Field(default="llama3.2", min_length=1, max_length=64)
+    ollama_timeout_sec: int = Field(default=15, ge=2, le=120)
+    threat_intel_external_enabled: bool = False
+    threat_intel_external_url: str = Field(default="")
     ai_service_url: str = Field(default="http://127.0.0.1:8765")
 
     @field_validator("log_level", mode="before")
@@ -84,6 +88,8 @@ class AppSettings(BaseSettings):
             "workspace_name": self.workspace_name,
             "database_path": self.database_path,
             "llm_enabled": self.llm_enabled,
+            "ollama_model": self.ollama_model,
+            "threat_intel_external_enabled": self.threat_intel_external_enabled,
         }
 
 

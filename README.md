@@ -2,8 +2,8 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 3 Complete** (on branch `feat/phase3-ml-detection`) — Machine Learning Threat Detection & Model Laboratory.
-> Multi-agent LangGraph orchestration, Ollama LLM execution, and autonomous incident response remain unstarted and scoped for Phases 4–5.
+> **Current Status:** **Phase 4 Complete** (on branch `feat/phase4-ai-agents`) — 6 Individual Defensive AI Agents & AI Agents Workbench (`main` holds Phase 3 via merge `3e5fe64`).
+> Multi-agent LangGraph orchestration and automated Incident Reports generation remain unstarted and scoped for Phase 5.
 
 ---
 
@@ -24,9 +24,9 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | :--- | :--- | :--- |
 | **Phase 1** | Repository initialization, core config/logging, SQLite metadata store, dark PySide6 workstation shell, 10-module navigation, unit & UI tests | **Complete** |
 | **Phase 2** | Streaming PCAP/PCAPNG ingestion (`Scapy`), bidirectional flow extraction, `CICIDS2017`/`UNSW-NB15` dataset framework (`Pandas`), `StandardFlowFeatures`, `PyQtGraph` Network Monitor, enhanced `System Logs` | **Complete & Merged (`main`)** |
-| **Phase 3** | CPU-friendly ML threat classification (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`), `IsolationForest` anomaly detection, leakage-safe splitting, SHA-256 model registry, `Cross-Dataset Audit`, `Generalization Analysis` (Phase 3.5), `Model Laboratory` UI, and security/reliability audit | **Complete (`feat/phase3-ml-detection`, Ready for Review)** |
-| **Phase 4** | Investigation Lab timeline & entity correlation, local Threat Intelligence IOC enrichment | Planned |
-| **Phase 5** | Multi-agent `LangGraph` + `Ollama` orchestration, internal `FastAPI` AI bridge, automated Incident Reports | Planned |
+| **Phase 3** | CPU-friendly ML threat classification (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`), `IsolationForest` anomaly detection, leakage-safe splitting, SHA-256 model registry, `Cross-Dataset Audit`, `Generalization Analysis` (Phase 3.5), `Model Laboratory` UI, and security/reliability audit | **Complete & Merged (`main` · `3e5fe64`)** |
+| **Phase 4** | 6 independent defensive AI agents (`Network Monitoring`, `Threat Detection`, `Log Analysis`, `Threat Intelligence`, `Investigation`, `Incident Response`), offline Threat Intel store, optional local `Ollama` fallback, SQLite `agent_runs` tracking (`4.0.0-phase4`), and `AI Agents` desktop workbench | **Complete (`feat/phase4-ai-agents`, Ready for Review)** |
+| **Phase 5** | Multi-agent `LangGraph` orchestration, internal `FastAPI` AI bridge, `Threat Detection`/`Investigation Lab` graph views, and automated `Incident Reports` | Planned |
 
 ---
 
@@ -110,13 +110,15 @@ python run.py
 AEGIS/
 ├── app/
 │   ├── main.py                  # Qt application bootstrap and dark theme setup
+│   ├── __init__.py
+│   ├── agents/                  # 6 independent defensive AI agents & optional Ollama adapter
 │   ├── config/                  # Pydantic settings and redacted rotating logger
 │   ├── core/                    # Path resolution, exceptions, lifecycle bootstrap
 │   ├── database/                # SQLite DatabaseManager, schema upgrades, ORM models
 │   ├── datasets/                # Catalog (CICIDS2017/UNSW-NB15), inspector, normalizer
 │   ├── ml/                      # Preprocessing, leakage-safe splitting, trainers, evaluator, registry
 │   ├── schemas/                 # StandardFlowFeatures and source mapping adapters
-│   ├── services/                # SystemStatusService, TelemetryService, DatasetService, MLService
+│   ├── services/                # SystemStatus, Telemetry, Dataset, ML, and Agent services
 │   ├── telemetry/               # Streaming PCAP ingestor, flow extractor, privacy policy
 │   ├── workers/                 # QObject/QThread background ingestion & ML workers
 │   └── ui/                      # PySide6 MainWindow, components, pages, dialogs, themes
@@ -135,7 +137,7 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 3 + Phase 3.5 Complete & Audited (`v0.3.6`, schema `3.2.0-phase3.5`, branch `feat/phase3-ml-detection`, awaiting merge approval)
+- **Active Phase:** Phase 4 Complete (`v0.4.0`, schema `4.0.0-phase4`, branch `feat/phase4-ai-agents`; `main` merged at Phase 3 `3e5fe64`)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
 - **Security & ML Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Next Step:** Review and authorize merge of `feat/phase3-ml-detection` into `main`, then begin Phase 4 (`Investigation Lab` & `Threat Intelligence`).
+- **Next Step:** Review and authorize merge of `feat/phase4-ai-agents` into `main`, then begin Phase 5 (`LangGraph` multi-agent orchestration & `Incident Reports`).

@@ -1,5 +1,6 @@
 """ORM model exports."""
 
+from app.database.models.agent import AgentRunRecord
 from app.database.models.base import Base
 from app.database.models.dataset import DatasetImport, DatasetMetadata
 from app.database.models.metadata import AppMetadata, SystemEventRecord
@@ -19,6 +20,7 @@ from app.database.models.telemetry import (
 )
 
 __all__ = [
+    "AgentRunRecord",
     "AppMetadata",
     "Base",
     "CrossDatasetEvaluation",

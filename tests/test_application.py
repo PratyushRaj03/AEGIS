@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from app.core.application import ApplicationContext
 from app.ui.main_window import MainWindow
+from app.ui.pages.ai_agents_page import AIAgentsPage
 from app.ui.pages.command_center import CommandCenterPage
 from app.ui.pages.model_laboratory_page import ModelLaboratoryPage
 from app.ui.pages.module_placeholder import ModulePlaceholderPage
@@ -57,6 +58,8 @@ def test_main_window_navigation_all_ten_modules(
                 assert isinstance(current_widget, CommandCenterPage)
             elif key == "network_monitor":
                 assert isinstance(current_widget, NetworkMonitorPage)
+            elif key == "ai_agents":
+                assert isinstance(current_widget, AIAgentsPage)
             elif key == "model_laboratory":
                 assert isinstance(current_widget, ModelLaboratoryPage)
             elif key == "system_logs":

@@ -33,7 +33,7 @@ Or via module execution:
 .\.venv\Scripts\python.exe -m app.main
 ```
 
-On startup, AEGIS creates `data/aegis.db` (SQLite schema `3.2.0-phase3.5`), `data/raw_datasets/`, `data/processed_datasets/`, `data/captures/`, `data/models/`, `data/experiments/`, and `logs/aegis.log` automatically, and recovers any orphaned interrupted background runs safely.
+On startup, AEGIS creates `data/aegis.db` (SQLite schema `4.0.0-phase4`), `data/raw_datasets/`, `data/processed_datasets/`, `data/captures/`, `data/models/`, `data/experiments/`, `data/threat_intel/`, and `logs/aegis.log` automatically, and recovers any orphaned interrupted background runs safely.
 
 ---
 
@@ -55,6 +55,12 @@ On startup, AEGIS creates `data/aegis.db` (SQLite schema `3.2.0-phase3.5`), `dat
 2. Open **Model Laboratory -> Training Workspace**, choose the imported dataset, algorithm (`random_forest`, `extra_trees`, `hist_gradient_boosting`, or `isolation_forest`), split strategy, and random seed, then click **Start Training Job**.
 3. Inspect **Train / Validation / Final Test** metrics, confusion matrix, feature importances, and leakage audit in **Evaluation Workspace**, and validate/activate artifacts in **Model Registry** (`data/models/*.joblib`).
 4. In **Network Monitor -> Flow Explorer**, select a validated model and click **Evaluate Flows (ML)** to score imported PCAP flows with traceable `FlowPrediction` records.
+
+### Running Individual Defensive AI Agents (`AI Agents`)
+1. Open **AI Agents** from the left sidebar to inspect the 6 independent defensive agents.
+2. Optionally click **Check Ollama** to probe a local Ollama daemon (`http://127.0.0.1:11434`); when disabled or unreachable, agents automatically execute in `deterministic_fallback` mode.
+3. For **Threat Intelligence Agent**, optionally populate `data/threat_intel/local_indicators.json` with verified IOCs inside `"indicators"`.
+4. Select an agent, review/edit JSON parameters, and click **Run Selected Agent** to execute via background `QThread` (`AgentExecutionWorker`), inspecting findings, reasoning, traceable evidence IDs, and persisted **Execution History**.
 
 ---
 
@@ -78,7 +84,7 @@ Run the automated test suite and linter before every commit:
 
 ## 5. Git & Change Management Workflow
 
-1. **Branching:** `main` holds approved, tested milestone releases (currently Phase 2 via `--no-ff` merge `82897c7`). Develop new phases on feature branches (e.g., `feat/phase2-telemetry`, retained as backup) and validate before merging.
+1. **Branching:** `main` holds approved, tested milestone releases (currently Phase 3 via `--no-ff` merge `3e5fe64`). Develop new phases on feature branches (e.g., `feat/phase3-ml-detection`, `feat/phase4-ai-agents`) and validate before merging.
 2. **Atomic Commits:** Commit each logical subsystem separately with structured Conventional Commit messages (`What`, `Why`, `Affected modules`, `Tests executed`).
 3. **History Safety:** Never force-push or rewrite pushed history.
 4. **Documentation Rule:** Update `README.md`, `CHANGELOG.md`, `docs/PROJECT_LOG.md`, and `docs/PHASE_LOG.md` at the close and merge of every phase.
