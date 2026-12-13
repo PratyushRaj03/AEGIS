@@ -2,7 +2,11 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
-## [0.6.0] - 2026-12-13 — Phase 6: ML and Multi-Agent Integration (`feat/phase6-ml-agent-integration`)
+## [0.6.0] - 2026-12-13 — Phase 6: ML and Multi-Agent Integration (Merged to `main`)
+
+### Merged & Verified
+- Merged `feat/phase6-ml-agent-integration` (`0d18e74ffc7d9e00e27c977217d0c0ed15868eae`) into `main` via `--no-ff` merge commit `7fa2679d0296a13b6de17879f45ebaf691bd8249` with zero conflicts; feature branch preserved on local and `origin`.
+- Post-merge verification on `main`: `76 passed` (`pytest`), `All checks passed!` (`ruff check .`), SQLite schema `6.0.0-phase6`, `5/5` SHA-256 validated ML models, `6/6` agents registered, `10/10` UI pages loaded, lossless migration verified on `data/aegis.db` copy, and real CICIDS2017 (`5 BENIGN + 5 DDoS`) + `aegis_flow_classifier v1` end-to-end workflow verified cleanly.
 
 ### Added
 - **Deduplicated ML Flow Inference & Experiment Provenance (`app/services/ml_service.py`, `app/database/models/ml.py`, `app/database/database.py`):**

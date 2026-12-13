@@ -6,9 +6,9 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ## Phase 6: ML and Multi-Agent Integration
 
-- **Status:** **COMPLETE** (on feature branch `feat/phase6-ml-agent-integration`, awaiting review before merge)
+- **Status:** **COMPLETE & MERGED TO `main`** (merge commit `7fa2679d0296a13b6de17879f45ebaf691bd8249`; feature branch `feat/phase6-ml-agent-integration` preserved at `0d18e74ffc7d9e00e27c977217d0c0ed15868eae`)
 - **Completion Date:** 2026-12-13
-- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase6-ml-agent-integration`, branched from `main` commit `fa8005cfeff6e89839a5b3f17c8785f928318693`)
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (merged from `feat/phase6-ml-agent-integration` into `main` via `--no-ff`)
 
 ### Deliverables Completed
 - Upgraded SQLite schema safely via `ALTER TABLE` to `SCHEMA_VERSION = "6.0.0-phase6"` adding `flow_predictions.experiment_id` + `evaluation_uid` provenance and `investigations` ML/epistemic fields (`model_id`, `model_name`, `model_version`, `evaluated_flow_count`, `suspicious_flow_count`, `prediction_summary_json`, `epistemic_sections_json`, `correlated_entities_json`, `confidence_assessment_json`) while preserving all Phase 1–5 data.
