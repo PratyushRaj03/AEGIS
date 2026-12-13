@@ -4,6 +4,21 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-13 — Phase 5: LangGraph Multi-Agent Orchestration & Investigation Lab
+
+### Features Implemented
+1. **LangGraph Orchestration Layer (`app/orchestration/`, `requirements.txt`)**
+   - Installed `langgraph==1.3.3` and built `InvestigationOrchestrator` using `StateGraph(InvestigationState)` with conditional supervisor routing over all 6 Phase 4 defensive agents, adaptive bounded 2nd-pass IOC checking, loop/step/timeout/cancel guards, non-fatal agent failure isolation, and `originating_agent` provenance preservation.
+2. **Persistence, Service, Worker & Investigation Lab UI (`investigation.py`, `orchestration_service.py`, `orchestration_workers.py`, `investigation_lab_page.py`)**
+   - Upgraded SQLite schema to `5.0.0-phase5` (`investigations` table + crash recovery) and wired `OrchestrationService` into `ApplicationContext`.
+   - Replaced placeholder `Investigation Lab` with `InvestigationLabPage` featuring workflow mode selection, live context readiness, `StateGraph` step timeline, filterable Correlated Findings, Traceable Evidence, Advisory Recommendations, and Investigation History (`66` passing tests, `ruff check .` clean).
+
+### Modifications & Bug Fixes (2026-12-13)
+- **Phase 5 Final Engineering Audit (`app/orchestration/graph.py`, `schemas.py`, `orchestration_service.py`, `investigation_lab_page.py`):** Fixed custom prerequisite ordering so adaptive `threat_intelligence_pass2` triggers deterministically on newly uncovered IPs, combined upstream + correlated findings in `_finalize_node()`, preserved partial execution sequence/decisions on mid-graph cancel/timeout (`partial_state_sink`), enforced 100-indicator / 32 KB input caps + UI error capture, verified real `aegis_flow_classifier v2` end-to-end investigation execution, and added 3 regression tests (`69` passing tests, `ruff check .` clean).
+- **Fast Cancellation Signal Race in Qt Worker Tests (`tests/test_agents_ui.py`, `tests/test_orchestration_ui.py`):** Connected `worker.finished` before `coord.start_worker()` and checked `thread.isFinished()` cleanly to eliminate fast-exit thread signal races during cancellation tests.
+
+---
+
 ## 2026-12-13 — Phase 4: Individual Defensive AI Agents & Workbench
 
 ### Features Implemented

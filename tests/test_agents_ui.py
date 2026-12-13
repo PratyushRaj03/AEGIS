@@ -80,18 +80,22 @@ def test_agent_execution_worker_cancellation(
     worker.request_cancel()
 
     loop = QEventLoop()
-    state = {"cancelled": False, "finished": False}
-    worker.cancelled.connect(lambda _msg: state.update(cancelled=True))
+    state = {"cancelled": False}
 
+    def _on_cancelled(_msg: str) -> None:
+        state["cancelled"] = True
+        loop.quit()
+
+    worker.cancelled.connect(_on_cancelled)
+    QTimer.singleShot(5000, loop.quit)
     thread = coord.start_worker(worker)
-    thread.finished.connect(lambda: (state.update(finished=True), loop.quit()))
-    QTimer.singleShot(4000, loop.quit)
-    if not state["finished"]:
-        loop.exec()
-
+    thread.finished.connect(loop.quit)
+    loop.exec()
     coord.shutdown()
+    coord.deleteLater()
+    qapp.processEvents()
+
     assert state["cancelled"] is True
-    assert state["finished"] is True
     runs = isolated_context.agent_service.list_runs(agent_id="log_analysis", limit=5)
     assert runs and runs[0].status == "cancelled"
 

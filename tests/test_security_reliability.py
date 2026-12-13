@@ -210,6 +210,7 @@ def test_phase1_sqlite_migration_and_interrupted_run_recovery(tmp_path: Path) ->
             "ml_experiments": 1,
             "cross_dataset_evaluations": 1,
             "agent_runs": 1,
+            "investigations": 0,
         }
         assert recovered_db.get_ml_experiment(exp.id).status == "failed"  # type: ignore[union-attr]
         assert (

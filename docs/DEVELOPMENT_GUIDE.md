@@ -33,7 +33,7 @@ Or via module execution:
 .\.venv\Scripts\python.exe -m app.main
 ```
 
-On startup, AEGIS creates `data/aegis.db` (SQLite schema `4.0.0-phase4`), `data/raw_datasets/`, `data/processed_datasets/`, `data/captures/`, `data/models/`, `data/experiments/`, `data/threat_intel/`, and `logs/aegis.log` automatically, and recovers any orphaned interrupted background runs safely.
+On startup, AEGIS creates `data/aegis.db` (SQLite schema `5.0.0-phase5`), `data/raw_datasets/`, `data/processed_datasets/`, `data/captures/`, `data/models/`, `data/experiments/`, `data/threat_intel/`, and `logs/aegis.log` automatically, and recovers any orphaned interrupted background runs safely.
 
 ---
 
@@ -61,6 +61,11 @@ On startup, AEGIS creates `data/aegis.db` (SQLite schema `4.0.0-phase4`), `data/
 2. Optionally click **Check Ollama** to probe a local Ollama daemon (`http://127.0.0.1:11434`); when disabled or unreachable, agents automatically execute in `deterministic_fallback` mode.
 3. For **Threat Intelligence Agent**, optionally populate `data/threat_intel/local_indicators.json` with verified IOCs inside `"indicators"`.
 4. Select an agent, review/edit JSON parameters, and click **Run Selected Agent** to execute via background `QThread` (`AgentExecutionWorker`), inspecting findings, reasoning, traceable evidence IDs, and persisted **Execution History**.
+
+### Running Coordinated LangGraph Investigations (`Investigation Lab`)
+1. Open **Investigation Lab** from the left sidebar to inspect live local context readiness (flows, validated ML models, logs, local IOCs).
+2. Enter an investigation title, workflow preset (`Full Investigation`, `Network Triage`, `ML Threat Audit`, `Log Security Audit`, or `IOC Enrichment`), optional focus indicators, max graph steps (`3`–`25`), and timeout (`5`–`600` seconds), then click **Launch Investigation**.
+3. Track the `StateGraph` supervisor's routing rationale and agent steps in **Agent Execution Timeline**, inspect traceable findings/evidence/recommendations, and revisit past cases in **Investigation History**.
 
 ---
 

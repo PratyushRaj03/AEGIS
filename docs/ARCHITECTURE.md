@@ -108,5 +108,10 @@ AEGIS is a layered, local-first native desktop cybersecurity workstation designe
 
 ---
 
-## 6. Future Multi-Agent Architecture (Phase 5 — Unstarted)
-- **Phase 5 (Multi-Agent Orchestration & Incident Reports — Unstarted):** Local `FastAPI` bridge connecting `LangGraph` state-machine workflows across the Phase 4 agents, interactive Investigation/Threat Intel visualization pages, and automated `Incident Reports` export.
+## 6. Phase 5 LangGraph Multi-Agent Orchestration (`app/orchestration/`, `app/services/orchestration_service.py`, `app/ui/pages/investigation_lab_page.py`)
+
+### Supervisor-Led `StateGraph` Architecture
+- **Compiled Graph (`InvestigationOrchestrator`):** Uses `langgraph.graph.StateGraph(InvestigationState)` with `START -> supervisor`, conditional routing to all 6 Phase 4 agent nodes (wrapped around `AgentService.get_agent()`), return edges `agent -> supervisor`, and terminal `finalize -> END`.
+- **Prerequisite-Aware Routing & Bounded Second Pass:** Before dispatching, the supervisor snapshots local SQLite flows, validated ML model count, rotating log state, and Threat Intel feed count — skipping unavailable stages with explicit `missing_evidence` notices rather than fabricating detections. If upstream nodes uncover new IPs (`allow_second_pass=True`), the supervisor routes one bounded second pass to `ThreatIntelligenceAgent` before moving to `InvestigationAgent` correlation and `IncidentResponseAgent` advisory guidance.
+- **Provenance & Traceability:** Every evidence artifact and finding preserves `originating_agent`, `agent_name`, execution `step`, and `evidence_id` references across `investigations` (`SCHEMA_VERSION = "5.0.0-phase5"`).
+- **In-Process Architecture (No Internal FastAPI Bridge Needed):** Because PySide6, `QThread` workers, SQLAlchemy, Scikit-learn, and LangGraph already share one local process cleanly, introducing a separate FastAPI HTTP daemon would add unnecessary localhost network attack surface and socket failure modes; see [DECISIONS.md](DECISIONS.md) (`ADR-019`).

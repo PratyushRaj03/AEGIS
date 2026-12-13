@@ -13,6 +13,7 @@ from app.database.database import DatabaseManager
 from app.services.agent_service import AgentService
 from app.services.dataset_service import DatasetService
 from app.services.ml_service import MLService
+from app.services.orchestration_service import OrchestrationService
 from app.services.system_status import SystemStatusService
 from app.services.telemetry_service import TelemetryService
 
@@ -29,6 +30,7 @@ class ApplicationContext:
     dataset_service: DatasetService
     ml_service: MLService
     agent_service: AgentService
+    orchestration_service: OrchestrationService
     log_file: Path
 
 
@@ -71,7 +73,8 @@ def bootstrap_application(
                     f"jobs={recovered['processing_jobs']}, "
                     f"experiments={recovered['ml_experiments']}, "
                     f"cross_evals={recovered['cross_dataset_evaluations']}, "
-                    f"agent_runs={recovered['agent_runs']}."
+                    f"agent_runs={recovered['agent_runs']}, "
+                    f"investigations={recovered['investigations']}."
                 ),
                 is_demo=False,
             )
@@ -106,6 +109,13 @@ def bootstrap_application(
         ml_service=ml_service,
         log_file=log_file,
     )
+    orchestration_service = OrchestrationService(
+        settings=settings,
+        database=database,
+        agent_service=agent_service,
+        ml_service=ml_service,
+        log_file=log_file,
+    )
     logger.info("AEGIS core services ready")
 
     return ApplicationContext(
@@ -117,6 +127,7 @@ def bootstrap_application(
         dataset_service=dataset_service,
         ml_service=ml_service,
         agent_service=agent_service,
+        orchestration_service=orchestration_service,
         log_file=log_file,
     )
 

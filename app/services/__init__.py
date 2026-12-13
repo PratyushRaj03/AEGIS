@@ -3,6 +3,7 @@
 from app.services.agent_service import AgentService
 from app.services.dataset_service import DatasetService
 from app.services.ml_service import MLService
+from app.services.orchestration_service import OrchestrationService
 from app.services.system_status import (
     ModuleDescriptor,
     SubsystemIndicator,
@@ -16,6 +17,7 @@ __all__ = [
     "DatasetService",
     "MLService",
     "ModuleDescriptor",
+    "OrchestrationService",
     "SubsystemIndicator",
     "SystemStatusService",
     "SystemStatusSnapshot",
