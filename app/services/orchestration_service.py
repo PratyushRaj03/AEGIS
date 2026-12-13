@@ -155,6 +155,15 @@ class OrchestrationService:
                 recommendations=result.recommendations,
                 missing_evidence=result.missing_evidence,
                 consolidated_summary=result.consolidated_summary,
+                model_id=result.model_id,
+                model_name=result.model_name,
+                model_version=result.model_version,
+                evaluated_flow_count=result.evaluated_flow_count,
+                suspicious_flow_count=result.suspicious_flow_count,
+                prediction_summary=result.prediction_summary,
+                epistemic_sections=result.epistemic_sections,
+                correlated_entities=result.correlated_entities,
+                confidence_assessment=result.confidence_assessment,
                 llm_used=result.llm_used,
                 llm_model=result.llm_model,
                 warnings=result.warnings,
@@ -187,6 +196,7 @@ class OrchestrationService:
                 "result": result.model_dump(),
             }
         except WorkerCancelledError as exc:
+            sel_m = partial_sink.get("selected_model") or {}
             self._database.complete_investigation(
                 inv_rec.id,
                 status="cancelled",
@@ -205,6 +215,13 @@ class OrchestrationService:
                     f"Investigation cancelled by analyst after "
                     f"{int(partial_sink.get('step_count', 0))} step(s)."
                 ),
+                model_id=sel_m.get("model_id"),
+                model_name=sel_m.get("model_name"),
+                model_version=sel_m.get("model_version"),
+                evaluated_flow_count=int(partial_sink.get("evaluated_flow_count", 0)),
+                suspicious_flow_count=int(partial_sink.get("suspicious_flow_count", 0)),
+                prediction_summary=partial_sink.get("prediction_summary") or {},
+                correlated_entities=partial_sink.get("correlated_entities") or [],
                 error_message=str(exc),
             )
             self._database.update_processing_job(
@@ -220,6 +237,7 @@ class OrchestrationService:
             raise
         except InvestigationTimeoutError as exc:
             msg = redact_sensitive_text(str(exc))
+            sel_m = partial_sink.get("selected_model") or {}
             self._database.complete_investigation(
                 inv_rec.id,
                 status="timed_out",
@@ -235,6 +253,13 @@ class OrchestrationService:
                 recommendations=partial_sink.get("recommendations") or [],
                 missing_evidence=partial_sink.get("missing_evidence") or [],
                 consolidated_summary=f"Investigation stopped cleanly on timeout: {msg}",
+                model_id=sel_m.get("model_id"),
+                model_name=sel_m.get("model_name"),
+                model_version=sel_m.get("model_version"),
+                evaluated_flow_count=int(partial_sink.get("evaluated_flow_count", 0)),
+                suspicious_flow_count=int(partial_sink.get("suspicious_flow_count", 0)),
+                prediction_summary=partial_sink.get("prediction_summary") or {},
+                correlated_entities=partial_sink.get("correlated_entities") or [],
                 error_message=msg,
             )
             self._database.update_processing_job(
