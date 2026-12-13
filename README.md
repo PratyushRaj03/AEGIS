@@ -2,7 +2,7 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 5 Complete & Merged (`main` · `72220d9`)** — LangGraph Multi-Agent Orchestration & Investigation Lab (source branch `feat/phase5-orchestration` preserved at `351fa25`).
+> **Current Status:** **Phase 6 Complete** (on branch `feat/phase6-ml-agent-integration`, awaiting review before merge; `main` holds Phase 5 via `72220d9` / `fa8005c`).
 > `Threat Detection`, `Threat Intelligence`, and automated `Incident Reports` pages remain planned future extensions.
 
 ---
@@ -27,6 +27,7 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | **Phase 3** | CPU-friendly ML threat classification (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`), `IsolationForest` anomaly detection, leakage-safe splitting, SHA-256 model registry, `Cross-Dataset Audit`, `Generalization Analysis` (Phase 3.5), `Model Laboratory` UI, and security/reliability audit | **Complete & Merged (`main` · `3e5fe64`)** |
 | **Phase 4** | 6 independent defensive AI agents (`Network Monitoring`, `Threat Detection`, `Log Analysis`, `Threat Intelligence`, `Investigation`, `Incident Response`), offline Threat Intel store, optional local `Ollama` fallback, SQLite `agent_runs` tracking (`4.0.0-phase4`), and `AI Agents` desktop workbench | **Complete & Merged (`main` · `40de286`)** |
 | **Phase 5** | `LangGraph` `1.3.3` supervisor-led `StateGraph` orchestration (`app/orchestration/`), adaptive conditional routing with loop/timeout/cancel guards, SQLite `investigations` persistence (`5.0.0-phase5`), and functional `Investigation Lab` desktop workbench | **Complete & Merged (`main` · `72220d9`)** |
+| **Phase 6** | End-to-end ML + LangGraph integration (`ml_inference` node -> 6 agents -> `finalize`), `FlowPrediction` deduplication & `experiment_id`/`evaluation_uid` provenance, `ThreatDetectionAgent` explanations & multi-flow attribute clustering, 5-tier epistemic separation (`6.0.0-phase6`), and upgraded `Investigation Lab` model/explanation/fact-vs-prediction UI | **Complete (`feat/phase6-ml-agent-integration`, Ready for Review)** |
 
 ---
 
@@ -139,7 +140,7 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 5 Complete & Merged (`v0.5.1`, schema `5.0.0-phase5`, `main` merge `72220d9`; backup branch `feat/phase5-orchestration` preserved at `351fa25`)
+- **Active Phase:** Phase 6 Complete (`v0.6.0`, schema `6.0.0-phase6`, branch `feat/phase6-ml-agent-integration`; `main` merged at Phase 5 `fa8005c`)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
 - **Security & Architecture Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Next Step:** Phase 6 remains unstarted; await explicit authorization before beginning Phase 6.
+- **Next Step:** Review and authorize merge of `feat/phase6-ml-agent-integration` into `main` before starting Phase 7.

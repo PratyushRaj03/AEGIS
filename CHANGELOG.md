@@ -2,6 +2,23 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.6.0] - 2026-12-13 — Phase 6: ML and Multi-Agent Integration (`feat/phase6-ml-agent-integration`)
+
+### Added
+- **Deduplicated ML Flow Inference & Experiment Provenance (`app/services/ml_service.py`, `app/database/models/ml.py`, `app/database/database.py`):**
+  - Added `MLService.select_validated_model()` and `MLService.get_latest_predictions_for_model()` so per-model prediction queries never get shadowed across different trained models.
+  - Added `force_re_evaluate=False` deduplication in `MLService.evaluate_network_flows()` (reusing existing validated `FlowPrediction` records per `(flow_id, model_id)` unless explicitly forced) while persisting `experiment_id` and `evaluation_uid` provenance on `flow_predictions`.
+- **Upgraded Threat Detection & Investigation Agents (`app/agents/threat_detection_agent.py`, `app/agents/investigation_agent.py`, `app/agents/incident_response_agent.py`):**
+  - Enhanced `ThreatDetectionAgent` with explicit feature-importance drivers, probability threshold margin / `IsolationForest` anomaly uncertainty analysis, explicit statistical multi-flow attribute clustering (`ml_attribute_cluster` without causal fabrication), clear clean-verdict reporting (`suspicious_flagged=0`), and strict separation of unverified model predictions from confirmed incidents (`is_verified_incident=False`).
+  - Enhanced `InvestigationAgent` to correlate `src_ip`, `dst_ip`, `entity_ip`, and `flow_id` entities cleanly and expose structured `correlated_entities` alongside ordered evidence timelines.
+- **Integrated LangGraph ML Pipeline & Epistemic Separation (`app/orchestration/graph.py`, `schemas.py`, `state.py`, `app/services/orchestration_service.py`):**
+  - Added dedicated `ml_inference` stage ahead of `threat_detection` inside `StateGraph` (`full_investigation`, `ml_threat_audit`, and explicit `model_id` selection), persisting `model_id`, `model_name`, `model_version`, `evaluated_flow_count`, `suspicious_flow_count`, `prediction_summary`, `correlated_entities`, `confidence_assessment`, and 5-tier `epistemic_sections` (`verified_facts`, `ml_predictions`, `agent_interpretations`, `threat_intelligence_matches`, `analyst_recommendations`).
+- **Database Migration & Investigation Lab UI Upgrade (`app/database/database.py`, `app/ui/pages/investigation_lab_page.py`, `app/ui/main_window.py`, `app/config/settings.py`):**
+  - Safely migrated SQLite schema to `6.0.0-phase6` via `ALTER TABLE` helpers preserving all Phase 1–5 records.
+  - Upgraded `InvestigationLabPage` with an active/registered `ML Model` selector (`_model_combo`), `Re-run ML Inference` toggle, `ML Evidence & Explanations` tab with correlated entities table, and interactive `Fact vs Prediction Separation` explorer.
+- **Automated Integration, Migration & UI Tests (`tests/test_phase6_integration.py`):**
+  - Added 5 Phase 6 tests verifying prediction deduplication, multi-model scoping, `IsolationForest` anomaly score isolation, multi-flow correlation, Phase 5->6 migration, tampered/cancelled ML retention, real CICIDS2017 + `aegis_flow_classifier v1` end-to-end execution, and desktop UI rendering (`74` passing tests, `ruff check .` clean).
+
 ## [0.5.1] - 2026-12-13 — Phase 5 Final Audit & Merge into `main`
 
 ### Merged & Verified

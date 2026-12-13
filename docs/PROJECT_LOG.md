@@ -4,6 +4,19 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-13 — Phase 6: ML and Multi-Agent Integration (`feat/phase6-ml-agent-integration`)
+
+### Features Implemented
+1. **ML Prediction Deduplication & Provenance (`app/services/ml_service.py`, `app/database/models/ml.py`, `app/database/database.py`)**
+   - Added `experiment_id` and `evaluation_uid` columns onto `FlowPrediction` plus `ALTER TABLE` SQLite migration to `6.0.0-phase6`.
+   - Implemented `get_predictions_for_model()` (`model_id`-scoped), `select_validated_model()` (enforcing SHA-256 + directory containment + `aegis.flow.v1`), and idempotent `evaluate_network_flows(..., force_re_evaluate=False)` reusing existing predictions cleanly.
+2. **Explainable Threat Detection & Cross-Signal Correlation (`app/agents/threat_detection_agent.py`, `investigation_agent.py`, `incident_response_agent.py`)**
+   - Surfaced per-flow feature drivers paired with normalized `aegis.flow.v1` values, threshold uncertainty / `IsolationForest` outlier disclaimers, multi-flow statistical co-occurrence clusters (`ml_attribute_cluster`), clean `0`-alert verdicts, and expanded `InvestigationAgent` entity correlation (`src_ip`, `dst_ip`, `flow_id`).
+3. **Integrated LangGraph ML Node, Epistemic Separation & Investigation Lab UI (`app/orchestration/`, `orchestration_service.py`, `investigation_lab_page.py`)**
+   - Inserted validated `ml_inference` stage ahead of `threat_detection` inside `StateGraph`, partitioned results into 5 explicit epistemic tiers, upgraded `InvestigationLabPage` with ML model selector + explanations + fact-vs-prediction explorer, updated `app_version="0.6.0"`, and verified `74` passing tests + clean `ruff check .` + real CICIDS2017 `aegis_flow_classifier v1` end-to-end execution.
+
+---
+
 ## 2026-12-13 — Phase 5: LangGraph Multi-Agent Orchestration & Investigation Lab
 
 ### Features Implemented

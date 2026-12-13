@@ -75,3 +75,15 @@ This document records major technical choices made during AEGIS development and 
 ## ADR-019: In-Process LangGraph StateGraph Orchestration Without Mandatory FastAPI HTTP Bridge
 - **Decision:** Execute `InvestigationOrchestrator` (`langgraph==1.3.3`) directly in-process inside `OrchestrationWorker` (`QThread`) instead of spawning a separate localhost FastAPI HTTP service.
 - **Reasoning:** AEGIS is a single-user native PySide6 desktop workstation whose database, telemetry, ML inference, and 6 agent instances reside in the same Python process. Avoiding an extra internal HTTP daemon eliminates localhost socket attack surface, authentication boilerplate, port collisions, and process lifecycle fragility while preserving strict UI/logic isolation via `OrchestrationService`.
+
+---
+
+## Phase 6 Decisions
+
+## ADR-020: Dedicated Pre-Agent `ml_inference` Node & Model-Scoped Deduplicated `FlowPrediction` Storage
+- **Decision:** Add a dedicated `ml_inference` node before `threat_detection` in `InvestigationOrchestrator`, scope prediction lookups by `(flow_id, model_id)` (`get_predictions_for_model`), store `experiment_id` and `evaluation_uid` on `FlowPrediction`, and reuse existing predictions unless `force_re_evaluate=True`.
+- **Reasoning:** Prevents duplicate database bloat when running multi-agent investigations repeatedly on the same capture and prevents newer evaluations from a second model from shadowing predictions belonging to the currently selected model.
+
+## ADR-021: Five-Bucket Epistemic Separation in Coordinated Investigation Results
+- **Decision:** Partition `ConsolidatedInvestigationResult` (`epistemic_sections`) into `verified_facts`, `ml_predictions` (`is_verified_incident=False`), `agent_interpretations`, `threat_intelligence_matches`, and `analyst_recommendations` (`ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED`).
+- **Reasoning:** Ensures analysts never confuse probabilistic classifier outputs or continuous `IsolationForest` anomaly outliers with verified security logs, checksum checks, or IOC hits, preserving scientific rigor alongside Phase 3.5 cross-domain caveats.
