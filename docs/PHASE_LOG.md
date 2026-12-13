@@ -16,7 +16,7 @@ Tracks phase completion status, verification results, commit history, and pendin
 - Upgraded SQLite to `SCHEMA_VERSION = "5.0.0-phase5"` with `InvestigationRecord` (`investigations` table) and crash recovery
 - Implemented `OrchestrationService` (concurrency lock + redaction + audit persistence) & `OrchestrationWorker` (`QThread`)
 - Upgraded `InvestigationLabPage` into a live LangGraph desktop workbench with timeline, findings, evidence provenance, recommendations, and history
-- Added 6 orchestration & UI integration tests (`66` total passing tests, `ruff check .` clean)
+- Added 6 orchestration & UI integration tests + 3 audit regression tests (`69` total passing tests, `ruff check .` clean), verified real CICIDS2017 CSV + validated `aegis_flow_classifier v2` end-to-end investigation workflow.
 
 ---
 

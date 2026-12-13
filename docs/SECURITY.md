@@ -53,5 +53,6 @@ AEGIS is designed as an offline-first, defensive cybersecurity desktop workstati
 ## 6. Phase 5 LangGraph Orchestration Safeguards
 
 - **Loop, Step & Timeout Bounds (`app/orchestration/graph.py`):** `InvestigationOrchestrator` checks cooperative `cancel_event`, elapsed wall-clock `timeout_sec`, and `step_count >= max_steps` (plus LangGraph `recursion_limit`) on every `supervisor` turn so infinite routing loops cannot occur.
+- **Oversized & Malformed Request Bounds (`app/orchestration/schemas.py`):** `InvestigationRequest` restricts `indicators` (`<= 100` entries, `<= 255` chars), restricts `agent_parameters` keys to the 6 registered agents, and enforces a `32 KB` parameter JSON limit.
 - **Duplicate Concurrency & Secret Redaction (`app/services/orchestration_service.py`):** `OrchestrationService` enforces a mutually exclusive `_active_lock` (`_is_running`), recursively applies `redact_sensitive_text()` over persisted `InvestigationRecord.request_payload_json`, `title`, and `focus_indicator`, and uses SQLite crash recovery (`recover_interrupted_runs()`) for orphaned `"running"` `investigations`.
 - **Zero Auto-Execution & Minimized Attack Surface:** Consolidated recommendations inherit `ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED` (`auto_executed: False`), and all orchestration executes strictly in-process without opening unauthenticated HTTP/FastAPI sockets.

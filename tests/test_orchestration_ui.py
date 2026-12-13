@@ -104,3 +104,23 @@ def test_orchestration_worker_cancellation(
     assert state["cancelled"] is True
     records = isolated_context.orchestration_service.list_investigations(limit=5)
     assert records and records[0].status == "cancelled"
+
+
+def test_investigation_lab_oversized_input_rejected_safely(
+    qapp,
+    isolated_context: ApplicationContext,
+) -> None:
+    """Oversized focus indicator lists render clean UI validation errors without crashing."""
+    window = MainWindow(isolated_context)
+    try:
+        assert window.navigate_to("investigation_lab") is True
+        page = window.stack.currentWidget()
+        assert isinstance(page, InvestigationLabPage)
+        page._title_edit.setText("Oversized Input UI Check")
+        page._focus_edit.setText(",".join(f"192.0.2.{i}" for i in range(105)))
+        page._on_launch_clicked()
+        qapp.processEvents()
+        assert "Invalid request input" in page._progress_lbl.text()
+        assert page._context_badge.text() == "INVALID INPUT"
+    finally:
+        window.close()

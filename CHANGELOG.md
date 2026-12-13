@@ -2,6 +2,14 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.5.1] - 2026-12-13 — Phase 5 Final Engineering & LangGraph Orchestration Audit
+
+### Fixed & Hardened
+- **Custom Prerequisite Order & Adaptive 2nd-Pass Routing (`app/orchestration/graph.py`):** Updated `_supervisor_node()` to evaluate collection nodes following `allowed` (`selected_agents`) order and pass `include_flow_endpoints=False` when targeting explicit or 2nd-pass indicators so `threat_intelligence_pass2` triggers deterministically whenever upstream nodes uncover new IPs.
+- **Finding Retention & Partial-Trace Persistence (`app/orchestration/graph.py`, `app/services/orchestration_service.py`):** Preserved both correlated `InvestigationAgent` findings and upstream agent findings together in `_finalize_node()`, and added `partial_state_sink` synchronization so mid-graph cancellation or timeout retains executed steps, decisions, and evidence in SQLite.
+- **Input Size & Validation Guards (`app/orchestration/schemas.py`, `app/ui/pages/investigation_lab_page.py`):** Bounded `indicators` (`<= 100` entries, `<= 255` chars), validated `agent_parameters` keys and `32 KB` JSON limit, handled Pydantic `ValidationError` cleanly inside `InvestigationLabPage._on_launch_clicked()`, and emitted `investigation_updated` on cancelled/failed worker completions.
+- **Audit Regression Tests (`tests/test_orchestration.py`, `tests/test_orchestration_ui.py`):** Added 3 regression tests verifying real 2nd-pass IOC routing, mid-graph partial cancel trace retention, oversized input rejection, and clean UI error states (`69` passing tests, `ruff check .` clean).
+
 ## [0.5.0] - 2026-12-13 — Phase 5: LangGraph Multi-Agent Orchestration & Investigation Lab
 
 ### Added

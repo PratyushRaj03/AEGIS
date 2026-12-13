@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Event
 
 import pytest
+from pydantic import ValidationError
 
 from app.core.application import ApplicationContext
 from app.core.exceptions import (
@@ -240,3 +241,88 @@ def test_cancellation_timeout_concurrency_and_crash_recovery(
     assert recovered["investigations"] >= 1
     fixed = isolated_context.orchestration_service.get_investigation(running.id)
     assert fixed is not None and fixed.status == "failed"
+
+
+def test_real_cicids_model_e2e_second_pass_and_partial_cancel_retention(
+    isolated_context: ApplicationContext,
+    tmp_path: Path,
+) -> None:
+    """Verify genuine 2nd-pass IOC routing, finding preservation, and partial cancel retention."""
+    pcap_path = tmp_path / "p5_2nd_real.pcap"
+    _write_scan_and_flood_pcap(pcap_path)
+    isolated_context.telemetry_service.import_pcap_file(pcap_path)
+    isolated_context.paths.threat_intel_dir.joinpath("local_indicators.json").write_text(
+        json.dumps(
+            {
+                "indicators": {
+                    "198.51.100.44": {
+                        "severity": "critical",
+                        "threat_type": "scanner_host",
+                        "description": "Audit 2nd-pass IOC hit",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 1. Custom order places threat_intelligence BEFORE network_monitoring on 8.8.8.8;
+    # after network_monitoring discovers 198.51.100.44, trigger threat_intelligence_pass2.
+    out = isolated_context.orchestration_service.run_investigation(
+        InvestigationRequest(
+            title="True 2nd-Pass IOC Verification",
+            request_type="custom",
+            selected_agents=["threat_intelligence", "network_monitoring", "investigation"],
+            indicators=["8.8.8.8"],
+            allow_second_pass=True,
+            max_steps=10,
+        )
+    )
+    res = out["result"]
+    assert res["status"] == "completed"
+    assert "threat_intelligence_pass2" in res["agent_results"]
+    pass2_hits = res["agent_results"]["threat_intelligence_pass2"]["metrics"]["matched_local"]
+    assert pass2_hits == 1
+    # Ensure raw upstream findings and correlated findings are BOTH retained together
+    cats = {f["category"] for f in res["correlated_findings"]}
+    assert "cross_agent_correlation" in cats
+    assert "port_scan_pattern" in cats
+    assert "verified_threat_intel_hit" in cats
+
+    # 2. Mid-graph cancellation during Step 2 preserves Step 1's partial telemetry in SQLite
+    cancel_ev = Event()
+
+    def _cancel_at_step2(_pct: int, msg: str) -> None:
+        if "[Step 2/" in msg:
+            cancel_ev.set()
+
+    with pytest.raises(WorkerCancelledError):
+        isolated_context.orchestration_service.run_investigation(
+            InvestigationRequest(
+                title="Mid-Graph Partial Cancel",
+                request_type="full_investigation",
+            ),
+            progress_callback=_cancel_at_step2,
+            cancel_event=cancel_ev,
+        )
+    latest = isolated_context.orchestration_service.list_investigations(limit=1)[0]
+    assert latest.status == "cancelled"
+    assert latest.steps_executed >= 1
+    assert len(json.loads(latest.execution_sequence_json)) >= 1
+
+
+def test_oversized_and_malformed_orchestration_inputs() -> None:
+    """Reject oversized indicators lists, long IOC strings, and unknown agent parameter keys."""
+    with pytest.raises(ValidationError, match="100 items"):
+        InvestigationRequest(indicators=[f"192.0.2.{i}" for i in range(101)])
+
+    with pytest.raises(ValidationError, match="255 characters"):
+        InvestigationRequest(indicators=["A" * 260])
+
+    with pytest.raises(ValidationError, match="Unsupported agent_parameters key"):
+        InvestigationRequest(agent_parameters={"unknown_agent": {"foo": 1}})
+
+    with pytest.raises(ValidationError, match="32 KB limit"):
+        InvestigationRequest(
+            agent_parameters={"network_monitoring": {"blob": "X" * 33_000}}
+        )

@@ -14,6 +14,7 @@ Chronological engineering log of implemented features, modifications, and bug fi
    - Replaced placeholder `Investigation Lab` with `InvestigationLabPage` featuring workflow mode selection, live context readiness, `StateGraph` step timeline, filterable Correlated Findings, Traceable Evidence, Advisory Recommendations, and Investigation History (`66` passing tests, `ruff check .` clean).
 
 ### Modifications & Bug Fixes (2026-12-13)
+- **Phase 5 Final Engineering Audit (`app/orchestration/graph.py`, `schemas.py`, `orchestration_service.py`, `investigation_lab_page.py`):** Fixed custom prerequisite ordering so adaptive `threat_intelligence_pass2` triggers deterministically on newly uncovered IPs, combined upstream + correlated findings in `_finalize_node()`, preserved partial execution sequence/decisions on mid-graph cancel/timeout (`partial_state_sink`), enforced 100-indicator / 32 KB input caps + UI error capture, verified real `aegis_flow_classifier v2` end-to-end investigation execution, and added 3 regression tests (`69` passing tests, `ruff check .` clean).
 - **Fast Cancellation Signal Race in Qt Worker Tests (`tests/test_agents_ui.py`, `tests/test_orchestration_ui.py`):** Connected `worker.finished` before `coord.start_worker()` and checked `thread.isFinished()` cleanly to eliminate fast-exit thread signal races during cancellation tests.
 
 ---
