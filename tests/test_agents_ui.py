@@ -94,3 +94,44 @@ def test_agent_execution_worker_cancellation(
     assert state["finished"] is True
     runs = isolated_context.agent_service.list_runs(agent_id="log_analysis", limit=5)
     assert runs and runs[0].status == "cancelled"
+
+
+def test_ai_agents_page_all_six_agents_selection_and_responsive_min_size(
+    qapp,
+    isolated_context: ApplicationContext,
+) -> None:
+    """Selecting all 6 agents at minimum 1080x680 size shows clean empty/error states."""
+    window = MainWindow(isolated_context)
+    try:
+        window.resize(1080, 680)
+        assert window.navigate_to("ai_agents") is True
+        page = window.stack.currentWidget()
+        assert isinstance(page, AIAgentsPage)
+        assert page._roster_table.rowCount() == 6
+
+        for row in range(6):
+            page._roster_table.selectRow(row)
+            qapp.processEvents()
+            assert page._empty_output_notice.isVisibleTo(page)
+            assert page._params_editor.toPlainText().strip().startswith("{")
+
+        # Execute Incident Response honestly with zero upstream findings (async via worker)
+        page._select_agent("incident_response")
+        loop = QEventLoop()
+        state = {"done": False}
+        page.agents_updated.connect(lambda: (state.update(done=True), loop.quit()))
+        page._on_run_agent_clicked()
+        QTimer.singleShot(5000, loop.quit)
+        if not state["done"]:
+            loop.exec()
+        qapp.processEvents()
+
+        assert state["done"] is True
+        assert page._history_table.rowCount() >= 1
+        page._history_table.selectRow(0)
+        qapp.processEvents()
+        assert "0 findings matched" in page._finding_detail.toPlainText()
+        assert "0 traceable evidence" in page._evidence_detail.toPlainText()
+        assert "No investigation or upstream findings" in page._history_preview.toPlainText()
+    finally:
+        window.close()

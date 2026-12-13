@@ -40,7 +40,10 @@ AEGIS is designed as an offline-first, defensive cybersecurity desktop workstati
 
 - **Read-Only & Advisory-Only Agent Policy (`app/agents/`):** No Phase 4 agent executes shell commands, modifies firewall/OS settings, blocks IP addresses automatically, or launches active network scans. `IncidentResponseAgent` explicitly marks every recommendation `ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED` (`auto_executed: False`).
 - **Threat Intelligence Containment & Honesty (`app/agents/threat_intel_agent.py`):**
-  - Local IOC JSON filenames are validated via `ensure_within_directory()` inside `data/threat_intel/`.
-  - Optional HTTP adapters require explicit opt-in configuration, `http`/`https` scheme validation, and short timeouts; RFC1918/private IPs and unavailable external lookups are never reported as verified malicious or clean hits.
-- **Defensive Prompt & Redaction Guards (`app/agents/llm_client.py`, `log_analysis_agent.py`):** Optional `OllamaClient` synthesis passes strictly structured verified findings/evidence JSON inside a defensive system prompt, and `LogAnalysisAgent` applies `redact_sensitive_text()` defensively over extracted log evidence lines.
+  - Local IOC JSON filenames must carry `.json` extensions and are validated via `ensure_within_directory()` inside `data/threat_intel/`.
+  - Optional HTTP adapters require explicit opt-in configuration, `http`/`https` scheme validation, short timeouts, and a `1 MB` maximum HTTP response size limit (`_MAX_TI_HTTP_BYTES`); RFC1918/private IPs and unavailable external lookups are never reported as verified malicious or clean hits.
+- **Defensive Prompt, Bounded Reads & Redaction Guards (`app/agents/llm_client.py`, `log_analysis_agent.py`, `agent_service.py`):**
+  - `OllamaClient` caps HTTP reads at `1 MB` (`_MAX_HTTP_RESPONSE_BYTES`) and sends only structured verified findings/evidence JSON inside a defensive system prompt.
+  - `LogAnalysisAgent` streams log files cleanly via `deque(maxlen=max_lines)` and applies `redact_sensitive_text()` over extracted log lines.
+  - `AgentService` recursively redacts credentials/tokens inside persisted `AgentRunRecord.input_json` payloads before SQLite storage and enforces a per-`agent_id` concurrency lock (`_active_agents`).
 - **Interrupted Agent Run Recovery (`app/database/database.py`):** Startup `recover_interrupted_runs()` marks any crashed `"running"` `agent_runs` rows as cleanly `"failed"`.

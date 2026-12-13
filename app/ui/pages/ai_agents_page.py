@@ -526,11 +526,13 @@ class AIAgentsPage(BasePage):
         )
         self._params_editor.setPlainText(json.dumps(meta.default_parameters, indent=2))
 
+        self._roster_table.blockSignals(True)
         for idx in range(self._roster_table.rowCount()):
             cell = self._roster_table.item(idx, 0)
             if cell and cell.data(Qt.ItemDataRole.UserRole) == agent_id:
                 self._roster_table.selectRow(idx)
                 break
+        self._roster_table.blockSignals(False)
 
         matching = [r for r in self._runs_cache if r.agent_id == agent_id]
         if matching:
@@ -805,7 +807,9 @@ class AIAgentsPage(BasePage):
         if rows:
             self._findings_table.selectRow(0)
         else:
-            self._finding_detail.clear()
+            self._finding_detail.setPlainText(
+                "0 findings matched for this execution/filter."
+            )
 
     def _on_finding_selected(self) -> None:
         selected = self._findings_table.selectionModel().selectedRows()
@@ -847,7 +851,9 @@ class AIAgentsPage(BasePage):
         if rows:
             self._evidence_table.selectRow(0)
         else:
-            self._evidence_detail.clear()
+            self._evidence_detail.setPlainText(
+                "0 traceable evidence artifacts recorded for this execution/filter."
+            )
 
     def _on_evidence_selected(self) -> None:
         selected = self._evidence_table.selectionModel().selectedRows()

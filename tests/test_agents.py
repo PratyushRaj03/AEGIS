@@ -19,7 +19,7 @@ from app.agents.schemas import AgentInput
 from app.agents.threat_detection_agent import ThreatDetectionAgent
 from app.agents.threat_intel_agent import ThreatIntelligenceAgent
 from app.core.application import ApplicationContext
-from app.core.exceptions import AgentError, WorkerCancelledError
+from app.core.exceptions import AgentError, LLMUnavailableError, WorkerCancelledError
 from app.ml.trainer import TrainingConfig
 from tests.test_ml_pipeline import make_synthetic_cicids_dataframe
 
@@ -368,3 +368,94 @@ def test_ollama_fallback_and_agent_cancellation(
             AgentInput(agent_id="network_monitoring"),
             cancel_event=cancel_ev,
         )
+
+
+def test_security_type_validation_http_cap_and_secret_redaction(
+    isolated_context: ApplicationContext,
+) -> None:
+    """Boolean coercion, bad URLs, oversized HTTP payloads, and DB secret leaks are blocked."""
+    with pytest.raises(AgentError, match="integer"):
+        isolated_context.agent_service.run_agent(
+            AgentInput(agent_id="network_monitoring", parameters={"flow_limit": True})
+        )
+
+    with pytest.raises(AgentError, match="numeric"):
+        isolated_context.agent_service.run_agent(
+            AgentInput(agent_id="threat_detection", parameters={"min_confidence": False})
+        )
+
+    with pytest.raises(AgentError, match="http:// or https://"):
+        isolated_context.agent_service.run_agent(
+            AgentInput(
+                agent_id="threat_intelligence",
+                parameters={
+                    "enable_external_adapter": True,
+                    "external_adapter_url": "file:///C:/Windows/win.ini",
+                },
+            )
+        )
+
+    with pytest.raises(AgentError, match=".json"):
+        isolated_context.agent_service.run_agent(
+            AgentInput(
+                agent_id="threat_intelligence",
+                parameters={"local_feed_file": "not_a_json.txt"},
+            )
+        )
+
+    # Secrets inside persisted agent inputs are redacted before SQLite insert
+    res = isolated_context.agent_service.run_agent(
+        AgentInput(
+            agent_id="threat_intelligence",
+            parameters={
+                "indicators": ["api_key=super_secret_token_99"],
+                "include_flow_endpoints": False,
+            },
+        )
+    )
+    stored = isolated_context.agent_service.get_run(res["run_id"])
+    assert stored is not None
+    assert "super_secret_token_99" not in stored.input_json
+    assert "[REDACTED]" in stored.input_json
+
+    # Oversized Ollama HTTP payload is rejected cleanly
+    class _OversizedResp:
+        def read(self, n: int = -1) -> bytes:
+            return b"A" * n
+
+    with pytest.raises(LLMUnavailableError, match="1 MB safety limit"):
+        OllamaClient._read_bounded_json(_OversizedResp())
+
+
+def test_large_log_streaming_tail_memory_and_duplicate_agent_guard(
+    isolated_context: ApplicationContext,
+    tmp_path: Path,
+) -> None:
+    """LogAnalysisAgent streams tail safely and AgentService blocks concurrent duplicate runs."""
+    big_log = tmp_path / "huge.log"
+    early_errors = [
+        f"2026-12-13 01:00:00 | ERROR | legacy.mod | Old error line {i}" for i in range(1, 501)
+    ]
+    recent_info = [
+        f"2026-12-13 09:00:00 | INFO | core.app | Healthy event {i}" for i in range(1, 501)
+    ]
+    big_log.write_text("\n".join(early_errors + recent_info), encoding="utf-8")
+
+    agent = LogAnalysisAgent(database=isolated_context.database, log_file=big_log)
+    res = agent.run(
+        AgentInput(
+            agent_id="log_analysis",
+            parameters={"max_lines": 150, "include_db_events": False},
+        )
+    )
+    # Tail streaming processed strictly the last 150 INFO lines, never matching old errors
+    assert res.metrics["log_lines_parsed"] == 150
+    assert res.findings == []
+
+    # Simulate an already-active in-process run lock for an agent
+    isolated_context.agent_service._active_agents.add("log_analysis")
+    try:
+        with pytest.raises(AgentError, match="already running"):
+            isolated_context.agent_service.run_agent(AgentInput(agent_id="log_analysis"))
+    finally:
+        isolated_context.agent_service._active_agents.discard("log_analysis")

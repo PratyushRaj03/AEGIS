@@ -15,7 +15,7 @@ Tracks phase completion status, verification results, commit history, and pendin
 - Six independent defensive AI agents: `NetworkMonitoringAgent`, `ThreatDetectionAgent`, `LogAnalysisAgent`, `ThreatIntelligenceAgent` (local JSON + opt-in HTTP adapters), `InvestigationAgent` (chronological cross-agent evidence timeline), and `IncidentResponseAgent` (advisory-only prioritized guidance)
 - SQLite `SCHEMA_VERSION = "4.0.0-phase4"` (`AgentRunRecord` / `agent_runs` table + `recover_interrupted_runs()` crash recovery extension)
 - `AgentService`, `AgentExecutionWorker` (`QThread`), and 2-tab `AIAgentsPage` workbench wired into `ApplicationContext` and `MainWindow`
-- 8 new unit, ML-integrity, fallback, cancellation, and Qt UI integration tests (`57` total passing tests, `ruff check .` clean)
+- **Tests (`60` passing, `ruff check .` clean):** 8 initial Phase 4 unit/ML-integrity/fallback/cancellation/UI tests + 3 audit regression tests (bounded HTTP payloads, strict parameter typing, log streaming tail, secret redaction in `agent_runs`, duplicate-run guard, 6-agent `1080x680` responsive UI checks).
 
 ### Deferred to Phase 5 (Strict Scope Control)
 - Multi-agent `LangGraph` orchestration graphs, internal `FastAPI` AI bridge, dedicated `Threat Detection`/`Investigation Lab` graph workspaces, and automated `Incident Reports` export.
