@@ -33,3 +33,14 @@ AEGIS is designed as an offline-first, defensive cybersecurity desktop workstati
 
 - **Forbidden Column Guards:** `assert_no_forbidden_features()` blocks target labels (`Label`, `attack_cat`, `aegis_normalized_label`), IP addresses, `Flow ID`, timestamps, and filenames from entering `X`.
 - **Train-Only Fitting & Validation-Only Thresholds:** Pre-split feature deduplication (`LeakageSafeSplitter`), `SimpleImputer` / `RobustScaler` / `OneHotEncoder` fitting on `X_train` only, validation-only threshold selection (`X_val`), and strict frozen evaluation on held-out/external test captures (`external_refit=False`, `external_threshold_tuning=False`).
+
+---
+
+## 5. Phase 4 Agent & Threat Intelligence Security Boundaries
+
+- **Read-Only & Advisory-Only Agent Policy (`app/agents/`):** No Phase 4 agent executes shell commands, modifies firewall/OS settings, blocks IP addresses automatically, or launches active network scans. `IncidentResponseAgent` explicitly marks every recommendation `ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED` (`auto_executed: False`).
+- **Threat Intelligence Containment & Honesty (`app/agents/threat_intel_agent.py`):**
+  - Local IOC JSON filenames are validated via `ensure_within_directory()` inside `data/threat_intel/`.
+  - Optional HTTP adapters require explicit opt-in configuration, `http`/`https` scheme validation, and short timeouts; RFC1918/private IPs and unavailable external lookups are never reported as verified malicious or clean hits.
+- **Defensive Prompt & Redaction Guards (`app/agents/llm_client.py`, `log_analysis_agent.py`):** Optional `OllamaClient` synthesis passes strictly structured verified findings/evidence JSON inside a defensive system prompt, and `LogAnalysisAgent` applies `redact_sensitive_text()` defensively over extracted log evidence lines.
+- **Interrupted Agent Run Recovery (`app/database/database.py`):** Startup `recover_interrupted_runs()` marks any crashed `"running"` `agent_runs` rows as cleanly `"failed"`.

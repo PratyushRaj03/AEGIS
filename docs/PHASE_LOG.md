@@ -4,9 +4,28 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 4: Individual Defensive AI Agents & AI Agents Workbench
+
+- **Status:** **COMPLETE** (on feature branch `feat/phase4-ai-agents`, awaiting review before merge)
+- **Completion Date:** 2026-12-13
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase4-ai-agents`, branched from merged `main` commit `3e5fe64`)
+
+### Deliverables Completed
+- Core agent schemas, cancellation/error contract, and stdlib `OllamaClient` with automatic deterministic fallback (`app/agents/schemas.py`, `base.py`, `llm_client.py`)
+- Six independent defensive AI agents: `NetworkMonitoringAgent`, `ThreatDetectionAgent`, `LogAnalysisAgent`, `ThreatIntelligenceAgent` (local JSON + opt-in HTTP adapters), `InvestigationAgent` (chronological cross-agent evidence timeline), and `IncidentResponseAgent` (advisory-only prioritized guidance)
+- SQLite `SCHEMA_VERSION = "4.0.0-phase4"` (`AgentRunRecord` / `agent_runs` table + `recover_interrupted_runs()` crash recovery extension)
+- `AgentService`, `AgentExecutionWorker` (`QThread`), and 2-tab `AIAgentsPage` workbench wired into `ApplicationContext` and `MainWindow`
+- 8 new unit, ML-integrity, fallback, cancellation, and Qt UI integration tests (`57` total passing tests, `ruff check .` clean)
+
+### Deferred to Phase 5 (Strict Scope Control)
+- Multi-agent `LangGraph` orchestration graphs, internal `FastAPI` AI bridge, dedicated `Threat Detection`/`Investigation Lab` graph workspaces, and automated `Incident Reports` export.
+
+---
+
 ## Phase 3: Machine Learning Threat Detection
 
-- **Status:** **COMPLETE** (on feature branch `feat/phase3-ml-detection`, awaiting review before merge)
+- **Status:** **COMPLETE & MERGED TO `main`**
+- **Merge Date:** 2026-12-13 (Source `feat/phase3-ml-detection` `f16525d` -> `main` `--no-ff` merge commit `3e5fe64`; feature branch preserved)
 - **Completion Date:** 2026-12-12
 - **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase3-ml-detection`)
 - **Real CICIDS2017 Pipeline Fix & Validation (2026-12-12):**

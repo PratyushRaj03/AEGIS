@@ -2,6 +2,26 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.4.0] - 2026-12-13 — Phase 4: Individual Defensive AI Agents & Workbench
+
+### Merged Prior Release
+- Merged `feat/phase3-ml-detection` (`f16525d`) into `main` via `--no-ff` merge commit `3e5fe64` (`49 passed`, `ruff check .` clean, startup & 5/5 SHA-256 model checks verified, pushed to `origin/main`).
+
+### Added
+- **Modular Agent Core & Optional Ollama Adapter (`app/agents/schemas.py`, `base.py`, `llm_client.py`):**
+  - Defined strict Pydantic `AgentInput`, `AgentFinding`, `EvidenceItem`, `AgentResult`, and `AgentMetadata` contracts plus shared cancellation, parameter validation, and grounded Ollama synthesis (`OllamaClient`) with automatic deterministic fallback when Ollama is disabled or unreachable.
+- **Six Independent Defensive Agents (`app/agents/`):**
+  - `NetworkMonitoringAgent` (`network_monitoring_agent.py`): consumes SQLite flows & buckets to detect multi-port fan-out, high-byte transfers, high packet-rate bursts, asymmetric unidirectional floods, and 3-sigma volume spikes.
+  - `ThreatDetectionAgent` (`threat_detection_agent.py`): validates registered Phase 3 ML models (SHA-256 + `aegis.flow.v1`) without retraining, explains flagged predictions via feature importances & flow metrics, and keeps anomaly scores separate from attack probabilities.
+  - `LogAnalysisAgent` (`log_analysis_agent.py`): parses rotating application logs cleanly, redacts secret patterns, clusters `ERROR`/`WARNING` temporal bursts, flags security/integrity keywords, and correlates SQLite `SystemEventRecord`s.
+  - `ThreatIntelligenceAgent` (`threat_intel_agent.py`): offline JSON IOC store (`data/threat_intel/local_indicators.json` with CIDR + path confinement) plus opt-in keyless HTTP adapter; distinguishes verified hits, RFC1918 private IPs, and unavailable external intelligence.
+  - `InvestigationAgent` (`investigation_agent.py`): correlates persisted agent runs or explicit context findings into a chronological incident timeline with multi-agent entity linking and traceable `run_ref:evidence_id` links (zero LangGraph orchestration).
+  - `IncidentResponseAgent` (`incident_response_agent.py`): synthesizes prioritized defensive guidance (`P1`–`P4`) strictly marked `ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED` with `auto_executed=False`.
+- **Persistence, Service, Worker & AI Agents UI (`agent_runs`, `AgentService`, `AgentExecutionWorker`, `AIAgentsPage`):**
+  - Extended SQLite schema (`SCHEMA_VERSION = "4.0.0-phase4"`) with `AgentRunRecord` (`agent_runs` table) and crash recovery for interrupted agent runs.
+  - Built 2-tab `AIAgentsPage` workbench featuring 6-agent roster, live parameter JSON editor, background `QThread` execution & cancellation, Ollama connectivity probe, Findings/Evidence/Reasoning/Metrics inspectors, and Execution History audit trail.
+- **Tests (`tests/test_agents.py`, `tests/test_agents_ui.py`):** Added 8 comprehensive unit, fallback, traceability, cancellation, and UI integration tests (`57` total passing tests, `ruff check .` clean).
+
 ## [0.3.6] - 2026-12-13 — Phase 3 Pre-Merge Security, Reliability & Release Audit
 
 ### Security & Reliability Hardening
