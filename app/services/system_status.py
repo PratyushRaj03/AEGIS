@@ -139,20 +139,21 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="investigation_lab",
         title="Investigation Lab",
         nav_label="Investigation Lab",
-        subtitle="Interactive evidence workspace, timeline reconstruction, and log correlation",
-        planned_phase="Phase 5 (Planned)",
-        implemented=False,
-        status_badge="PLANNED",
+        subtitle="LangGraph multi-agent orchestration & evidence workspace",
+        planned_phase="Phase 5 (Active)",
+        implemented=True,
+        status_badge="ACTIVE",
         description=(
-            "Dedicated case-file canvas scheduled to visualize LangGraph multi-agent "
-            "investigation graphs alongside entity relationship graphs."
+            "Coordinated multi-agent LangGraph investigation workbench driving the 6 specialized "
+            "defensive agents with conditional routing, evidence provenance, and human-reviewed "
+            "defensive recommendations."
         ),
         planned_capabilities=(
-            "Multi-source log correlation and timeline reconstruction",
-            "Entity relationship graphs (IPs, hosts, processes, hashes)",
-            "Human-in-the-loop approval checkpoints for AI findings",
+            "Supervisor-led LangGraph conditional routing skipping unavailable prerequisites",
+            "Cross-agent timeline reconstruction with traceable evidence provenance",
+            "Advisory-only defensive response guidance with explicit human approval guardrails",
         ),
-        future_stack=("LangGraph", "SQLAlchemy", "PyQtGraph"),
+        future_stack=("LangGraph", "SQLAlchemy", "PySide6", "Ollama"),
     ),
     ModuleDescriptor(
         key="threat_intelligence",
@@ -308,6 +309,8 @@ class SystemStatusService:
         validated_models = [m for m in trained_models if m.validation_status == "validated"]
         agent_runs = self._database.list_agent_runs(limit=50) if db_ok else []
         completed_agent_runs = [r for r in agent_runs if r.status == "completed"]
+        investigations = self._database.list_investigations(limit=50) if db_ok else []
+        completed_inv = [inv for inv in investigations if inv.status == "completed"]
 
         log_size_kb = 0.0
         if self._log_file.exists():
@@ -363,12 +366,12 @@ class SystemStatusService:
             ),
             SubsystemIndicator(
                 key="ai_agents",
-                label="AI Agents",
-                value=f"6 READY · {len(completed_agent_runs)} RUN(S)",
+                label="LangGraph Orchestrator",
+                value=f"6 AGENTS · {len(completed_inv)} INV",
                 state="active" if db_ok else "error",
                 detail=(
-                    "6 independent defensive agents online (deterministic fallback; "
-                    f"{'Ollama enabled' if self._settings.llm_enabled else 'Ollama optional'})"
+                    f"Phase 5 LangGraph coordinator ready ({len(completed_agent_runs)} solo runs, "
+                    f"{len(completed_inv)} orchestrated)"
                 ),
                 is_demo=False,
             ),
@@ -396,8 +399,8 @@ class SystemStatusService:
 
         return SystemStatusSnapshot(
             generated_at_utc=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            app_state="ONLINE (PHASE 4)",
-            ai_engine_state="6 AGENTS READY · PHASE 4",
+            app_state="ONLINE (PHASE 5)",
+            ai_engine_state="LANGGRAPH READY · PHASE 5",
             database_connected=db_ok,
             database_path=str(self._paths.database_file),
             log_file_path=str(self._log_file),

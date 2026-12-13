@@ -7,12 +7,14 @@ from app.workers.ingestion_workers import (
     WorkerCoordinator,
 )
 from app.workers.ml_workers import MLInferenceWorker, MLTrainingWorker
+from app.workers.orchestration_workers import OrchestrationWorker
 
 __all__ = [
     "AgentExecutionWorker",
     "DatasetImportWorker",
     "MLInferenceWorker",
     "MLTrainingWorker",
+    "OrchestrationWorker",
     "PcapImportWorker",
     "WorkerCoordinator",
 ]

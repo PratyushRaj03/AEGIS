@@ -1,0 +1,245 @@
+"""Service coordinating LangGraph multi-agent investigations and SQLite persistence."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from threading import Event, Lock
+from typing import Any
+from uuid import uuid4
+
+from app.config.logging_config import get_logger, redact_sensitive_text
+from app.config.settings import AppSettings
+from app.core.exceptions import (
+    InvestigationTimeoutError,
+    OrchestrationError,
+    WorkerCancelledError,
+)
+from app.database.database import DatabaseManager
+from app.database.models.investigation import InvestigationRecord
+from app.orchestration.graph import InvestigationOrchestrator
+from app.orchestration.schemas import ConsolidatedInvestigationResult, InvestigationRequest
+from app.services.agent_service import AgentService
+from app.services.ml_service import MLService
+
+logger = get_logger("services.orchestration")
+
+
+class OrchestrationService:
+    """Manages LangGraph investigation lifecycles, concurrency locks, and persistence."""
+
+    def __init__(
+        self,
+        *,
+        settings: AppSettings,
+        database: DatabaseManager,
+        agent_service: AgentService,
+        ml_service: MLService,
+        log_file: Path,
+    ) -> None:
+        self._settings = settings
+        self._database = database
+        self._agent_service = agent_service
+        self._ml_service = ml_service
+        self._log_file = Path(log_file)
+        self._orchestrator = InvestigationOrchestrator(
+            agent_service=agent_service,
+            database=database,
+            ml_service=ml_service,
+            log_file=self._log_file,
+        )
+        self._active_lock = Lock()
+        self._is_running = False
+
+    @classmethod
+    def _redact(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return redact_sensitive_text(value)
+        if isinstance(value, list):
+            return [cls._redact(item) for item in value]
+        if isinstance(value, dict):
+            return {str(k): cls._redact(v) for k, v in value.items()}
+        return value
+
+    def list_investigations(self, limit: int = 50) -> list[InvestigationRecord]:
+        """Return persisted coordinated investigations newest first."""
+        return self._database.list_investigations(limit=limit)
+
+    def get_investigation(self, investigation_id: int) -> InvestigationRecord | None:
+        """Fetch a persisted InvestigationRecord by ID."""
+        return self._database.get_investigation(investigation_id)
+
+    def inspect_context_readiness(
+        self, request: InvestigationRequest | None = None
+    ) -> dict[str, Any]:
+        """Return real local telemetry/ML/log/TI counts prior to launching a graph."""
+        req = request or InvestigationRequest()
+        return self._orchestrator.inspect_available_context(req)
+
+    def run_investigation(
+        self,
+        request: InvestigationRequest,
+        *,
+        progress_callback: Callable[[int, str], None] | None = None,
+        cancel_event: Event | None = None,
+    ) -> dict[str, Any]:
+        """Run a bounded LangGraph multi-agent investigation with full SQLite auditability."""
+        with self._active_lock:
+            if self._is_running:
+                raise OrchestrationError(
+                    "An orchestrated investigation is already running; wait or cancel it first."
+                )
+            self._is_running = True
+
+        try:
+            return self._execute_investigation(
+                request,
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
+            )
+        finally:
+            with self._active_lock:
+                self._is_running = False
+
+    def _execute_investigation(
+        self,
+        request: InvestigationRequest,
+        *,
+        progress_callback: Callable[[int, str], None] | None = None,
+        cancel_event: Event | None = None,
+    ) -> dict[str, Any]:
+        inv_uid = f"inv_{uuid4().hex[:12]}"
+        safe_req = self._redact(request.model_dump())
+        ctx_snapshot = self._orchestrator.inspect_available_context(request)
+
+        job = self._database.create_processing_job(
+            job_type="orchestrated_investigation",
+            target_name=request.title,
+            source_path=inv_uid,
+        )
+        inv_rec = self._database.create_investigation(
+            investigation_uid=inv_uid,
+            job_id=job.id,
+            title=redact_sensitive_text(request.title),
+            request_type=request.request_type,
+            trigger_source=request.trigger_source,
+            focus_indicator=redact_sensitive_text(request.focus_indicator),
+            max_steps=request.max_steps,
+            request_payload=safe_req,
+            available_context=ctx_snapshot,
+        )
+
+        def _report(pct: int, msg: str) -> None:
+            self._database.update_processing_job(job.id, progress_pct=pct)
+            if progress_callback is not None:
+                progress_callback(pct, msg)
+
+        try:
+            result: ConsolidatedInvestigationResult = self._orchestrator.run(
+                request,
+                investigation_uid=inv_uid,
+                progress_callback=_report,
+                cancel_event=cancel_event,
+            )
+            self._database.complete_investigation(
+                inv_rec.id,
+                status=result.status,
+                steps_executed=result.steps_executed,
+                execution_sequence=[s.model_dump() for s in result.execution_sequence],
+                supervisor_decisions=[d.model_dump() for d in result.supervisor_decisions],
+                agent_results=result.agent_results,
+                evidence_refs=result.evidence_refs,
+                correlated_findings=result.correlated_findings,
+                recommendations=result.recommendations,
+                missing_evidence=result.missing_evidence,
+                consolidated_summary=result.consolidated_summary,
+                llm_used=result.llm_used,
+                llm_model=result.llm_model,
+                warnings=result.warnings,
+                error_message=result.error_message,
+                duration_sec=result.duration_sec,
+            )
+            self._database.update_processing_job(
+                job.id,
+                status="completed",
+                progress_pct=100,
+                items_processed=len(result.correlated_findings),
+                items_total=len(result.evidence_refs),
+                completed=True,
+            )
+            self._database.record_system_event(
+                level="INFO",
+                source="services.orchestration",
+                title=f"Investigation Completed: {result.investigation_uid}",
+                detail=(
+                    f"type={result.request_type} | steps={result.steps_executed} | "
+                    f"findings={len(result.correlated_findings)} | "
+                    f"recommendations={len(result.recommendations)}"
+                ),
+                is_demo=False,
+            )
+            return {
+                "investigation_id": inv_rec.id,
+                "investigation_uid": inv_uid,
+                "job_id": job.id,
+                "result": result.model_dump(),
+            }
+        except WorkerCancelledError as exc:
+            self._database.complete_investigation(
+                inv_rec.id,
+                status="cancelled",
+                consolidated_summary="Investigation cancelled by analyst.",
+                error_message=str(exc),
+            )
+            self._database.update_processing_job(
+                job.id, status="cancelled", error_message=str(exc), completed=True
+            )
+            self._database.record_system_event(
+                level="WARNING",
+                source="services.orchestration",
+                title=f"Investigation Cancelled: {inv_uid}",
+                detail=str(exc),
+                is_demo=False,
+            )
+            raise
+        except InvestigationTimeoutError as exc:
+            msg = redact_sensitive_text(str(exc))
+            self._database.complete_investigation(
+                inv_rec.id,
+                status="timed_out",
+                consolidated_summary=f"Investigation stopped cleanly on timeout: {msg}",
+                error_message=msg,
+            )
+            self._database.update_processing_job(
+                job.id, status="failed", error_message=msg, completed=True
+            )
+            self._database.record_system_event(
+                level="WARNING",
+                source="services.orchestration",
+                title=f"Investigation Timed Out: {inv_uid}",
+                detail=msg,
+                is_demo=False,
+            )
+            raise
+        except Exception as exc:
+            msg = redact_sensitive_text(str(exc))
+            self._database.complete_investigation(
+                inv_rec.id,
+                status="failed",
+                consolidated_summary="Investigation failed prior to completion.",
+                error_message=msg,
+            )
+            self._database.update_processing_job(
+                job.id, status="failed", error_message=msg, completed=True
+            )
+            self._database.record_system_event(
+                level="ERROR",
+                source="services.orchestration",
+                title=f"Investigation Failed: {inv_uid}",
+                detail=msg,
+                is_demo=False,
+            )
+            logger.error("Investigation %s failed: %s", inv_uid, msg)
+            if isinstance(exc, OrchestrationError):
+                raise
+            raise OrchestrationError(msg) from exc
