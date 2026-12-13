@@ -10,6 +10,7 @@ from app.config.settings import AppSettings, load_settings
 from app.core.exceptions import InitializationError
 from app.core.paths import AppPaths
 from app.database.database import DatabaseManager
+from app.services.agent_service import AgentService
 from app.services.dataset_service import DatasetService
 from app.services.ml_service import MLService
 from app.services.system_status import SystemStatusService
@@ -27,6 +28,7 @@ class ApplicationContext:
     telemetry_service: TelemetryService
     dataset_service: DatasetService
     ml_service: MLService
+    agent_service: AgentService
     log_file: Path
 
 
@@ -68,7 +70,8 @@ def bootstrap_application(
                     f"Marked interrupted runs failed on startup: "
                     f"jobs={recovered['processing_jobs']}, "
                     f"experiments={recovered['ml_experiments']}, "
-                    f"cross_evals={recovered['cross_dataset_evaluations']}."
+                    f"cross_evals={recovered['cross_dataset_evaluations']}, "
+                    f"agent_runs={recovered['agent_runs']}."
                 ),
                 is_demo=False,
             )
@@ -96,6 +99,13 @@ def bootstrap_application(
     telemetry_service = TelemetryService(database=database)
     dataset_service = DatasetService(database=database, paths=paths)
     ml_service = MLService(database=database, paths=paths)
+    agent_service = AgentService(
+        settings=settings,
+        paths=paths,
+        database=database,
+        ml_service=ml_service,
+        log_file=log_file,
+    )
     logger.info("AEGIS core services ready")
 
     return ApplicationContext(
@@ -106,6 +116,7 @@ def bootstrap_application(
         telemetry_service=telemetry_service,
         dataset_service=dataset_service,
         ml_service=ml_service,
+        agent_service=agent_service,
         log_file=log_file,
     )
 

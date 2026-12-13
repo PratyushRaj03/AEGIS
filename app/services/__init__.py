@@ -1,5 +1,6 @@
 """Application services package."""
 
+from app.services.agent_service import AgentService
 from app.services.dataset_service import DatasetService
 from app.services.ml_service import MLService
 from app.services.system_status import (
@@ -11,6 +12,7 @@ from app.services.system_status import (
 from app.services.telemetry_service import TelemetryService
 
 __all__ = [
+    "AgentService",
     "DatasetService",
     "MLService",
     "ModuleDescriptor",
