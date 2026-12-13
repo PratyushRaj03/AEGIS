@@ -37,7 +37,9 @@ class InvestigationRecord(Base):
     )
 
     title: Mapped[str] = mapped_column(String(200), nullable=False)
-    request_type: Mapped[str] = mapped_column(String(64), nullable=False, default="full_investigation")
+    request_type: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="full_investigation"
+    )
     trigger_source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual_ui")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="running", index=True)
 
