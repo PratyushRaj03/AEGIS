@@ -2,7 +2,10 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
-## [0.4.1] - 2026-12-13 — Phase 4 Final Engineering, Security & Reliability Audit
+## [0.4.1] - 2026-12-13 — Phase 4 Merge & Final Engineering, Security & Reliability Audit
+
+### Merged
+- Merged `feat/phase4-ai-agents` (`464bfcf`) into `main` via `--no-ff` merge commit `40de286` on 2026-12-13 (preserving `feat/phase4-ai-agents`), verified `60 passed`, `ruff check .` clean, schema `4.0.0-phase4`, 6 active agents, 5/5 SHA-256 model validation, and 10 UI pages.
 
 ### Security & Reliability Hardening
 - **Bounded HTTP Response Reads (`app/agents/llm_client.py`, `app/agents/threat_intel_agent.py`):** Capped Ollama and optional HTTP Threat Intelligence responses at `1 MB` (`1,048,576` bytes) before JSON parsing to prevent memory exhaustion, and validated `external_adapter_url` (`http`/`https`) + `local_feed_file` (`.json`) up front.

@@ -2,7 +2,7 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 4 Complete** (on branch `feat/phase4-ai-agents`) — 6 Individual Defensive AI Agents & AI Agents Workbench (`main` holds Phase 3 via merge `3e5fe64`).
+> **Current Status:** **Phase 4 Complete & Merged to `main`** (merge `40de286`) — 6 Individual Defensive AI Agents & AI Agents Workbench (`feat/phase4-ai-agents` preserved at `464bfcf`).
 > Multi-agent LangGraph orchestration and automated Incident Reports generation remain unstarted and scoped for Phase 5.
 
 ---
@@ -25,7 +25,7 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | **Phase 1** | Repository initialization, core config/logging, SQLite metadata store, dark PySide6 workstation shell, 10-module navigation, unit & UI tests | **Complete** |
 | **Phase 2** | Streaming PCAP/PCAPNG ingestion (`Scapy`), bidirectional flow extraction, `CICIDS2017`/`UNSW-NB15` dataset framework (`Pandas`), `StandardFlowFeatures`, `PyQtGraph` Network Monitor, enhanced `System Logs` | **Complete & Merged (`main`)** |
 | **Phase 3** | CPU-friendly ML threat classification (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`), `IsolationForest` anomaly detection, leakage-safe splitting, SHA-256 model registry, `Cross-Dataset Audit`, `Generalization Analysis` (Phase 3.5), `Model Laboratory` UI, and security/reliability audit | **Complete & Merged (`main` · `3e5fe64`)** |
-| **Phase 4** | 6 independent defensive AI agents (`Network Monitoring`, `Threat Detection`, `Log Analysis`, `Threat Intelligence`, `Investigation`, `Incident Response`), offline Threat Intel store, optional local `Ollama` fallback, SQLite `agent_runs` tracking (`4.0.0-phase4`), and `AI Agents` desktop workbench | **Complete (`feat/phase4-ai-agents`, Ready for Review)** |
+| **Phase 4** | 6 independent defensive AI agents (`Network Monitoring`, `Threat Detection`, `Log Analysis`, `Threat Intelligence`, `Investigation`, `Incident Response`), offline Threat Intel store, optional local `Ollama` fallback, SQLite `agent_runs` tracking (`4.0.0-phase4`), and `AI Agents` desktop workbench | **Complete & Merged (`main` · `40de286`)** |
 | **Phase 5** | Multi-agent `LangGraph` orchestration, internal `FastAPI` AI bridge, `Threat Detection`/`Investigation Lab` graph views, and automated `Incident Reports` | Planned |
 
 ---
@@ -137,7 +137,7 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 4 Complete (`v0.4.0`, schema `4.0.0-phase4`, branch `feat/phase4-ai-agents`; `main` merged at Phase 3 `3e5fe64`)
+- **Active Phase:** Phase 4 Complete & Merged (`v0.4.1`, schema `4.0.0-phase4`, `main` merge `40de286`; `feat/phase4-ai-agents` preserved at `464bfcf`)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
 - **Security & ML Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Next Step:** Review and authorize merge of `feat/phase4-ai-agents` into `main`, then begin Phase 5 (`LangGraph` multi-agent orchestration & `Incident Reports`).
+- **Next Step:** Await authorization before beginning Phase 5 (`LangGraph` multi-agent orchestration & `Incident Reports`).
