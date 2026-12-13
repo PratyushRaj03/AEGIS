@@ -6,9 +6,9 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ## Phase 5: LangGraph Multi-Agent Orchestration & Investigation Lab
 
-- **Status:** **COMPLETE** (on feature branch `feat/phase5-orchestration`, awaiting review before merge)
+- **Status:** **COMPLETE & MERGED TO `main`** (merge commit `72220d9c95b405867c9d83b2fa3e83a879b891d3`; feature branch `feat/phase5-orchestration` preserved at `351fa25009e222729a1e09b2697078e9a446e20a`)
 - **Completion Date:** 2026-12-13
-- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase5-orchestration`, branched from merged `main` commit `888bbe1`)
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (merged from `feat/phase5-orchestration` into `main` via `--no-ff`)
 
 ### Deliverables Completed
 - Installed `langgraph==1.3.3` (`langchain-core==1.9.4`, `langgraph-checkpoint==4.3.2`) cleanly in `requirements.txt`
@@ -17,6 +17,8 @@ Tracks phase completion status, verification results, commit history, and pendin
 - Implemented `OrchestrationService` (concurrency lock + redaction + audit persistence) & `OrchestrationWorker` (`QThread`)
 - Upgraded `InvestigationLabPage` into a live LangGraph desktop workbench with timeline, findings, evidence provenance, recommendations, and history
 - Added 6 orchestration & UI integration tests + 3 audit regression tests (`69` total passing tests, `ruff check .` clean), verified real CICIDS2017 CSV + validated `aegis_flow_classifier v2` end-to-end investigation workflow.
+- **Architecture Decisions:** In-process LangGraph `StateGraph` orchestration inside `OrchestrationWorker` (`ADR-019`) avoids exposing an unnecessary localhost FastAPI HTTP service while preserving cancellation, bounded steps/timeouts, and single-active-investigation locking.
+- **Known Limitations:** Live Ollama synthesis requires an optional local Ollama daemon (offline deterministic fallback verified via unreachable socket and `_FakeOllama`); headless Windows environment lacks a `libpcap` live-capture provider (`CaptureAuthorizationPolicy` enforces offline PCAP safety); `Threat Detection`, `Threat Intelligence`, and `Incident Reports` navigation pages remain architectural placeholders while Phase 6 remains unstarted.
 
 ---
 

@@ -89,7 +89,7 @@ Run the automated test suite and linter before every commit:
 
 ## 5. Git & Change Management Workflow
 
-1. **Branching:** `main` holds approved, tested milestone releases (currently Phase 4 via `--no-ff` merge `40de286`). Develop new phases on feature branches (e.g., `feat/phase3-ml-detection`, `feat/phase4-ai-agents`, preserved as backups) and validate before merging.
+1. **Branching:** `main` holds approved, tested milestone releases (currently Phase 5 via `--no-ff` merge `72220d9`). Develop new phases on feature branches (e.g., `feat/phase3-ml-detection`, `feat/phase4-ai-agents`, `feat/phase5-orchestration`, preserved as backups) and validate before merging.
 2. **Atomic Commits:** Commit each logical subsystem separately with structured Conventional Commit messages (`What`, `Why`, `Affected modules`, `Tests executed`).
 3. **History Safety:** Never force-push or rewrite pushed history.
 4. **Documentation Rule:** Update `README.md`, `CHANGELOG.md`, `docs/PROJECT_LOG.md`, and `docs/PHASE_LOG.md` at the close and merge of every phase.

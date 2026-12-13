@@ -2,7 +2,12 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
-## [0.5.1] - 2026-12-13 — Phase 5 Final Engineering & LangGraph Orchestration Audit
+## [0.5.1] - 2026-12-13 — Phase 5 Final Audit & Merge into `main`
+
+### Merged & Verified
+- Merged `feat/phase5-orchestration` (`351fa25009e222729a1e09b2697078e9a446e20a`) into `main` via `--no-ff` merge commit `72220d9c95b405867c9d83b2fa3e83a879b891d3` with zero merge conflicts; feature branch preserved on local and `origin`.
+- Post-merge verification on `main`: `69 passed` (`pytest`), `All checks passed!` (`ruff check .`), SQLite schema `5.0.0-phase5`, `6/6` defensive agents registered, `5/5` registered ML models SHA-256 validated, and `10/10` PySide6 desktop pages mounted cleanly.
+- Architecture decision (`ADR-019`): in-process LangGraph `StateGraph` inside `OrchestrationWorker` with no external FastAPI daemon. Known limitations: offline test environment has no local Ollama daemon or `libpcap` live-capture provider; `Threat Detection`, `Threat Intelligence`, and `Incident Reports` sidebar pages remain architectural placeholders.
 
 ### Fixed & Hardened
 - **Custom Prerequisite Order & Adaptive 2nd-Pass Routing (`app/orchestration/graph.py`):** Updated `_supervisor_node()` to evaluate collection nodes following `allowed` (`selected_agents`) order and pass `include_flow_endpoints=False` when targeting explicit or 2nd-pass indicators so `threat_intelligence_pass2` triggers deterministically whenever upstream nodes uncover new IPs.
