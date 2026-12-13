@@ -47,3 +47,11 @@ AEGIS is designed as an offline-first, defensive cybersecurity desktop workstati
   - `LogAnalysisAgent` streams log files cleanly via `deque(maxlen=max_lines)` and applies `redact_sensitive_text()` over extracted log lines.
   - `AgentService` recursively redacts credentials/tokens inside persisted `AgentRunRecord.input_json` payloads before SQLite storage and enforces a per-`agent_id` concurrency lock (`_active_agents`).
 - **Interrupted Agent Run Recovery (`app/database/database.py`):** Startup `recover_interrupted_runs()` marks any crashed `"running"` `agent_runs` rows as cleanly `"failed"`.
+
+---
+
+## 6. Phase 5 LangGraph Orchestration Safeguards
+
+- **Loop, Step & Timeout Bounds (`app/orchestration/graph.py`):** `InvestigationOrchestrator` checks cooperative `cancel_event`, elapsed wall-clock `timeout_sec`, and `step_count >= max_steps` (plus LangGraph `recursion_limit`) on every `supervisor` turn so infinite routing loops cannot occur.
+- **Duplicate Concurrency & Secret Redaction (`app/services/orchestration_service.py`):** `OrchestrationService` enforces a mutually exclusive `_active_lock` (`_is_running`), recursively applies `redact_sensitive_text()` over persisted `InvestigationRecord.request_payload_json`, `title`, and `focus_indicator`, and uses SQLite crash recovery (`recover_interrupted_runs()`) for orphaned `"running"` `investigations`.
+- **Zero Auto-Execution & Minimized Attack Surface:** Consolidated recommendations inherit `ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED` (`auto_executed: False`), and all orchestration executes strictly in-process without opening unauthenticated HTTP/FastAPI sockets.

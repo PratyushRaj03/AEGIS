@@ -4,6 +4,22 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 5: LangGraph Multi-Agent Orchestration & Investigation Lab
+
+- **Status:** **COMPLETE** (on feature branch `feat/phase5-orchestration`, awaiting review before merge)
+- **Completion Date:** 2026-12-13
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase5-orchestration`, branched from merged `main` commit `888bbe1`)
+
+### Deliverables Completed
+- Installed `langgraph==1.3.3` (`langchain-core==1.9.4`, `langgraph-checkpoint==4.3.2`) cleanly in `requirements.txt`
+- Implemented `app/orchestration/` (`InvestigationState`, `InvestigationRequest`, `SupervisorDecision`, `ConsolidatedInvestigationResult`, compiled `StateGraph` supervisor + 6 agent wrappers + `finalize`)
+- Upgraded SQLite to `SCHEMA_VERSION = "5.0.0-phase5"` with `InvestigationRecord` (`investigations` table) and crash recovery
+- Implemented `OrchestrationService` (concurrency lock + redaction + audit persistence) & `OrchestrationWorker` (`QThread`)
+- Upgraded `InvestigationLabPage` into a live LangGraph desktop workbench with timeline, findings, evidence provenance, recommendations, and history
+- Added 6 orchestration & UI integration tests (`66` total passing tests, `ruff check .` clean)
+
+---
+
 ## Phase 4: Individual Defensive AI Agents & AI Agents Workbench
 
 - **Status:** **COMPLETE & MERGED TO `main`**

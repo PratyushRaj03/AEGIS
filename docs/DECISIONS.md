@@ -67,3 +67,11 @@ This document records major technical choices made during AEGIS development and 
 ## ADR-018: Port-Agnostic 22-Feature Subset (`port_agnostic_22`) & Multi-Strategy Split Auditing
 - **Decision:** Provide opt-in `port_agnostic_22` feature selection (excluding raw `src_port`/`dst_port`), train-only `RobustScaler`, timestamp-sorted `time_ordered` splitting, and persisted `GeneralizationReportRecord` comparisons rather than masking single-attack transfer failures.
 - **Reasoning:** Empirical Phase 3.5 forensics proved baseline trees relied heavily (`20.2%`–`37.0%`) on capture-specific ports (`8080`, `80`) and endpoint overlap inflated stratified accuracy, while cross-attack generalization remained limited even after regularization — making multi-strategy auditing essential before model deployment.
+
+---
+
+## Phase 4 & 5 Decisions
+
+## ADR-019: In-Process LangGraph StateGraph Orchestration Without Mandatory FastAPI HTTP Bridge
+- **Decision:** Execute `InvestigationOrchestrator` (`langgraph==1.3.3`) directly in-process inside `OrchestrationWorker` (`QThread`) instead of spawning a separate localhost FastAPI HTTP service.
+- **Reasoning:** AEGIS is a single-user native PySide6 desktop workstation whose database, telemetry, ML inference, and 6 agent instances reside in the same Python process. Avoiding an extra internal HTTP daemon eliminates localhost socket attack surface, authentication boilerplate, port collisions, and process lifecycle fragility while preserving strict UI/logic isolation via `OrchestrationService`.

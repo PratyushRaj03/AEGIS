@@ -2,8 +2,8 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 4 Complete & Merged to `main`** (merge `40de286`) — 6 Individual Defensive AI Agents & AI Agents Workbench (`feat/phase4-ai-agents` preserved at `464bfcf`).
-> Multi-agent LangGraph orchestration and automated Incident Reports generation remain unstarted and scoped for Phase 5.
+> **Current Status:** **Phase 5 Complete** (on branch `feat/phase5-orchestration`) — LangGraph Multi-Agent Orchestration & Investigation Lab (`main` holds Phase 4 via merge `40de286` / `888bbe1`).
+> `Threat Detection`, `Threat Intelligence`, and automated `Incident Reports` pages remain planned future extensions.
 
 ---
 
@@ -26,14 +26,15 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | **Phase 2** | Streaming PCAP/PCAPNG ingestion (`Scapy`), bidirectional flow extraction, `CICIDS2017`/`UNSW-NB15` dataset framework (`Pandas`), `StandardFlowFeatures`, `PyQtGraph` Network Monitor, enhanced `System Logs` | **Complete & Merged (`main`)** |
 | **Phase 3** | CPU-friendly ML threat classification (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`), `IsolationForest` anomaly detection, leakage-safe splitting, SHA-256 model registry, `Cross-Dataset Audit`, `Generalization Analysis` (Phase 3.5), `Model Laboratory` UI, and security/reliability audit | **Complete & Merged (`main` · `3e5fe64`)** |
 | **Phase 4** | 6 independent defensive AI agents (`Network Monitoring`, `Threat Detection`, `Log Analysis`, `Threat Intelligence`, `Investigation`, `Incident Response`), offline Threat Intel store, optional local `Ollama` fallback, SQLite `agent_runs` tracking (`4.0.0-phase4`), and `AI Agents` desktop workbench | **Complete & Merged (`main` · `40de286`)** |
-| **Phase 5** | Multi-agent `LangGraph` orchestration, internal `FastAPI` AI bridge, `Threat Detection`/`Investigation Lab` graph views, and automated `Incident Reports` | Planned |
+| **Phase 5** | `LangGraph` `1.3.3` supervisor-led `StateGraph` orchestration (`app/orchestration/`), adaptive conditional routing with loop/timeout/cancel guards, SQLite `investigations` persistence (`5.0.0-phase5`), and functional `Investigation Lab` desktop workbench | **Complete (`feat/phase5-orchestration`, Ready for Review)** |
 
 ---
 
 ## Technology Stack
 
-### Installed (Phases 1–3)
+### Installed (Phases 1–5)
 - **Language:** Python 3.13.7 (compatible with Python 3.11+)
+- **Multi-Agent Orchestration:** LangGraph `1.3.3`, LangChain-Core `1.9.4`, `langgraph-checkpoint` `4.3.2` (optional local Ollama via stdlib HTTP adapter)
 - **Desktop GUI & Charts:** PySide6 `6.12.1`, PyQtGraph `0.14.0`, NumPy `2.5.5`
 - **Machine Learning:** Scikit-learn `1.10.0`, SciPy `1.18.1`, Joblib `1.6.0`
 - **Packet & Dataset Engineering:** Scapy `2.8.0` (streaming `PcapReader`/`PcapNgReader`), Pandas `3.1.2`
@@ -117,8 +118,9 @@ AEGIS/
 │   ├── database/                # SQLite DatabaseManager, schema upgrades, ORM models
 │   ├── datasets/                # Catalog (CICIDS2017/UNSW-NB15), inspector, normalizer
 │   ├── ml/                      # Preprocessing, leakage-safe splitting, trainers, evaluator, registry
+│   ├── orchestration/           # LangGraph StateGraph supervisor, state schema, conditional routing
 │   ├── schemas/                 # StandardFlowFeatures and source mapping adapters
-│   ├── services/                # SystemStatus, Telemetry, Dataset, ML, and Agent services
+│   ├── services/                # SystemStatus, Telemetry, Dataset, ML, Agent, and Orchestration services
 │   ├── telemetry/               # Streaming PCAP ingestor, flow extractor, privacy policy
 │   ├── workers/                 # QObject/QThread background ingestion & ML workers
 │   └── ui/                      # PySide6 MainWindow, components, pages, dialogs, themes
@@ -137,7 +139,7 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 4 Complete & Merged (`v0.4.1`, schema `4.0.0-phase4`, `main` merge `40de286`; `feat/phase4-ai-agents` preserved at `464bfcf`)
+- **Active Phase:** Phase 5 Complete (`v0.5.0`, schema `5.0.0-phase5`, branch `feat/phase5-orchestration`; `main` merged at Phase 4 `888bbe1`)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
-- **Security & ML Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Next Step:** Await authorization before beginning Phase 5 (`LangGraph` multi-agent orchestration & `Incident Reports`).
+- **Security & Architecture Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Next Step:** Review and authorize merge of `feat/phase5-orchestration` into `main`.

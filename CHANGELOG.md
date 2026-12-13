@@ -2,6 +2,21 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.5.0] - 2026-12-13 — Phase 5: LangGraph Multi-Agent Orchestration & Investigation Lab
+
+### Added
+- **LangGraph Dependencies (`requirements.txt`):** Pinned `langgraph==1.3.3` (`langchain-core==1.9.4`, `langgraph-checkpoint==4.3.2`) cleanly in the Python 3.13.7 `.venv`.
+- **LangGraph Orchestration Layer (`app/orchestration/schemas.py`, `state.py`, `graph.py`):**
+  - Built typed `InvestigationState` and compiled `StateGraph` (`InvestigationOrchestrator`) coordinating AEGIS's 6 existing Phase 4 agents through a conditional `supervisor` router (`full_investigation`, `network_triage`, `ml_threat_audit`, `log_audit`, `ioc_enrichment`, `custom`).
+  - Enforced prerequisite-aware routing (cleanly skipping agents lacking telemetry flows or validated ML models while logging explicit `missing_evidence`), bounded single second-pass IOC enrichment for newly discovered IPs, non-fatal individual node error handling, strict `max_steps` loop prevention, `timeout_sec` enforcement, and `Event` cancellation.
+- **Persistence, Service & Background Worker (`app/database/models/investigation.py`, `database.py`, `orchestration_service.py`, `orchestration_workers.py`):**
+  - Upgraded SQLite schema to `5.0.0-phase5` (`InvestigationRecord` / `investigations` table + `recover_interrupted_runs()` crash recovery extension).
+  - Implemented `OrchestrationService` with per-process concurrency locking (`_is_running`), recursive `redact_sensitive_text()` input redaction, `ProcessingJob` linking, and background `OrchestrationWorker` (`QThread`).
+- **Investigation Lab Desktop UI (`app/ui/pages/investigation_lab_page.py`, `main_window.py`, `system_status.py`):**
+  - Upgraded `Investigation Lab` from placeholder into an active dark workstation page featuring workflow launcher controls, live context readiness banner, `StateGraph` execution timeline + supervisor routing table, filterable Findings/Evidence Provenance/Advisory Recommendations sub-tabs, and persisted Investigation History.
+- **Architectural Evaluation (No Unnecessary FastAPI Daemon):** Documented in `ARCHITECTURE.md` and `DECISIONS.md` (`ADR-019`) that LangGraph orchestration runs securely in-process without opening extra localhost HTTP sockets.
+- **Tests (`tests/test_orchestration.py`, `tests/test_orchestration_ui.py`):** Added 6 unit, supervisor-routing, resilience, security, cancellation/timeout, concurrency, crash recovery, and UI integration tests (`66` total passing tests, `ruff check .` clean).
+
 ## [0.4.1] - 2026-12-13 — Phase 4 Merge & Final Engineering, Security & Reliability Audit
 
 ### Merged
