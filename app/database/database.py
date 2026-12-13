@@ -18,6 +18,7 @@ from app.core.exceptions import DatabaseError
 from app.database.models.agent import AgentRunRecord
 from app.database.models.base import Base
 from app.database.models.dataset import DatasetImport, DatasetMetadata
+from app.database.models.investigation import InvestigationRecord
 from app.database.models.metadata import AppMetadata, SystemEventRecord
 from app.database.models.ml import (
     CrossDatasetEvaluation,
@@ -41,7 +42,7 @@ logger = get_logger("database")
 class DatabaseManager:
     """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
-    SCHEMA_VERSION = "4.0.0-phase4"
+    SCHEMA_VERSION = "5.0.0-phase5"
     BATCH_SIZE = 500
 
     def __init__(self, database_path: Path) -> None:
@@ -95,7 +96,7 @@ class DatabaseManager:
         workspace_name: str,
         app_version: str,
         *,
-        active_phase: str = "Phase 4 — Individual AI Agents",
+        active_phase: str = "Phase 5 — LangGraph Multi-Agent Orchestration",
     ) -> None:
         """Create/upgrade tables, seed catalog metadata, and update runtime metadata."""
         try:
@@ -1047,6 +1048,7 @@ class DatabaseManager:
             "ml_experiments": 0,
             "cross_dataset_evaluations": 0,
             "agent_runs": 0,
+            "investigations": 0,
         }
         with self.session_scope() as session:
             for job in session.scalars(
@@ -1077,6 +1079,13 @@ class DatabaseManager:
                 ar.error_message = reason
                 ar.completed_at = now
                 counts["agent_runs"] += 1
+            for inv in session.scalars(
+                select(InvestigationRecord).where(InvestigationRecord.status == "running")
+            ).all():
+                inv.status = "failed"
+                inv.error_message = reason
+                inv.completed_at = now
+                counts["investigations"] += 1
         return counts
 
     # ------------------------------------------------------------------
@@ -1172,6 +1181,104 @@ class DatabaseManager:
         """Fetch an individual AgentRunRecord by primary key."""
         with self.session_scope() as session:
             return session.get(AgentRunRecord, run_id)
+
+    # ------------------------------------------------------------------
+    # Phase 5: LangGraph Coordinated Investigation Persistence
+    # ------------------------------------------------------------------
+
+    def create_investigation(
+        self,
+        *,
+        investigation_uid: str,
+        job_id: int | None,
+        title: str,
+        request_type: str,
+        trigger_source: str,
+        focus_indicator: str,
+        max_steps: int,
+        request_payload: dict[str, Any],
+        available_context: dict[str, Any],
+    ) -> InvestigationRecord:
+        """Persist a new running InvestigationRecord."""
+        with self.session_scope() as session:
+            record = InvestigationRecord(
+                investigation_uid=investigation_uid,
+                job_id=job_id,
+                title=title,
+                request_type=request_type,
+                trigger_source=trigger_source,
+                status="running",
+                focus_indicator=focus_indicator,
+                max_steps=max_steps,
+                request_payload_json=json.dumps(request_payload, default=str),
+                available_context_json=json.dumps(available_context, default=str),
+            )
+            session.add(record)
+            session.flush()
+            session.refresh(record)
+            return record
+
+    def complete_investigation(
+        self,
+        investigation_id: int,
+        *,
+        status: str,
+        steps_executed: int = 0,
+        execution_sequence: list[dict[str, Any]] | None = None,
+        supervisor_decisions: list[dict[str, Any]] | None = None,
+        agent_results: dict[str, Any] | None = None,
+        evidence_refs: list[dict[str, Any]] | None = None,
+        correlated_findings: list[dict[str, Any]] | None = None,
+        recommendations: list[dict[str, Any]] | None = None,
+        missing_evidence: list[str] | None = None,
+        consolidated_summary: str = "",
+        llm_used: bool = False,
+        llm_model: str | None = None,
+        warnings: list[str] | None = None,
+        error_message: str | None = None,
+        duration_sec: float | None = None,
+    ) -> InvestigationRecord | None:
+        """Finalize an InvestigationRecord with execution timeline, findings, and errors."""
+        with self.session_scope() as session:
+            record = session.get(InvestigationRecord, investigation_id)
+            if record is None:
+                return None
+            corr_list = correlated_findings or []
+            ev_list = evidence_refs or []
+            rec_list = recommendations or []
+            record.status = status
+            record.steps_executed = steps_executed
+            record.execution_sequence_json = json.dumps(execution_sequence or [], default=str)
+            record.supervisor_decisions_json = json.dumps(supervisor_decisions or [], default=str)
+            record.agent_results_json = json.dumps(agent_results or {}, default=str)
+            record.evidence_refs_json = json.dumps(ev_list, default=str)
+            record.correlated_findings_json = json.dumps(corr_list, default=str)
+            record.recommendations_json = json.dumps(rec_list, default=str)
+            record.missing_evidence_json = json.dumps(missing_evidence or [], default=str)
+            record.consolidated_summary = consolidated_summary
+            record.findings_count = len(corr_list)
+            record.evidence_count = len(ev_list)
+            record.recommendations_count = len(rec_list)
+            record.llm_used = llm_used
+            record.llm_model = llm_model
+            record.warnings_json = json.dumps(warnings or [], default=str)
+            record.error_message = error_message
+            record.duration_sec = duration_sec
+            record.completed_at = datetime.now(UTC)
+            session.flush()
+            session.refresh(record)
+            return record
+
+    def list_investigations(self, limit: int = 50) -> list[InvestigationRecord]:
+        """Return orchestrated InvestigationRecord entries ordered newest first."""
+        with self.session_scope() as session:
+            stmt = select(InvestigationRecord).order_by(InvestigationRecord.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
+    def get_investigation(self, investigation_id: int) -> InvestigationRecord | None:
+        """Fetch an individual InvestigationRecord by primary key."""
+        with self.session_scope() as session:
+            return session.get(InvestigationRecord, investigation_id)
 
     def dispose(self) -> None:
         """Release all pooled database connections."""

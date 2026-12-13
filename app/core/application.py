@@ -71,7 +71,8 @@ def bootstrap_application(
                     f"jobs={recovered['processing_jobs']}, "
                     f"experiments={recovered['ml_experiments']}, "
                     f"cross_evals={recovered['cross_dataset_evaluations']}, "
-                    f"agent_runs={recovered['agent_runs']}."
+                    f"agent_runs={recovered['agent_runs']}, "
+                    f"investigations={recovered['investigations']}."
                 ),
                 is_demo=False,
             )

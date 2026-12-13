@@ -31,9 +31,9 @@ class AppSettings(BaseSettings):
         min_length=1,
         max_length=128,
     )
-    app_version: str = Field(default="0.4.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.5.0", min_length=1, max_length=32)
     phase_label: str = Field(
-        default="Phase 4 — Individual AI Agents", min_length=1, max_length=64
+        default="Phase 5 — LangGraph Multi-Agent Orchestration", min_length=1, max_length=64
     )
     environment: EnvironmentName = "development"
     debug: bool = False
@@ -58,6 +58,8 @@ class AppSettings(BaseSettings):
     ollama_timeout_sec: int = Field(default=15, ge=2, le=120)
     threat_intel_external_enabled: bool = False
     threat_intel_external_url: str = Field(default="")
+    max_investigation_steps: int = Field(default=12, ge=3, le=25)
+    investigation_timeout_sec: int = Field(default=60, ge=5, le=600)
     ai_service_url: str = Field(default="http://127.0.0.1:8765")
 
     @field_validator("log_level", mode="before")

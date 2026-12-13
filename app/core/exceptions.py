@@ -55,3 +55,15 @@ class AgentExecutionError(AgentError):
 
 class LLMUnavailableError(AgentError):
     """Raised when a configured local LLM backend (e.g., Ollama) is unreachable."""
+
+
+class OrchestrationError(AegisError):
+    """Base exception for LangGraph multi-agent orchestration failures."""
+
+
+class InvestigationTimeoutError(OrchestrationError):
+    """Raised when a coordinated investigation exceeds its time budget."""
+
+
+class InvestigationLoopError(OrchestrationError):
+    """Raised when orchestration approaches or hits a routing-loop/step safeguard."""
