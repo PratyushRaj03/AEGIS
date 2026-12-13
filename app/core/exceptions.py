@@ -43,3 +43,15 @@ class ModelCompatibilityError(MLError):
 
 class DataLeakageError(MLError):
     """Raised when forbidden target/identifier columns or split leakage are detected."""
+
+
+class AgentError(AegisError):
+    """Base exception for individual defensive AI agent failures."""
+
+
+class AgentExecutionError(AgentError):
+    """Raised when an individual agent encounters an unrecoverable execution error."""
+
+
+class LLMUnavailableError(AgentError):
+    """Raised when a configured local LLM backend (e.g., Ollama) is unreachable."""

@@ -2,11 +2,14 @@
 
 from app.core.exceptions import (
     AegisError,
+    AgentError,
+    AgentExecutionError,
     ConfigurationError,
     DatabaseError,
     DataLeakageError,
     DatasetError,
     InitializationError,
+    LLMUnavailableError,
     MLError,
     ModelCompatibilityError,
     ServiceError,
@@ -17,12 +20,15 @@ from app.core.paths import AppPaths, resolve_project_root
 
 __all__ = [
     "AegisError",
+    "AgentError",
+    "AgentExecutionError",
     "AppPaths",
     "ConfigurationError",
     "DatabaseError",
     "DataLeakageError",
     "DatasetError",
     "InitializationError",
+    "LLMUnavailableError",
     "MLError",
     "ModelCompatibilityError",
     "ServiceError",
