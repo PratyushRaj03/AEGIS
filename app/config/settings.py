@@ -31,9 +31,9 @@ class AppSettings(BaseSettings):
         min_length=1,
         max_length=128,
     )
-    app_version: str = Field(default="0.5.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.6.0", min_length=1, max_length=32)
     phase_label: str = Field(
-        default="Phase 5 — LangGraph Multi-Agent Orchestration", min_length=1, max_length=64
+        default="Phase 6 — ML & Multi-Agent Integration", min_length=1, max_length=64
     )
     environment: EnvironmentName = "development"
     debug: bool = False

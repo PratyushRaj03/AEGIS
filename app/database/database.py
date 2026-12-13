@@ -42,7 +42,7 @@ logger = get_logger("database")
 class DatabaseManager:
     """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
-    SCHEMA_VERSION = "5.0.0-phase5"
+    SCHEMA_VERSION = "6.0.0-phase6"
     BATCH_SIZE = 500
 
     def __init__(self, database_path: Path) -> None:
@@ -96,7 +96,7 @@ class DatabaseManager:
         workspace_name: str,
         app_version: str,
         *,
-        active_phase: str = "Phase 5 — LangGraph Multi-Agent Orchestration",
+        active_phase: str = "Phase 6 — ML & Multi-Agent Integration",
     ) -> None:
         """Create/upgrade tables, seed catalog metadata, and update runtime metadata."""
         try:
@@ -123,17 +123,51 @@ class DatabaseManager:
             logger.exception("Failed to initialize SQLite database")
             raise DatabaseError(f"Failed to initialize SQLite database: {exc}") from exc
 
+    @staticmethod
+    def _ensure_table_columns(
+        conn: Any, table_name: str, column_ddl: dict[str, str]
+    ) -> None:
+        """Safely add missing columns on existing SQLite tables without dropping data."""
+        existing = {
+            row[1] for row in conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+        }
+        if not existing:
+            return
+        for col_name, col_type in column_ddl.items():
+            if col_name not in existing:
+                conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
+
     def _run_schema_upgrades(self) -> None:
-        """Safely upgrade existing Phase 1 SQLite tables without dropping user data."""
+        """Safely upgrade existing Phase 1-5 SQLite tables without dropping user data."""
         with self._engine.begin() as conn:
-            # Ensure future columns on system_events / app_metadata exist if an older DB is opened.
-            columns = {
-                row[1] for row in conn.execute(text("PRAGMA table_info(system_events)")).fetchall()
-            }
-            if "is_demo" not in columns:
-                conn.execute(
-                    text("ALTER TABLE system_events ADD COLUMN is_demo BOOLEAN NOT NULL DEFAULT 0")
-                )
+            self._ensure_table_columns(
+                conn,
+                "system_events",
+                {"is_demo": "BOOLEAN NOT NULL DEFAULT 0"},
+            )
+            self._ensure_table_columns(
+                conn,
+                "flow_predictions",
+                {
+                    "experiment_id": "INTEGER REFERENCES ml_experiments(id) ON DELETE SET NULL",
+                    "evaluation_uid": "VARCHAR(36)",
+                },
+            )
+            self._ensure_table_columns(
+                conn,
+                "investigations",
+                {
+                    "model_id": "INTEGER REFERENCES trained_models(id) ON DELETE SET NULL",
+                    "model_name": "VARCHAR(128)",
+                    "model_version": "VARCHAR(32)",
+                    "evaluated_flow_count": "INTEGER NOT NULL DEFAULT 0",
+                    "suspicious_flow_count": "INTEGER NOT NULL DEFAULT 0",
+                    "prediction_summary_json": "TEXT NOT NULL DEFAULT '{}'",
+                    "epistemic_sections_json": "TEXT NOT NULL DEFAULT '{}'",
+                    "correlated_entities_json": "TEXT NOT NULL DEFAULT '[]'",
+                    "confidence_assessment_json": "TEXT NOT NULL DEFAULT '{}'",
+                },
+            )
 
     def _seed_dataset_catalog(self, session: Session) -> None:
         for spec in SUPPORTED_DATASETS:
@@ -971,7 +1005,7 @@ class DatabaseManager:
                 model.is_active = is_active
 
     def save_flow_predictions(self, predictions: list[dict[str, Any]]) -> int:
-        """Batch-persist flow predictions linked to NetworkFlow and TrainedModel."""
+        """Batch-persist flow predictions linked to NetworkFlow, TrainedModel, and MLExperiment."""
         if not predictions:
             return 0
         with self.session_scope() as session:
@@ -979,6 +1013,8 @@ class DatabaseManager:
                 FlowPrediction(
                     flow_id=item["flow_id"],
                     model_id=item["model_id"],
+                    experiment_id=item.get("experiment_id"),
+                    evaluation_uid=item.get("evaluation_uid"),
                     model_name=item["model_name"],
                     model_version=item["model_version"],
                     model_type=item["model_type"],
@@ -1016,16 +1052,43 @@ class DatabaseManager:
                     latest[row.flow_id] = row
             return latest
 
+    def get_predictions_for_model(
+        self, model_id: int, flow_ids: list[int] | None = None
+    ) -> dict[int, FlowPrediction]:
+        """Return the latest FlowPrediction per flow_id scoped strictly to model_id."""
+        with self.session_scope() as session:
+            stmt = (
+                select(FlowPrediction)
+                .where(FlowPrediction.model_id == model_id)
+                .order_by(FlowPrediction.id.desc())
+            )
+            if flow_ids is not None:
+                if not flow_ids:
+                    return {}
+                stmt = stmt.where(FlowPrediction.flow_id.in_(flow_ids))
+            rows = session.scalars(stmt).all()
+            latest: dict[int, FlowPrediction] = {}
+            for row in rows:
+                if row.flow_id not in latest:
+                    latest[row.flow_id] = row
+            return latest
+
     def list_flows_by_ids(
-        self, flow_ids: list[int] | None = None, limit: int = 500
+        self,
+        flow_ids: list[int] | None = None,
+        *,
+        capture_id: int | None = None,
+        limit: int = 500,
     ) -> list[NetworkFlow]:
-        """Return NetworkFlow records for inference, filtered by IDs when supplied."""
+        """Return NetworkFlow records for inference, filtered by IDs or capture_id."""
         with self.session_scope() as session:
             stmt = select(NetworkFlow)
             if flow_ids is not None:
                 if not flow_ids:
                     return []
                 stmt = stmt.where(NetworkFlow.id.in_(flow_ids))
+            if capture_id is not None:
+                stmt = stmt.where(NetworkFlow.capture_id == capture_id)
             stmt = stmt.order_by(NetworkFlow.id.desc()).limit(limit)
             return list(session.scalars(stmt).all())
 
@@ -1232,13 +1295,22 @@ class DatabaseManager:
         recommendations: list[dict[str, Any]] | None = None,
         missing_evidence: list[str] | None = None,
         consolidated_summary: str = "",
+        model_id: int | None = None,
+        model_name: str | None = None,
+        model_version: str | None = None,
+        evaluated_flow_count: int = 0,
+        suspicious_flow_count: int = 0,
+        prediction_summary: dict[str, Any] | None = None,
+        epistemic_sections: dict[str, Any] | None = None,
+        correlated_entities: list[dict[str, Any]] | None = None,
+        confidence_assessment: dict[str, Any] | None = None,
         llm_used: bool = False,
         llm_model: str | None = None,
         warnings: list[str] | None = None,
         error_message: str | None = None,
         duration_sec: float | None = None,
     ) -> InvestigationRecord | None:
-        """Finalize an InvestigationRecord with execution timeline, findings, and errors."""
+        """Finalize an InvestigationRecord with execution timeline, ML context, and findings."""
         with self.session_scope() as session:
             record = session.get(InvestigationRecord, investigation_id)
             if record is None:
@@ -1259,6 +1331,17 @@ class DatabaseManager:
             record.findings_count = len(corr_list)
             record.evidence_count = len(ev_list)
             record.recommendations_count = len(rec_list)
+            record.model_id = model_id
+            record.model_name = model_name
+            record.model_version = model_version
+            record.evaluated_flow_count = evaluated_flow_count
+            record.suspicious_flow_count = suspicious_flow_count
+            record.prediction_summary_json = json.dumps(prediction_summary or {}, default=str)
+            record.epistemic_sections_json = json.dumps(epistemic_sections or {}, default=str)
+            record.correlated_entities_json = json.dumps(correlated_entities or [], default=str)
+            record.confidence_assessment_json = json.dumps(
+                confidence_assessment or {}, default=str
+            )
             record.llm_used = llm_used
             record.llm_model = llm_model
             record.warnings_json = json.dumps(warnings or [], default=str)
