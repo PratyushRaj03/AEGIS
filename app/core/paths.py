@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,13 +18,15 @@ def resolve_project_root() -> Path:
 
 @dataclass(frozen=True, slots=True)
 class AppPaths:
-    """Centralized path registry for AEGIS data, logs, and static assets."""
+    """Centralized path registry for AEGIS data, logs, models, and static assets."""
 
     root_dir: Path
     data_dir: Path
     raw_datasets_dir: Path
     processed_datasets_dir: Path
     captures_dir: Path
+    models_dir: Path
+    experiments_dir: Path
     logs_dir: Path
     assets_dir: Path
     database_file: Path
@@ -47,6 +50,8 @@ class AppPaths:
             raw_datasets_dir=data_dir / "raw_datasets",
             processed_datasets_dir=data_dir / "processed_datasets",
             captures_dir=data_dir / "captures",
+            models_dir=data_dir / "models",
+            experiments_dir=data_dir / "experiments",
             logs_dir=resolved_root / "logs",
             assets_dir=resolved_root / "assets",
             database_file=db_candidate,
@@ -58,5 +63,32 @@ class AppPaths:
         self.raw_datasets_dir.mkdir(parents=True, exist_ok=True)
         self.processed_datasets_dir.mkdir(parents=True, exist_ok=True)
         self.captures_dir.mkdir(parents=True, exist_ok=True)
+        self.models_dir.mkdir(parents=True, exist_ok=True)
+        self.experiments_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.database_file.parent.mkdir(parents=True, exist_ok=True)
+
+
+_SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def sanitize_filename_stem(raw_name: str, fallback: str = "artifact") -> str:
+    """Sanitize a filename stem to safe ASCII characters without path traversal segments."""
+    cleaned = _SAFE_STEM_RE.sub("_", raw_name.strip()).strip("._")
+    return cleaned or fallback
+
+
+def ensure_within_directory(
+    candidate: Path | str,
+    base_dir: Path,
+    *,
+    label: str = "path",
+) -> Path:
+    """Resolve candidate and verify it stays strictly within base_dir."""
+    resolved_base = base_dir.expanduser().resolve()
+    resolved_target = Path(candidate).expanduser().resolve()
+    if not resolved_target.is_relative_to(resolved_base):
+        raise ValueError(
+            f"Security policy blocked {label} outside permitted directory '{resolved_base.name}'."
+        )
+    return resolved_target

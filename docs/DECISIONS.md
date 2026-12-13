@@ -39,3 +39,31 @@ This document records major technical choices made during AEGIS development and 
 ## ADR-012: `--no-ff` Merge Strategy & Backup Branch Retention for Phase 2
 - **Decision:** Merge `origin/feat/phase2-telemetry` (`d265287`) into `main` using `git merge --no-ff` (`82897c7` on 2026-12-11) and retain `feat/phase2-telemetry` instead of squashing or deleting it immediately.
 - **Reasoning:** Preserves all 9 atomic Phase 2 development commits in history, keeps a clean merge boundary for rollback/auditing, and avoids unrequested branch deletion.
+
+---
+
+## Phase 3 Decisions
+
+## ADR-013: CPU-Friendly Scikit-learn Baselines Prior to Deep Learning
+- **Decision:** Implement `RandomForestClassifier`, `ExtraTreesClassifier`, `HistGradientBoostingClassifier`, and `IsolationForest` using Scikit-learn `1.10.0` before introducing heavy GPU/PyTorch deep learning models.
+- **Reasoning:** Tabular flow features (`aegis.flow.v1`) perform strongly with tree/gradient-boosted ensembles on standard laptop CPUs with fast training, deterministic `random_seed` reproducibility, and interpretable feature importances.
+
+## ADR-014: Pre-Split Feature Deduplication & Train-Only `ColumnTransformer`
+- **Decision:** Deduplicate exact feature vectors before splitting (`LeakageSafeSplitter`), prefer endpoint-pair group splits when cardinality permits, fit `ColumnTransformer` strictly on `X_train`, and tune binary thresholds exclusively on `X_val`.
+- **Reasoning:** Cybersecurity flow datasets frequently contain repeated flows and host-pair bursts; splitting without deduplication or fitting scalers/imputers globally leaks test distribution into training and inflates reported accuracy artificially.
+
+## ADR-015: Separate Anomaly Scores from Attack Probabilities & SHA-256 Model Bundles
+- **Decision:** Persist `anomaly_score` separately from `confidence_or_probability` in `FlowPrediction`, and validate `.joblib` artifacts via SHA-256 checksum + `aegis.flow.v1` schema checks (`ModelRegistry`).
+- **Reasoning:** Prevents `IsolationForest` outlier scores from being misinterpreted as calibrated attack probabilities and ensures incompatible or tampered artifacts fail cleanly before inference.
+
+## ADR-016: Map CICFlowMeter Negative Sentinels & Undefined Zero-Duration Rates to `NaN` for Train-Only Imputation
+- **Decision:** Keep Pydantic `ge=0`/`ge=0.0` constraints intact on `StandardFlowFeatures`, and coerce upstream negative sentinel values (e.g., `Flow Duration = -1`, `Flow Packets/s = -2000000.0`, negative `Flow IAT`) as well as `+/-inf`/undefined rates on zero-duration flows to `None` (`NaN`) with full per-feature audit logging rather than weakening schema bounds or dropping valid flows silently.
+- **Reasoning:** Preserves genuine zeros (`duration_sec == 0.0`), prevents dataset-specific bug artifacts from breaking validation or skewing models with impossible `-2e6` rates, and guarantees imputation uses training-split medians only via `SimpleImputer` in `build_sklearn_preprocessor()`.
+
+## ADR-017: Opt-In Binary Attack Mapping & Frozen-Pipeline Cross-Dataset Audit
+- **Decision:** Isolate binary cross-dataset mapping (`BENIGN -> BENIGN`, `Bot -> ATTACK`, `DDoS -> ATTACK`) behind explicit `label_mapping_mode="binary_attack"` and `evaluate_model_cross_dataset()`, persisting results in `cross_dataset_evaluations` separately from existing model artifacts and strictly blocking `preprocessor.fit()` or threshold tuning on external data.
+- **Reasoning:** Preserves original multiclass/specific labels in existing experiments, prevents external evaluation data from leaking into preprocessing or operating thresholds, and exposes cross-attack-family degradation honestly via Macro F1, FPR/FNR, and KS distribution-shift telemetry.
+
+## ADR-018: Port-Agnostic 22-Feature Subset (`port_agnostic_22`) & Multi-Strategy Split Auditing
+- **Decision:** Provide opt-in `port_agnostic_22` feature selection (excluding raw `src_port`/`dst_port`), train-only `RobustScaler`, timestamp-sorted `time_ordered` splitting, and persisted `GeneralizationReportRecord` comparisons rather than masking single-attack transfer failures.
+- **Reasoning:** Empirical Phase 3.5 forensics proved baseline trees relied heavily (`20.2%`–`37.0%`) on capture-specific ports (`8080`, `80`) and endpoint overlap inflated stratified accuracy, while cross-attack generalization remained limited even after regularization — making multi-strategy auditing essential before model deployment.

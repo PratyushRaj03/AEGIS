@@ -20,6 +20,7 @@ from app.ui.components.top_header import TopHeader
 from app.ui.dialogs.about_dialog import AboutDialog
 from app.ui.pages.base_page import BasePage
 from app.ui.pages.command_center import CommandCenterPage
+from app.ui.pages.model_laboratory_page import ModelLaboratoryPage
 from app.ui.pages.module_placeholder import ModulePlaceholderPage
 from app.ui.pages.network_monitor_page import NetworkMonitorPage
 from app.ui.pages.settings_page import SettingsPage
@@ -104,8 +105,16 @@ class MainWindow(QMainWindow):
                 self._context.telemetry_service,
                 self._context.dataset_service,
                 self.worker_coordinator,
+                ml_service=self._context.ml_service,
             )
             page.telemetry_updated.connect(self.refresh_status)
+            return page
+        if module.key == "model_laboratory":
+            page = ModelLaboratoryPage(
+                self._context.ml_service,
+                self.worker_coordinator,
+            )
+            page.models_updated.connect(self.refresh_status)
             return page
         if module.key == "system_logs":
             return SystemLogsPage(self._context.status_service)
@@ -159,14 +168,17 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def _show_notifications(self) -> None:
+        snapshot = self._context.status_service.build_snapshot()
+        db_state = "Connected" if snapshot.database_connected else "Unavailable"
         QMessageBox.information(
             self,
             "AEGIS Notifications",
             (
-                "0 active security alerts.\n\n"
-                "Phase 1 Foundation Status:\n"
-                "• Desktop shell, SQLite metadata store, and rotating logger are active.\n"
-                "• Autonomous detection and AI agent notifications start in Phase 3+."
+                "0 active autonomous alerts.\n\n"
+                f"Workstation Posture ({self._context.settings.phase_label}):\n"
+                f"• SQLite Store: {db_state}\n"
+                f"• Rotating Logger: {snapshot.log_size_kb:.1f} KB\n"
+                f"• AI Orchestration: {snapshot.ai_engine_state}"
             ),
         )
 

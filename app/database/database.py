@@ -18,6 +18,13 @@ from app.core.exceptions import DatabaseError
 from app.database.models.base import Base
 from app.database.models.dataset import DatasetImport, DatasetMetadata
 from app.database.models.metadata import AppMetadata, SystemEventRecord
+from app.database.models.ml import (
+    CrossDatasetEvaluation,
+    FlowPrediction,
+    GeneralizationReportRecord,
+    MLExperiment,
+    TrainedModel,
+)
 from app.database.models.telemetry import (
     FlowFeature,
     NetworkCapture,
@@ -31,9 +38,9 @@ logger = get_logger("database")
 
 
 class DatabaseManager:
-    """Manages local SQLite lifecycle, schema upgrades, and batch telemetry persistence."""
+    """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
-    SCHEMA_VERSION = "2.0.0-phase2"
+    SCHEMA_VERSION = "3.2.0-phase3.5"
     BATCH_SIZE = 500
 
     def __init__(self, database_path: Path) -> None:
@@ -87,7 +94,7 @@ class DatabaseManager:
         workspace_name: str,
         app_version: str,
         *,
-        active_phase: str = "Phase 2 — Telemetry & Datasets",
+        active_phase: str = "Phase 3 — ML Threat Detection",
     ) -> None:
         """Create/upgrade tables, seed catalog metadata, and update runtime metadata."""
         try:
@@ -615,6 +622,406 @@ class DatabaseManager:
             stmt = select(DatasetImport).order_by(DatasetImport.id.desc()).limit(limit)
             return list(session.scalars(stmt).all())
 
+    def get_dataset_import(self, import_id: int) -> DatasetImport | None:
+        """Return a specific DatasetImport record by primary key."""
+        with self.session_scope() as session:
+            return session.get(DatasetImport, import_id)
+
+    # ------------------------------------------------------------------
+    # ML Experiments, Model Registry & Flow Predictions (Phase 3)
+    # ------------------------------------------------------------------
+
+    def create_ml_experiment(
+        self,
+        *,
+        dataset_import_id: int | None,
+        job_id: int | None,
+        model_name: str,
+        model_type: str,
+        algorithm: str,
+        dataset_name: str,
+        dataset_version: str,
+        schema_version: str,
+        random_seed: int,
+        split_strategy: str,
+        preprocessing_config: dict[str, Any],
+        training_config: dict[str, Any],
+    ) -> MLExperiment:
+        """Create and persist a new ML experiment record."""
+        with self.session_scope() as session:
+            exp = MLExperiment(
+                dataset_import_id=dataset_import_id,
+                job_id=job_id,
+                model_name=model_name,
+                model_type=model_type,
+                algorithm=algorithm,
+                dataset_name=dataset_name,
+                dataset_version=dataset_version,
+                schema_version=schema_version,
+                random_seed=random_seed,
+                split_strategy=split_strategy,
+                preprocessing_config_json=json.dumps(preprocessing_config, default=str),
+                training_config_json=json.dumps(training_config, default=str),
+                status="running",
+            )
+            session.add(exp)
+            session.flush()
+            session.refresh(exp)
+            return exp
+
+    def complete_ml_experiment(
+        self,
+        experiment_id: int,
+        *,
+        status: str,
+        train_duration_sec: float | None = None,
+        eval_duration_sec: float | None = None,
+        dataset_rows: int = 0,
+        feature_count: int = 0,
+        class_distribution: dict[str, Any] | None = None,
+        train_metrics: dict[str, Any] | None = None,
+        val_metrics: dict[str, Any] | None = None,
+        test_metrics: dict[str, Any] | None = None,
+        feature_importance: list[dict[str, Any]] | None = None,
+        decision_threshold: float | None = None,
+        leakage_audit: dict[str, Any] | None = None,
+        preprocessing_config: dict[str, Any] | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Finalize an ML experiment with evaluation metrics and leakage audit."""
+        with self.session_scope() as session:
+            exp = session.get(MLExperiment, experiment_id)
+            if exp is None:
+                return
+            exp.status = status
+            exp.train_duration_sec = train_duration_sec
+            exp.eval_duration_sec = eval_duration_sec
+            exp.dataset_rows = dataset_rows
+            exp.feature_count = feature_count
+            if class_distribution is not None:
+                exp.class_distribution_json = json.dumps(class_distribution, default=str)
+            if train_metrics is not None:
+                exp.train_metrics_json = json.dumps(train_metrics, default=str)
+            if val_metrics is not None:
+                exp.val_metrics_json = json.dumps(val_metrics, default=str)
+            if test_metrics is not None:
+                exp.test_metrics_json = json.dumps(test_metrics, default=str)
+            if feature_importance is not None:
+                exp.feature_importance_json = json.dumps(feature_importance, default=str)
+            exp.decision_threshold = decision_threshold
+            if leakage_audit is not None:
+                exp.leakage_audit_json = json.dumps(leakage_audit, default=str)
+            if preprocessing_config is not None:
+                exp.preprocessing_config_json = json.dumps(preprocessing_config, default=str)
+            exp.error_message = error_message
+            exp.completed_at = datetime.now(UTC)
+
+    def register_trained_model(
+        self,
+        *,
+        experiment_id: int,
+        model_name: str,
+        model_type: str,
+        algorithm: str,
+        schema_version: str,
+        artifact_path: str,
+        artifact_sha256: str,
+        metadata_path: str,
+        dataset_name: str,
+        target_classes: list[str],
+        feature_columns: list[str],
+        validation_status: str,
+        summary_metrics: dict[str, Any],
+        set_active: bool = False,
+    ) -> TrainedModel:
+        """Persist a versioned model registry entry, incrementing version automatically."""
+        with self.session_scope() as session:
+            existing_count = int(
+                session.scalar(
+                    select(func.count(TrainedModel.id)).where(
+                        TrainedModel.model_name == model_name
+                    )
+                )
+                or 0
+            )
+            version_label = f"v{existing_count + 1}"
+            if set_active:
+                active_rows = session.scalars(
+                    select(TrainedModel).where(
+                        TrainedModel.model_type == model_type,
+                        TrainedModel.is_active.is_(True),
+                    )
+                ).all()
+                for row in active_rows:
+                    row.is_active = False
+
+            model = TrainedModel(
+                experiment_id=experiment_id,
+                model_name=model_name,
+                model_version=version_label,
+                model_type=model_type,
+                algorithm=algorithm,
+                schema_version=schema_version,
+                artifact_path=artifact_path,
+                artifact_sha256=artifact_sha256,
+                metadata_path=metadata_path,
+                dataset_name=dataset_name,
+                target_classes_json=json.dumps(target_classes),
+                feature_columns_json=json.dumps(feature_columns),
+                validation_status=validation_status,
+                is_active=set_active,
+                summary_metrics_json=json.dumps(summary_metrics, default=str),
+            )
+            session.add(model)
+            session.flush()
+            session.refresh(model)
+            return model
+
+    def list_ml_experiments(self, limit: int = 50) -> list[MLExperiment]:
+        """Return recent ML experiments ordered newest first."""
+        with self.session_scope() as session:
+            stmt = select(MLExperiment).order_by(MLExperiment.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
+    def get_ml_experiment(self, experiment_id: int) -> MLExperiment | None:
+        """Fetch an ML experiment by ID."""
+        with self.session_scope() as session:
+            return session.get(MLExperiment, experiment_id)
+
+    def create_cross_dataset_evaluation(
+        self,
+        *,
+        experiment_name: str,
+        source_experiment_id: int | None,
+        source_model_id: int | None,
+        source_dataset_import_id: int | None,
+        external_dataset_import_id: int | None,
+        model_name: str,
+        model_version: str,
+        source_dataset_name: str,
+        external_dataset_name: str,
+        schema_version: str,
+    ) -> CrossDatasetEvaluation:
+        """Create and persist a CrossDatasetEvaluation audit record."""
+        with self.session_scope() as session:
+            record = CrossDatasetEvaluation(
+                experiment_name=experiment_name,
+                source_experiment_id=source_experiment_id,
+                source_model_id=source_model_id,
+                source_dataset_import_id=source_dataset_import_id,
+                external_dataset_import_id=external_dataset_import_id,
+                model_name=model_name,
+                model_version=model_version,
+                source_dataset_name=source_dataset_name,
+                external_dataset_name=external_dataset_name,
+                schema_version=schema_version,
+                status="running",
+            )
+            session.add(record)
+            session.flush()
+            session.refresh(record)
+            return record
+
+    def complete_cross_dataset_evaluation(
+        self,
+        evaluation_id: int,
+        *,
+        status: str,
+        train_duration_sec: float | None = None,
+        eval_duration_sec: float | None = None,
+        decision_threshold: float | None = None,
+        label_mapping: dict[str, Any] | None = None,
+        in_domain_metrics: dict[str, Any] | None = None,
+        cross_metrics: dict[str, Any] | None = None,
+        performance_delta: dict[str, Any] | None = None,
+        confusion_matrix: dict[str, Any] | None = None,
+        distribution_shift: dict[str, Any] | None = None,
+        leakage_audit: dict[str, Any] | None = None,
+        preprocessing_audit: dict[str, Any] | None = None,
+        limitations: list[str] | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Finalize a CrossDatasetEvaluation record with full audit and metrics."""
+        with self.session_scope() as session:
+            rec = session.get(CrossDatasetEvaluation, evaluation_id)
+            if rec is None:
+                return
+            rec.status = status
+            rec.train_duration_sec = train_duration_sec
+            rec.eval_duration_sec = eval_duration_sec
+            rec.decision_threshold = decision_threshold
+            if label_mapping is not None:
+                rec.label_mapping_json = json.dumps(label_mapping, default=str)
+            if in_domain_metrics is not None:
+                rec.in_domain_metrics_json = json.dumps(in_domain_metrics, default=str)
+            if cross_metrics is not None:
+                rec.cross_metrics_json = json.dumps(cross_metrics, default=str)
+            if performance_delta is not None:
+                rec.performance_delta_json = json.dumps(performance_delta, default=str)
+            if confusion_matrix is not None:
+                rec.confusion_matrix_json = json.dumps(confusion_matrix, default=str)
+            if distribution_shift is not None:
+                rec.distribution_shift_json = json.dumps(distribution_shift, default=str)
+            if leakage_audit is not None:
+                rec.leakage_audit_json = json.dumps(leakage_audit, default=str)
+            if preprocessing_audit is not None:
+                rec.preprocessing_audit_json = json.dumps(preprocessing_audit, default=str)
+            if limitations is not None:
+                rec.limitations_json = json.dumps(limitations, default=str)
+            rec.error_message = error_message
+            rec.completed_at = datetime.now(UTC)
+
+    def list_cross_dataset_evaluations(self, limit: int = 50) -> list[CrossDatasetEvaluation]:
+        """Return cross-dataset generalization audits ordered newest first."""
+        with self.session_scope() as session:
+            stmt = (
+                select(CrossDatasetEvaluation)
+                .order_by(CrossDatasetEvaluation.id.desc())
+                .limit(limit)
+            )
+            return list(session.scalars(stmt).all())
+
+    def get_cross_dataset_evaluation(
+        self, evaluation_id: int
+    ) -> CrossDatasetEvaluation | None:
+        """Fetch a single CrossDatasetEvaluation by primary key."""
+        with self.session_scope() as session:
+            return session.get(CrossDatasetEvaluation, evaluation_id)
+
+    def save_generalization_report(
+        self,
+        *,
+        dataset_a_import_id: int | None,
+        dataset_b_import_id: int | None,
+        title: str,
+        report: dict[str, Any],
+    ) -> GeneralizationReportRecord:
+        """Persist a completed ML generalization investigation report."""
+        with self.session_scope() as session:
+            rec = GeneralizationReportRecord(
+                dataset_a_import_id=dataset_a_import_id,
+                dataset_b_import_id=dataset_b_import_id,
+                title=title,
+                status="completed",
+                report_json=json.dumps(report, default=str),
+            )
+            session.add(rec)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def list_generalization_reports(self, limit: int = 25) -> list[GeneralizationReportRecord]:
+        """Return persisted Phase 3.5 generalization reports newest first."""
+        with self.session_scope() as session:
+            stmt = (
+                select(GeneralizationReportRecord)
+                .order_by(GeneralizationReportRecord.id.desc())
+                .limit(limit)
+            )
+            return list(session.scalars(stmt).all())
+
+    def get_generalization_report(
+        self, report_id: int
+    ) -> GeneralizationReportRecord | None:
+        """Fetch a single GeneralizationReportRecord by primary key."""
+        with self.session_scope() as session:
+            return session.get(GeneralizationReportRecord, report_id)
+
+    def list_trained_models(self, limit: int = 50) -> list[TrainedModel]:
+        """Return registered ML models ordered newest first."""
+        with self.session_scope() as session:
+            stmt = select(TrainedModel).order_by(TrainedModel.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
+    def get_trained_model(self, model_id: int) -> TrainedModel | None:
+        """Fetch a registered model by ID."""
+        with self.session_scope() as session:
+            return session.get(TrainedModel, model_id)
+
+    def update_model_validation_status(
+        self,
+        model_id: int,
+        *,
+        validation_status: str,
+        is_active: bool | None = None,
+    ) -> None:
+        """Update compatibility/validation status and active flag for a registered model."""
+        with self.session_scope() as session:
+            model = session.get(TrainedModel, model_id)
+            if model is None:
+                return
+            model.validation_status = validation_status
+            if is_active is not None:
+                if is_active:
+                    others = session.scalars(
+                        select(TrainedModel).where(
+                            TrainedModel.model_type == model.model_type,
+                            TrainedModel.is_active.is_(True),
+                        )
+                    ).all()
+                    for row in others:
+                        row.is_active = False
+                model.is_active = is_active
+
+    def save_flow_predictions(self, predictions: list[dict[str, Any]]) -> int:
+        """Batch-persist flow predictions linked to NetworkFlow and TrainedModel."""
+        if not predictions:
+            return 0
+        with self.session_scope() as session:
+            models = [
+                FlowPrediction(
+                    flow_id=item["flow_id"],
+                    model_id=item["model_id"],
+                    model_name=item["model_name"],
+                    model_version=item["model_version"],
+                    model_type=item["model_type"],
+                    predicted_class=item["predicted_class"],
+                    anomaly_score=item.get("anomaly_score"),
+                    confidence_or_probability=item.get("confidence_or_probability"),
+                    probabilities_json=(
+                        json.dumps(item["probabilities"])
+                        if item.get("probabilities") is not None
+                        else None
+                    ),
+                    decision_threshold=item.get("decision_threshold"),
+                    schema_compatibility_ok=bool(item.get("schema_compatibility_ok", True)),
+                )
+                for item in predictions
+            ]
+            for idx in range(0, len(models), self.BATCH_SIZE):
+                session.add_all(models[idx : idx + self.BATCH_SIZE])
+            return len(models)
+
+    def get_latest_predictions_by_flow(
+        self, flow_ids: list[int] | None = None
+    ) -> dict[int, FlowPrediction]:
+        """Return the most recent FlowPrediction keyed by flow_id."""
+        with self.session_scope() as session:
+            stmt = select(FlowPrediction).order_by(FlowPrediction.id.desc())
+            if flow_ids is not None:
+                if not flow_ids:
+                    return {}
+                stmt = stmt.where(FlowPrediction.flow_id.in_(flow_ids))
+            rows = session.scalars(stmt).all()
+            latest: dict[int, FlowPrediction] = {}
+            for row in rows:
+                if row.flow_id not in latest:
+                    latest[row.flow_id] = row
+            return latest
+
+    def list_flows_by_ids(
+        self, flow_ids: list[int] | None = None, limit: int = 500
+    ) -> list[NetworkFlow]:
+        """Return NetworkFlow records for inference, filtered by IDs when supplied."""
+        with self.session_scope() as session:
+            stmt = select(NetworkFlow)
+            if flow_ids is not None:
+                if not flow_ids:
+                    return []
+                stmt = stmt.where(NetworkFlow.id.in_(flow_ids))
+            stmt = stmt.order_by(NetworkFlow.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
     def health_check(self) -> bool:
         """Verify local SQLite connectivity."""
         try:
@@ -624,6 +1031,39 @@ class DatabaseManager:
         except SQLAlchemyError as exc:
             logger.error("SQLite health check failed: %s", exc)
             return False
+
+    def recover_interrupted_runs(self) -> dict[str, int]:
+        """Mark leftover 'running' jobs/experiments/evals from crashes as cleanly failed."""
+        now = datetime.now(UTC)
+        reason = "Interrupted by unexpected shutdown prior to completion."
+        counts = {
+            "processing_jobs": 0,
+            "ml_experiments": 0,
+            "cross_dataset_evaluations": 0,
+        }
+        with self.session_scope() as session:
+            for job in session.scalars(
+                select(ProcessingJob).where(ProcessingJob.status == "running")
+            ).all():
+                job.status = "failed"
+                job.error_message = reason
+                job.completed_at = now
+                counts["processing_jobs"] += 1
+            for exp in session.scalars(
+                select(MLExperiment).where(MLExperiment.status == "running")
+            ).all():
+                exp.status = "failed"
+                exp.error_message = reason
+                exp.completed_at = now
+                counts["ml_experiments"] += 1
+            for ev in session.scalars(
+                select(CrossDatasetEvaluation).where(CrossDatasetEvaluation.status == "running")
+            ).all():
+                ev.status = "failed"
+                ev.error_message = reason
+                ev.completed_at = now
+                counts["cross_dataset_evaluations"] += 1
+        return counts
 
     def dispose(self) -> None:
         """Release all pooled database connections."""

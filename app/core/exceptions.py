@@ -31,3 +31,15 @@ class DatasetError(AegisError):
 
 class WorkerCancelledError(AegisError):
     """Raised internally when a background worker job is cancelled by the user."""
+
+
+class MLError(AegisError):
+    """Raised when ML preprocessing, training, evaluation, or inference fails."""
+
+
+class ModelCompatibilityError(MLError):
+    """Raised when a saved model artifact fails checksum or schema compatibility checks."""
+
+
+class DataLeakageError(MLError):
+    """Raised when forbidden target/identifier columns or split leakage are detected."""

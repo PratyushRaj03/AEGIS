@@ -51,8 +51,8 @@ class ModulePlaceholderPage(BasePage):
         banner_layout.addWidget(StatusBadge(module.planned_phase.upper(), "info"))
 
         notice = QLabel(
-            f"{module.title} is an architectural placeholder in Phase 1. "
-            "No live capture, ML scoring, or autonomous execution runs on this screen yet."
+            f"{module.title} is an architectural placeholder scheduled for {module.planned_phase}. "
+            "No live capture, autonomous triage, or AI agent execution runs on this screen yet."
         )
         notice.setObjectName("MutedText")
         notice.setWordWrap(True)
@@ -62,7 +62,7 @@ class ModulePlaceholderPage(BasePage):
         # Overview panel
         overview = SectionPanel(
             f"{module.title} — Module Architecture",
-            badge_text="SCOPE LOCKED · PHASE 1",
+            badge_text=f"SCOPE LOCKED · {module.planned_phase.upper()}",
             badge_variant="planned",
         )
         desc = QLabel(module.description)

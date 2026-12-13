@@ -4,6 +4,61 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 3: Machine Learning Threat Detection
+
+- **Status:** **COMPLETE** (on feature branch `feat/phase3-ml-detection`, awaiting review before merge)
+- **Completion Date:** 2026-12-12
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase3-ml-detection`)
+- **Real CICIDS2017 Pipeline Fix & Validation (2026-12-12):**
+  - Resolved CICFlowMeter negative sentinel (`Flow Duration = -1` -> `Flow Packets/s = -2000000.0`) and zero-duration `inf`/`NaN` validation failure without weakening `StandardFlowFeatures` validators (`app/schemas/flow_schema.py`, `app/ml/feature_pipeline.py`).
+  - Verified full preprocessing audit (`original=191033`, `retained=191033`, `rejected=0`, `zero_duration_flows=122`, `missing bytes_per_sec=28`, `infinite packets_per_sec=122`, `infinite bytes_per_sec=94`, negative sentinels on `duration_sec`/`packets_per_sec`/`bytes_per_sec`/`iat_min`/`iat_max`/`iat_mean`) and trained CPU-friendly `cicids2017_morning_rf v1` (`RandomForestClassifier`, `n_estimators=40`, `max_depth=12`, `group_stratified` split, `cross_split_feature_overlap=0`) with held-out test metrics (`sample_count=37913`, `accuracy=0.9999`, `f1_weighted=0.9999`, `f1_macro=0.9965`, `roc_auc=0.9981`, `pr_auc=0.9894`, `val_threshold=0.425`) and SHA-256 model reload verification.
+- **Cross-Dataset Generalization Audit (`BENIGN -> BENIGN, Bot -> ATTACK, DDoS -> ATTACK`, 2026-12-12):**
+  - **Experiment A (`cross_eval_morning_binary_rf v1`, Morning `191,033` -> Afternoon DDoS `225,745`, threshold `0.425`):** In-domain test accuracy `0.9999`, macro F1 `0.9965` vs cross-dataset accuracy `0.432`, macro F1 `0.3017`, ROC-AUC `0.6054`, `BENIGN` FPR `0.002` (`191 FP`), `ATTACK` FNR `1.0` (`128,027 FN`, `0 TP`).
+  - **Experiment B (`cross_eval_afternoon_binary_rf v1`, Afternoon DDoS `225,745` -> Morning `191,033`, threshold `0.375`):** In-domain test accuracy `0.9999`, macro F1 `0.9999` vs cross-dataset accuracy `0.9895` (skewed by `98.97%` BENIGN majority), macro F1 `0.4974`, ROC-AUC `0.7309`, PR-AUC `0.0395`, `BENIGN` FPR `0.0002` (`47 FP`), `ATTACK` FNR `1.0` (`1,966 FN`, `0 TP`).
+  - Confirms single-attack supervised classifiers do not transfer blindly across unseen attack families (`Bot` vs `DDoS`) under severe prevalence and feature distribution shifts.
+- **Phase 3.5 ML Generalization Investigation & Improvement (2026-12-12):**
+  - Audited CICIDS2017 feature mapping (`docs/ML_GENERALIZATION_REPORT.md`), exposed `src_port`/`dst_port` dominance (`37.0%`/`20.2%` importance), probability distribution collapse (`BENIGN` vs `ATTACK`), and multi-strategy split discrepancies (`time_ordered` Morning attack recall `0.0000`).
+  - Evaluated port-agnostic feature selection (`port_agnostic_22`), train-only `RobustScaler`, regularized `RandomForest`/`ExtraTrees`/`HistGradientBoosting`, and `BENIGN`-only `IsolationForest`; persisted report `#1` in SQLite `ml_generalization_reports` (`3.2.0-phase3.5`) and `Generalization Analysis` UI tab (`44 passed`, `ruff check .` clean).
+- **Phase 3 Pre-Merge Security, Reliability & Release Audit (2026-12-13):**
+  - Hardened `ModelRegistry.load_and_validate()` (`require_sha256=True` + `allowed_dir` containment before `joblib.load()`), dataset path confinement (`ensure_within_directory`), Pandas 3.1 CSV formula neutralization (`_neutralize_csv_formulas`), startup `recover_interrupted_runs()` recovery, and UI phase copy consistency; published [SECURITY.md](SECURITY.md) (`49 passed`, `ruff check .` clean).
+
+### Deliverables Completed
+- CPU-friendly ML stack (`scikit-learn==1.10.0`, `joblib==1.6.0`, `scipy==1.18.1`) pinned in `requirements.txt`
+- SQLite schema `3.0.0-phase3` (`MLExperiment`, `TrainedModel`, `FlowPrediction`) and `data/models/` + `data/experiments/` paths
+- Schema-aligned `aegis.flow.v1` feature pipeline with forbidden-column guards and train-only `ColumnTransformer`
+- `LeakageSafeSplitter` (deduplication before split, group-aware/time-ordered/stratified split, cross-split hash audit)
+- Supervised models (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`) + `IsolationForest` anomaly detection
+- Separate Train/Val/Test evaluation reports, confusion matrices, ROC/PR-AUC, validation-only threshold tuning, and feature importance
+- SHA-256 + schema-validated `.joblib` `ModelRegistry`
+- `MLService`, `MLTrainingWorker`, `MLInferenceWorker`, `ModelLaboratoryPage`, and `NetworkMonitorPage` flow evaluation integration
+
+### Verification & Tests Executed
+- `.\.venv\Scripts\ruff.exe check .` → **All checks passed!** (0 errors)
+- `.\.venv\Scripts\pytest.exe` → **49 passed** (22 Phase 1–2 tests + 27 ML/Cross-Dataset/Generalization/Security/Migration/UI tests)
+- Real CICIDS2017 Cross-Dataset & Phase 3.5 Audits (`data/aegis.db` `cross_dataset_evaluations` #1–#2 & `ml_generalization_reports` #1) + Real Startup Recovery Check: verified end-to-end metrics, confusion matrices, SQLite schema upgrades (`3.2.0-phase3.5`), and `ModelLaboratoryPage` UI rendering.
+
+### Phase 3 Commit History (Branch `feat/phase3-ml-detection`)
+| Hash | Commit Title |
+| :--- | :--- |
+| `4384354` | `chore: install scikit-learn and joblib for Phase 3 ML pipelines` |
+| `8b24768` | `feat(db): extend SQLite schema for ML experiments, model registry, and predictions` |
+| `e508d89` | `feat(ml): add network flow preprocessing pipeline and leakage-safe splitting` |
+| `d8bfeb7` | `feat(ml): implement supervised classification, anomaly detection, evaluation, and registry` |
+| `ef0bc26` | `feat(ml): add MLService, QThread ML workers, and ApplicationContext wiring` |
+| `b045dcc` | `feat(ui): implement Model Laboratory workstation and Network Monitor ML inference` |
+| `d2d413a` | `test(ml): add Phase 3 ML pipeline, worker, and Model Laboratory UI tests` |
+| `4f978d5` | `fix(ui): expand EmptyState description height and update Phase 3 UI previews` |
+| `bef632b` | `fix(ml): sanitize CICIDS2017 negative sentinels and add preprocessing audit` |
+| `69542b0` | `docs: document CICIDS2017 preprocessing fix and real dataset verification` |
+
+*(Final Phase 3 cross-dataset audit commit appended immediately after this log entry; see `git log`.)*
+
+### Deferred to Future Phases (Strict Scope Control)
+- **Phase 4:** `Investigation Lab` correlation and `Threat Intelligence` IOC lookups.
+- **Phase 5:** `LangGraph`, `Ollama` local LLM integration, `FastAPI` AI bridge, and automated `Incident Reports`.
+
+---
+
 ## Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
 
 - **Status:** **COMPLETE & MERGED TO `main`**

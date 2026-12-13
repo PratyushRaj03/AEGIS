@@ -68,7 +68,30 @@ AEGIS is a layered, local-first native desktop cybersecurity workstation designe
 
 ---
 
-## 4. Future AI & ML Architecture (Phases 3–5 — Unstarted)
-- **Phase 3 (ML Detection — Unstarted):** `PyTorch` and `Scikit-learn` inference pipelines will consume `StandardFlowFeatures` from `flow_features` and `processed_datasets/`, surfacing calibrated anomaly scores in `Threat Detection` and `Model Laboratory`.
-- **Phases 4–5 (Correlation & Multi-Agent AI — Unstarted):** `Investigation Lab` will correlate flows and logs; a local `FastAPI` bridge will connect `LangGraph` + `Ollama` agents to SQLite evidence stores for auditable autonomous investigation and reporting.
-- **Release Baseline Note:** All Phase 2 subsystems above were merged into `main` via `--no-ff` commit `82897c7` on 2026-12-11 after passing security audit, Ruff, and 22 Pytest checks; `load_csv_dataframe()` remains in-memory after chunked reads for full-table duplicate/correlation analysis.
+## 4. Phase 3 Machine Learning Architecture (`app/ml/`, `app/services/ml_service.py`, `app/workers/ml_workers.py`)
+
+### Feature Schema & Preprocessing (`app/ml/feature_pipeline.py`)
+- Models strictly consume the **24 canonical attributes** of `aegis.flow.v1` (`protocol` categorical + 23 numeric flow duration, directional packet/byte, packet-size, IAT, and TCP-flag features).
+- Non-negative sanitization in `app/schemas/flow_schema.py` converts invalid negative sentinels (such as CICFlowMeter `Flow Duration = -1` / `Flow Packets/s = -2000000.0`), `+/-inf`, and undefined rates on zero-duration flows into `None` (`NaN`) before Pydantic validation, preserving genuine zeros while keeping `StandardFlowFeatures` (`ge=0`) strict.
+- `prepare_dataset_frame()` runs `_audit_raw_feature_quality()` and per-row mapping/label validation, emitting a `preprocessing_audit` (raw/retained/rejected counts, rejection reasons, per-feature missing/infinite/invalid counts, zero-duration count, valid label count, class distribution) stored in `ml_experiments.preprocessing_config_json`.
+- `assert_no_forbidden_features()` rejects target labels (`Label`, `attack_cat`, `aegis_normalized_label`), IP addresses (`src_ip`, `dst_ip`), IDs, timestamps, or file metadata from entering `X`.
+- `build_sklearn_preprocessor()` uses `SimpleImputer(strategy="median", keep_empty_features=True)` (plus optional `StandardScaler`) for numeric features and `OneHotEncoder(handle_unknown="ignore")` for `protocol`, **fitted exclusively on `X_train`**.
+
+### Data Leakage Prevention & Splitting (`app/ml/splitting.py`)
+- `LeakageSafeSplitter` inspects conflicting labels, removes exact duplicate feature vectors before splitting (`deduplicate_before_split=True`), supports `group_stratified` (`StratifiedGroupKFold` on endpoint pairs), `time_ordered`, and `stratified` splits, and writes a `LeakageAuditReport` verifying `0` cross-split feature-hash overlap.
+
+### Training, Evaluation & Model Registry (`app/ml/trainer.py`, `evaluator.py`, `registry.py`)
+- **Supervised Threat Classification:** `RandomForestClassifier`, `ExtraTreesClassifier`, `HistGradientBoostingClassifier` (supporting `class_weight="balanced"`). Binary decision thresholds are tuned on **Validation** probabilities only; final **Test** splits remain untouched until final evaluation.
+- **Anomaly Detection:** `IsolationForest` fitted on benign training flows when available (or full `X_train`), producing continuous anomaly scores (`-decision_function`) explicitly distinguished from attack probabilities.
+- **Artifact Storage & Versioning:** Versioned `.joblib` bundles + `.meta.json` sidecars stored in `data/models/` (gitignored), enforced inside `models_dir` and validated via mandatory SHA-256 checksum + `FLOW_SCHEMA_VERSION == "aegis.flow.v1"` (`ModelRegistry`) before deserialization.
+- **Database Tracking & Recovery:** `ml_experiments`, `trained_models`, `flow_predictions`, `cross_dataset_evaluations`, and `ml_generalization_reports` in SQLite (`3.2.0-phase3.5`) link every model run, prediction, and external capture audit cleanly, while `recover_interrupted_runs()` resets crashed `"running"` jobs on startup.
+- **Cross-Dataset Generalization (`app/ml/cross_dataset.py` & `generalization.py`):** Evaluates frozen source-trained models and port-agnostic/scaled candidates on unseen external captures using `bundle.preprocessor.transform()` only and preserved validation thresholds, computing `BENIGN` FPR, `ATTACK` FNR, `ks_2samp` distribution shifts, and exact cross-capture overlap checks. (See [SECURITY.md](SECURITY.md) for trust boundaries.)
+
+### Hardware & Reproducibility Notes
+- Configured for CPU-only workstations (`n_jobs=1`, deterministic `random_seed` propagated to splits, estimators, and permutation importance).
+
+---
+
+## 5. Future AI Architecture (Phases 4–5 — Unstarted)
+- **Phase 4 (Correlation & Threat Intel — Unstarted):** `Investigation Lab` and `Threat Intelligence` IOC enrichment.
+- **Phase 5 (Multi-Agent AI — Unstarted):** Local `FastAPI` bridge connecting `LangGraph` + `Ollama` agents to SQLite evidence stores for auditable autonomous investigation and reporting.

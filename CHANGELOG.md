@@ -2,6 +2,62 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.3.6] - 2026-12-13 — Phase 3 Pre-Merge Security, Reliability & Release Audit
+
+### Security & Reliability Hardening
+- **Mandatory Artifact Integrity & Directory Containment (`app/ml/registry.py`, `app/core/paths.py`, `app/services/ml_service.py`, `app/services/dataset_service.py`):**
+  - Enforced `expected_sha256` verification (`require_sha256=True`) and `allowed_dir` containment (`data/models/`) in `ModelRegistry.load_and_validate()` **before** `joblib.load()` deserialization, preventing unverified pickle execution or path escapes.
+  - Added `sanitize_filename_stem()` and `ensure_within_directory()` for raw/processed dataset copies and stored CSV path resolution.
+- **CSV Formula Injection Neutralization (`app/datasets/normalizer.py`):** Added `_neutralize_csv_formulas()` across `object` and Pandas 3.1 `StringDtype` columns when exporting normalized CSVs, prefixing non-numeric cells starting with `=`, `+`, `@`, `\t`, `\r`, or non-numeric `-` with `'`.
+- **Crash-Safe Startup Recovery (`app/database/database.py`, `app/core/application.py`):** Added `DatabaseManager.recover_interrupted_runs()` inside `bootstrap_application()` to transition orphaned `"running"` `processing_jobs`, `ml_experiments`, and `cross_dataset_evaluations` rows cleanly to `"failed"` on restart.
+- **UI Posture Alignment (`app/ui/main_window.py`, `module_placeholder.py`, `settings_page.py`, `command_center.py`, `system_status.py`):** Removed stale `"Phase 1"` status copy across notifications, placeholders, settings, and command center views, aligning `threat_detection` accurately with Phase 4.
+- **Documentation & Tests (`docs/SECURITY.md`, `tests/test_security_reliability.py`):** Authored security architecture reference and added 5 regression tests covering unverified/out-of-dir/tampered `.joblib` rejection, formula neutralization, missing/corrupted CSV errors, Phase 1 -> `3.2.0-phase3.5` SQLite migration + crash recovery, and responsive 10-page UI rendering (`49` tests passing).
+
+## [0.3.5] - 2026-12-12 — Phase 3.5: ML Generalization Investigation & Improvement
+
+### Added
+- **Port-Agnostic Feature Selection & Robust Scaling (`app/ml/feature_pipeline.py`, `app/ml/trainer.py`):** Added `PORT_AGNOSTIC_NUMERIC_FEATURES` / `PORT_AGNOSTIC_FEATURE_COLUMNS` (22 features excluding dataset-shortcut `src_port`/`dst_port`), `feature_set` (`all_24` vs `port_agnostic_22`), `scaler_type` (`none`, `standard`, `robust` via train-only `RobustScaler`), and regularization (`min_samples_leaf`, `l2_regularization`) in `TrainingConfig`.
+- **Timestamp-Aware Chronological Splitting (`app/ml/splitting.py`, `app/ml/trainer.py`):** Updated `LeakageSafeSplitter.split()` to accept capture `Timestamp` series cleanly (outside `X`) and sort chronologically when `strategy="time_ordered"`.
+- **Reproducible Generalization & Split Audit Engine (`app/ml/generalization.py`, `app/database/models/ml.py`, `app/database/database.py`, `app/services/ml_service.py`, `app/workers/ml_workers.py`):** Added `run_split_strategy_audit()`, `inspect_probability_and_feature_dominance()`, `run_generalization_benchmark_suite()`, `GeneralizationReportRecord` (`SCHEMA_VERSION = "3.2.0-phase3.5"`), and `GeneralizationAuditWorker`.
+- **Model Laboratory Generalization Analysis Tab & Report (`app/ui/pages/model_laboratory_page.py`, `docs/ML_GENERALIZATION_REPORT.md`):** Added 6th tab (`Generalization Analysis`) comparing baseline vs updated candidates, split strategies, port-shortcut dominance & KS shifts, probability quantiles, and transparent empirical findings on CICIDS2017 Morning & Afternoon DDoS.
+- **Tests (`tests/test_generalization.py`, `tests/test_ml_ui.py`):** Added 5 unit and UI tests verifying port-agnostic selection + `RobustScaler`, chronological sorting, split audits, dominance diagnostics, benchmark execution, and Qt UI integration (44 total passing tests).
+
+## [0.3.2] - 2026-12-12 — Phase 3 Cross-Dataset Generalization Audit
+
+### Added
+- **Leakage-Free Cross-Dataset Evaluation Engine (`app/ml/cross_dataset.py`):** Implemented opt-in binary attack label mapping (`BENIGN -> BENIGN`, `Bot -> ATTACK`, `DDoS -> ATTACK`) without changing default multiclass/attack label preservation (`normalize_target_label`), frozen `preprocessor.transform()` scoring, preserved validation-tuned thresholds, `BENIGN` false positive rate & `ATTACK` false negative rate reporting, `scipy.stats.ks_2samp` + standardized mean-shift distribution analysis, cross-dataset feature-hash/endpoint overlap auditing, and explicit transfer limitations.
+- **SQLite Persistence & Service/Worker Integration (`app/database/models/ml.py`, `app/database/database.py`, `app/services/ml_service.py`, `app/workers/ml_workers.py`):** Upgraded database schema (`SCHEMA_VERSION = "3.1.0-phase3"`) with `CrossDatasetEvaluation` (`cross_dataset_evaluations` table), `evaluate_model_across_datasets()`, `run_binary_cross_dataset_experiment()`, and background `CrossDatasetEvaluationWorker`.
+- **Model Laboratory Cross-Dataset Audit Tab (`app/ui/pages/model_laboratory_page.py`):** Added 5th tab (`Cross-Dataset Audit`) displaying In-Domain vs Cross-Dataset comparison metrics, external confusion matrix, per-class breakdown, top feature distribution shifts, zero-leakage & preprocessing audits, and transfer limitations without overwriting existing models.
+- **Tests (`tests/test_cross_dataset.py`, `tests/test_ml_ui.py`):** Added 6 new unit and UI tests verifying binary mapping, strict unsupported-class/schema/model validation, bidirectional generalization tests, frozen preprocessors, threshold preservation, missing-feature auditing, and background QThread execution (39 total tests passing).
+
+### Fixed
+- **Tracked ML ORM Models (`.gitignore`, `app/database/models/__init__.py`):** Anchored `/dataset/`, `/models/`, and `/experiments/` in `.gitignore` so `app/database/models/ml.py` is tracked in Git rather than ignored as a runtime `models/` folder.
+
+## [0.3.1] - 2026-12-12 — Phase 3 Fix: CICIDS2017 Negative Sentinel Handling & Preprocessing Audit
+
+### Fixed
+- **CICIDS2017 Negative Sentinel & Undefined Rate Validation Error (`app/schemas/flow_schema.py`):** Replaced `_safe_float()`/`_safe_int()` in `StandardFlowFeatures` mapping with `classify_numeric_value()`, `_safe_non_negative_float()`, `_safe_non_negative_int()`, and `_safe_port()` so CICFlowMeter negative sentinels (`Flow Duration = -1`, `Flow Packets/s = -2000000.0`, `Flow Bytes/s = -12000000.0`, negative `Flow IAT`) and undefined rates on zero-duration flows map to `None` (`NaN`) without weakening `StandardFlowFeatures` (`ge=0`/`ge=0.0`) validators and without imputing outside `X_train`.
+- **Protocol `0` Mapping (`app/schemas/flow_schema.py`):** Added `_PROTOCOL_MAP` entries `"0": "PROTO_0"` and `"58": "ICMPv6"` observed in CICIDS2017 CSVs.
+- **Minority-Class Guard in `StratifiedGroupKFold` (`app/ml/splitting.py`):** Verified `train`, `val`, and `test` splits each contain all target classes before accepting `group_stratified`, falling back to `stratified` cleanly when minority endpoint cardinality is too small.
+
+### Added
+- **Structured Preprocessing Audit (`app/ml/feature_pipeline.py`, `app/database/database.py`, `app/services/ml_service.py`, `app/ui/pages/model_laboratory_page.py`):** Added per-feature counts of missing, `+/-inf`, negative sentinel, and invalid values, row rejection tracking with sample reasons, zero-duration flow counts, class distribution, valid label count, and canonical 24-feature `aegis.flow.v1` schema verification persisted in `MLExperiment.preprocessing_config_json` and rendered in the Model Laboratory Evaluation view.
+- **Git Hygiene (`.gitignore`):** Ignored local `dataset/` directory containing downloaded raw archives.
+- **Regression Tests & Real CICIDS2017 Verification (`tests/test_ml_pipeline.py`):** Added 2 regression tests covering normal `BENIGN`, `DDoS`, zero-duration `inf`, `NaN` rates, `-2000000.0` sentinels, missing features, and invalid labels (33 tests total), and validated end-to-end training/save/reload on `Friday-WorkingHours-Morning.pcap_ISCX.csv` (191,033 rows).
+
+## [0.3.0] - 2026-12-12 — Phase 3: Machine Learning Threat Detection & Model Laboratory
+
+### Added
+- Installed `scikit-learn==1.10.0`, `joblib==1.6.0`, `scipy==1.18.1`, `narwhals==2.31.0`, `threadpoolctl==3.8.0`, and `cloudpickle==3.1.3`; updated `requirements.txt` and `.gitignore`.
+- Extended `AppPaths` (`models_dir`, `experiments_dir`), domain exceptions (`MLError`, `ModelCompatibilityError`, `DataLeakageError`), and SQLite schema (`SCHEMA_VERSION = "3.0.0-phase3"`) with `MLExperiment`, `TrainedModel`, and `FlowPrediction`.
+- Implemented `app/ml/feature_pipeline.py` aligning all ML features strictly to the 24 canonical fields of `aegis.flow.v1` (`StandardFlowFeatures`), rejecting target labels/IPs/identifiers (`assert_no_forbidden_features`), and fitting `ColumnTransformer` strictly on training splits.
+- Implemented `app/ml/splitting.py` (`LeakageSafeSplitter`) with pre-split feature deduplication, group-aware/time-ordered/stratified splitting, and `LeakageAuditReport` cross-split overlap auditing.
+- Implemented `app/ml/trainer.py` supporting `RandomForestClassifier`, `ExtraTreesClassifier`, `HistGradientBoostingClassifier`, and `IsolationForest` anomaly detection.
+- Implemented `app/ml/evaluator.py` reporting train/validation/test accuracy, weighted precision/recall/F1, macro F1, per-class report, confusion matrix, ROC-AUC, PR-AUC, validation-only binary threshold tuning, feature importance, and non-probabilistic anomaly score summaries.
+- Implemented `app/ml/registry.py` (`ModelRegistry`) saving versioned `.joblib` bundles + `.meta.json` manifests with SHA-256 integrity checks and `aegis.flow.v1` schema enforcement.
+- Implemented `MLService`, `MLTrainingWorker`, `MLInferenceWorker`, `ModelLaboratoryPage` (Overview, Training Workspace, Evaluation Workspace, Model Registry), and `NetworkMonitorPage` ML Flow Evaluation integration.
+- Added 9 ML unit tests (`tests/test_ml_pipeline.py`) and 2 ML UI/worker tests (`tests/test_ml_ui.py`), bringing total passing tests to 31.
+
 ## [0.2.0] - 2026-12-11 — Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
 
 ### Merged

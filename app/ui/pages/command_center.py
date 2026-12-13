@@ -35,7 +35,7 @@ _PIPELINE_READINESS: tuple[tuple[str, str, str, str], ...] = (
     ("Rotating Logger", "Phase 1", "ACTIVE", "Redacted structured logs at logs/aegis.log"),
     ("Network Flow Pipeline (Scapy)", "Phase 2", "ACTIVE", "Streaming PCAP & bidirectional flows"),
     ("CSV Dataset Engine (Pandas)", "Phase 2", "ACTIVE", "CICIDS2017 / UNSW-NB15 inspection"),
-    ("ML Anomaly Models (PyTorch/Sklearn)", "Phase 3", "PLANNED", "Offline scoring & registry"),
+    ("ML Threat Models (Scikit-learn)", "Phase 3", "ACTIVE", "Classifiers & Isolation Forest"),
     ("Autonomous Agents (LangGraph/Ollama)", "Phase 5", "PLANNED", "Multi-agent local LLM loop"),
 )
 
@@ -77,7 +77,7 @@ class CommandCenterPage(BasePage):
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(10)
 
-        layout.addWidget(StatusBadge("PHASE 2 TELEMETRY", "info"))
+        layout.addWidget(StatusBadge("PHASE 3 ML DETECTION", "info"))
 
         self._runtime_summary = QLabel("Initializing workstation telemetry...")
         self._runtime_summary.setObjectName("MonoText")
@@ -214,9 +214,9 @@ class CommandCenterPage(BasePage):
         incident_empty = EmptyStateWidget(
             "No Security Incidents Recorded",
             (
-                "AEGIS does not fabricate synthetic security alerts in Phase 1. Verified "
+                "AEGIS never fabricates synthetic security alerts. Verified "
                 "incident narratives and AI-generated executive reports will appear here once "
-                "detection and reporting engines are active."
+                "autonomous triage and reporting engines are active."
             ),
             badge_text="NO LIVE EVENTS",
             badge_variant="planned",

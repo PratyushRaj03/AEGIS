@@ -4,6 +4,53 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-12 — Phase 3: Machine Learning Threat Detection
+
+### Features Implemented
+1. **ML Database & Registry Extensions (`app/database/models/ml.py`, `database.py`, `paths.py`)**
+   - Upgraded `DatabaseManager` to `SCHEMA_VERSION = "3.0.0-phase3"` with `MLExperiment`, `TrainedModel`, and `FlowPrediction` ORM tables, automatic per-model versioning (`v1`, `v2`, ...), active model toggling, and batch flow prediction persistence.
+   - Added `data/models/` and `data/experiments/` to `AppPaths` and ignored model binaries in `.gitignore`.
+
+2. **Schema-Aligned Preprocessing & Leakage Prevention (`app/ml/feature_pipeline.py`, `splitting.py`)**
+   - Built `prepare_dataset_frame()` mapping `CICIDS2017`, `UNSW-NB15`, and generic CSVs into the 24 canonical `aegis.flow.v1` features while excluding labels, IPs, and file/row identifiers.
+   - Built `LeakageSafeSplitter` enforcing pre-split feature deduplication, group-aware / time-ordered / stratified splitting, and cross-split feature-hash overlap auditing (`LeakageAuditReport`).
+   - Built `build_sklearn_preprocessor()` fitting `SimpleImputer` / `OneHotEncoder` / optional `StandardScaler` exclusively on `X_train`.
+
+3. **Supervised Classifiers, Anomaly Detection, Evaluation & Registry (`app/ml/trainer.py`, `evaluator.py`, `registry.py`)**
+   - Implemented `RandomForestClassifier`, `ExtraTreesClassifier`, `HistGradientBoostingClassifier`, and `IsolationForest`.
+   - Built `ModelEvaluator` computing separate Train/Val/Test metrics, confusion matrices, ROC/PR-AUC, validation-only binary threshold tuning, and feature importances, while strictly separating anomaly scores from attack probabilities.
+   - Built `ModelRegistry` persisting `.joblib` artifacts + `.meta.json` manifests with SHA-256 verification.
+
+4. **Background Workers, Model Laboratory & Network Monitor Integration (`app/services/ml_service.py`, `app/workers/ml_workers.py`, `app/ui/pages/model_laboratory_page.py`, `network_monitor_page.py`)**
+   - Built `MLService` and `QThread` workers (`MLTrainingWorker`, `MLInferenceWorker`).
+   - Built 4-tab `ModelLaboratoryPage` (`Model Overview`, `Training Workspace`, `Evaluation Workspace`, `Model Registry`) and wired `Evaluate Flows (ML)` into `NetworkMonitorPage`.
+
+5. **Cross-Dataset Generalization & Distribution-Shift Audit (`app/ml/cross_dataset.py`, `app/database/models/ml.py`, `model_laboratory_page.py`)**
+   - Added opt-in binary transfer mapping (`BENIGN -> BENIGN`, `Bot -> ATTACK`, `DDoS -> ATTACK`) in `feature_pipeline.py` while keeping `preserve` mode untouched for standard training.
+   - Added `CrossDatasetEvaluation` SQLite persistence (`SCHEMA_VERSION = "3.1.0-phase3"`), `CrossDatasetEvaluationWorker`, and a `Cross-Dataset Audit` tab comparing in-domain held-out test metrics against unseen external captures with zero external refitting or threshold re-tuning.
+   - Ran full cross-capture audit on CICIDS2017 Friday Morning (`191,033` rows) and Friday Afternoon DDoS (`225,745` rows), exposing strong distribution shifts (`+55.68%` attack prevalence shift, TCP `49.83%` -> `85.41%`, `KS > 0.40`) and `0.0` unseen-attack recall across disjoint attack families despite `0.9999` in-domain accuracy.
+
+6. **Phase 3.5 Generalization Root-Cause Investigation & Benchmarking (`app/ml/generalization.py`, `splitting.py`, `trainer.py`, `model_laboratory_page.py`, `docs/ML_GENERALIZATION_REPORT.md`)**
+   - Diagnosed `src_port`/`dst_port` shortcut dominance (`37.02%` Morning RF, `20.20%` Afternoon RF), probability ceiling mismatch (`max=0.2209` / `0.1187`), and stratified endpoint-pair leakage (`7,919` / `3,088` overlapping groups) + chronological Morning `0.0000` recall.
+   - Added `port_agnostic_22` feature selection, train-only `RobustScaler`, timestamp-sorted `time_ordered` splitting, multi-strategy validation audits, and `Generalization Analysis` UI tab without mutating existing models.
+   - Documented honest empirical results showing improved external ROC-AUC (`0.6054 -> 0.7563`/`0.7603` Dir A; `0.7309 -> 0.8237` Dir B) and modest recall gains (`0.0456` ExtraTrees / `0.1833` IsolationForest Dir A; `0.0178` ExtraTrees / `0.0224` IsolationForest Dir B) while confirming single-attack models still cannot substitute for multi-attack training corpora.
+
+### Modifications & Bug Fixes (2026-12-12 — CICIDS2017 Sentinel Fix & Preprocessing Audit)
+- **CICFlowMeter `-2000000.0` `packets_per_sec` Validation Error (`app/schemas/flow_schema.py`, `app/ml/feature_pipeline.py`):**
+  - *Root Cause:* Real `Friday-WorkingHours-Morning.pcap_ISCX.csv` (191,033 rows) contained 9 negative-duration CICFlowMeter flows (`Flow Duration = -1` µs or `-12` µs), producing negative rate sentinels (`Flow Packets/s = -2000000.0` x8 and `-166666.6667` x1; `Flow Bytes/s = -12000000.0` x7 and `-1000000.0` x1), plus 122 zero-duration flows (`inf`/`NaN` rates) and 225 negative `Flow IAT Min` entries. `_safe_float()` passed finite negative values directly into `StandardFlowFeatures(ge=0.0)`, failing Pydantic validation.
+  - *Fix:* Enforced non-negative sanitization (`_safe_non_negative_float`, `_safe_non_negative_int`, `_safe_port`) and explicit `None` (`NaN`) mapping for negative sentinels and undefined zero-duration rates (`duration_sec <= 0.0`) while keeping `StandardFlowFeatures` (`ge=0`) intact so missing/undefined values are imputed exclusively on `X_train`.
+  - *Audit & UI:* Added `preprocessing_audit` reporting (`original_rows`, `rows_retained`, `rows_rejected`, per-feature missing/infinite/invalid counts, `zero_duration_flows`, `valid_label_count`, `class_distribution`, `final_feature_count=24`, `schema_version=aegis.flow.v1`), surfaced in `ModelLaboratoryPage`, and verified real training (`cicids2017_morning_rf v1`) + SHA-256 reload on `Friday-WorkingHours-Morning.pcap_ISCX.csv`.
+- **Sequential QThread Shutdown Synchronization (`app/workers/ingestion_workers.py`, `tests/test_ml_ui.py`, `tests/test_network_ui.py`):**
+  - *Issue:* Running `test_ml_training_worker_cancellation` followed by `test_network_monitor_ui_pcap_and_csv_import_workflow` triggered a Qt `Fatal Python error: Aborted` because `loop.exec()` exited on `worker.finished` before `QThread` finished unwinding in C++.
+  - *Fix:* Synchronized cancellation tests on `thread.finished` and added `QCoreApplication.processEvents()` inside `WorkerCoordinator.shutdown()`. Verified all 31 tests pass cleanly in sequence.
+- **Phase 3 Pre-Merge Security, Reliability & UI Audit (`app/ml/registry.py`, `app/core/paths.py`, `app/datasets/normalizer.py`, `app/database/database.py`, `app/core/application.py`):**
+  - Enforced `require_sha256=True` + `allowed_dir` (`data/models/`) before `joblib.load()`, added `ensure_within_directory()` / `sanitize_filename_stem()`, neutralized spreadsheet formula prefixes across Pandas 3.1 `StringDtype`/`object` CSV exports, added startup `recover_interrupted_runs()` crash recovery, aligned stale `"Phase 1"` UI copy, and added 5 security/reliability regression tests (`49` total passing).
+- **EmptyState Multi-Line Height (`app/ui/components/empty_state.py`):**
+  - *Issue:* 4-line empty-state descriptions inside `ModelLaboratoryPage` clipped slightly at the bottom line.
+  - *Fix:* Raised `desc_lbl.setMinimumHeight(68)`.
+
+---
+
 ## 2026-12-11 — Phase 2: Telemetry Foundation, Dataset Acquisition & Network Traffic Analysis
 
 ### Features Implemented

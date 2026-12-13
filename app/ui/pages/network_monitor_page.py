@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from app.config.logging_config import get_logger
 from app.services.dataset_service import DatasetService
+from app.services.ml_service import MLService
 from app.services.system_status import SystemStatusSnapshot
 from app.services.telemetry_service import TelemetryService
 from app.ui.components.empty_state import EmptyStateWidget
@@ -47,6 +48,7 @@ from app.workers.ingestion_workers import (
     PcapImportWorker,
     WorkerCoordinator,
 )
+from app.workers.ml_workers import MLInferenceWorker
 
 logger = get_logger("ui.network_monitor")
 
@@ -72,12 +74,15 @@ class NetworkMonitorPage(BasePage):
         telemetry_service: TelemetryService,
         dataset_service: DatasetService,
         worker_coordinator: WorkerCoordinator,
+        ml_service: MLService | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._telemetry = telemetry_service
         self._datasets = dataset_service
         self._workers = worker_coordinator
+        self._ml = ml_service
+        self._ml_model_ids: list[int] = []
         self._active_worker = None
         self._metric_cards: dict[str, MetricCard] = {}
 
@@ -297,11 +302,21 @@ class NetworkMonitorPage(BasePage):
         self._flow_proto_combo.currentTextChanged.connect(self.refresh_flow_table)
         filter_row.addWidget(self._flow_proto_combo)
 
+        self._ml_model_combo = QComboBox()
+        self._ml_model_combo.setMinimumWidth(190)
+        filter_row.addWidget(self._ml_model_combo)
+
+        self._eval_flows_btn = QPushButton("Evaluate Flows (ML)")
+        self._eval_flows_btn.setObjectName("ActionButton")
+        self._eval_flows_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._eval_flows_btn.clicked.connect(self._on_evaluate_flows_clicked)
+        filter_row.addWidget(self._eval_flows_btn)
+
         layout.addLayout(filter_row)
 
         splitter = QSplitter(Qt.Orientation.Vertical)
 
-        self._flow_table = QTableWidget(0, 8)
+        self._flow_table = QTableWidget(0, 10)
         self._flow_table.setHorizontalHeaderLabels(
             [
                 "ID",
@@ -312,6 +327,8 @@ class NetworkMonitorPage(BasePage):
                 "Packets",
                 "Bytes",
                 "First Seen (UTC)",
+                "Predicted Class",
+                "Score / Confidence",
             ]
         )
         self._flow_table.verticalHeader().setVisible(False)
@@ -324,11 +341,8 @@ class NetworkMonitorPage(BasePage):
         f_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         f_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         f_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        f_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        f_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        f_hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
-        f_hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.ResizeToContents)
-        f_hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
+        for col in (3, 4, 5, 6, 7, 8, 9):
+            f_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         splitter.addWidget(self._flow_table)
 
         detail_panel = SectionPanel(
@@ -495,6 +509,38 @@ class NetworkMonitorPage(BasePage):
         )
         self._wire_and_start_worker(worker)
 
+    def _on_evaluate_flows_clicked(self) -> None:
+        if self._ml is None:
+            return
+        idx = self._ml_model_combo.currentIndex()
+        if idx < 0 or idx >= len(self._ml_model_ids):
+            self._error_banner.setText(
+                "No validated trained model selected. "
+                "Train or validate a model in Model Laboratory."
+            )
+            self._error_banner.setVisible(True)
+            return
+        model_id = self._ml_model_ids[idx]
+        selected_rows = self._flow_table.selectionModel().selectedRows()
+        flow_ids: list[int] | None = None
+        if selected_rows:
+            flow_ids = [
+                int(self._flow_table.item(r.row(), 0).text())
+                for r in selected_rows
+                if self._flow_table.item(r.row(), 0) is not None
+            ]
+        self.start_flow_evaluation(model_id, flow_ids=flow_ids)
+
+    def start_flow_evaluation(
+        self, model_id: int, *, flow_ids: list[int] | None = None
+    ) -> None:
+        """Run compatible ML inference on captured flows via background QThread worker."""
+        if self._ml is None:
+            return
+        self._begin_job_ui("Running ML flow evaluation...")
+        worker = MLInferenceWorker(self._ml, model_id, flow_ids=flow_ids)
+        self._wire_and_start_worker(worker)
+
     def _wire_and_start_worker(self, worker) -> None:
         self._active_worker = worker
         worker.progress_changed.connect(self._on_worker_progress)
@@ -534,6 +580,11 @@ class NetworkMonitorPage(BasePage):
                 f"Imported {summary['file_name']}: {summary['packets_total']:,} packets, "
                 f"{summary['flows_extracted']:,} flows extracted."
             )
+        elif "evaluated_count" in summary:
+            self._job_status_label.setText(
+                f"Evaluated {summary['evaluated_count']} flows with "
+                f"{summary['model_name']} {summary['model_version']}."
+            )
         else:
             self._job_status_label.setText(
                 f"Imported {summary['file_name']} ({summary['dataset_key']}): "
@@ -569,11 +620,35 @@ class NetworkMonitorPage(BasePage):
         self.reload_all_views()
 
     def reload_all_views(self) -> None:
-        """Reload overview cards, PyQtGraph plots, flow table, dataset explorer, and job history."""
+        """Reload overview cards, PyQtGraph plots, flow table, ML selector, and datasets."""
         self._refresh_overview()
         self._refresh_charts()
+        self._refresh_ml_model_selector()
         self.refresh_flow_table()
         self._refresh_datasets_and_jobs()
+
+    def _refresh_ml_model_selector(self) -> None:
+        self._ml_model_combo.clear()
+        self._ml_model_ids = []
+        if self._ml is None:
+            self._ml_model_combo.addItem("ML service unavailable")
+            self._eval_flows_btn.setEnabled(False)
+            return
+        models = [
+            m for m in self._ml.list_models(limit=50)
+            if m.validation_status == "validated"
+        ]
+        if not models:
+            self._ml_model_combo.addItem("No validated model available")
+            self._eval_flows_btn.setEnabled(False)
+            return
+        for m in models:
+            self._ml_model_ids.append(m.id)
+            tag = " [ACTIVE]" if m.is_active else ""
+            self._ml_model_combo.addItem(
+                f"{m.model_name} {m.model_version} ({m.algorithm}){tag}"
+            )
+        self._eval_flows_btn.setEnabled(True)
 
     def _refresh_overview(self) -> None:
         overview = self._telemetry.get_overview()
@@ -719,6 +794,11 @@ class NetworkMonitorPage(BasePage):
         search = self._flow_search_input.text()
         proto = self._flow_proto_combo.currentText()
         flows = self._telemetry.query_flows(search_text=search, protocol=proto, limit=500)
+        preds_by_flow = (
+            self._ml.get_latest_predictions_by_flow([f.id for f in flows])
+            if self._ml is not None and flows
+            else {}
+        )
 
         self._flow_table.setSortingEnabled(False)
         self._flow_table.setRowCount(len(flows))
@@ -736,6 +816,18 @@ class NetworkMonitorPage(BasePage):
             bytes_item = QTableWidgetItem()
             bytes_item.setData(Qt.ItemDataRole.DisplayRole, flow.total_bytes)
 
+            pred = preds_by_flow.get(flow.id)
+            if pred is None:
+                pred_cls = "—"
+                score_txt = "—"
+            elif pred.model_type == "anomaly_detection":
+                pred_cls = f"{pred.predicted_class} ({pred.model_version})"
+                score_txt = f"anom_score={pred.anomaly_score}"
+            else:
+                pred_cls = f"{pred.predicted_class} ({pred.model_version})"
+                conf = pred.confidence_or_probability
+                score_txt = f"prob={conf:.2%}" if conf is not None else "N/A"
+
             self._flow_table.setItem(row, 0, id_item)
             self._flow_table.setItem(row, 1, QTableWidgetItem(src_ep))
             self._flow_table.setItem(row, 2, QTableWidgetItem(dst_ep))
@@ -744,6 +836,8 @@ class NetworkMonitorPage(BasePage):
             self._flow_table.setItem(row, 5, pkts_item)
             self._flow_table.setItem(row, 6, bytes_item)
             self._flow_table.setItem(row, 7, QTableWidgetItem(ts_str))
+            self._flow_table.setItem(row, 8, QTableWidgetItem(pred_cls))
+            self._flow_table.setItem(row, 9, QTableWidgetItem(score_txt))
 
         self._flow_table.setSortingEnabled(True)
 
@@ -779,6 +873,17 @@ class NetworkMonitorPage(BasePage):
                 f"Standardized Schema ({feature.schema_version}): "
                 f"{feature.normalized_features_json}"
             )
+        if self._ml is not None:
+            pred = self._ml.get_latest_predictions_by_flow([flow.id]).get(flow.id)
+            if pred is not None:
+                lines.append(
+                    f"Latest ML Prediction: class={pred.predicted_class} | "
+                    f"model={pred.model_name} {pred.model_version} ({pred.model_type}) | "
+                    f"anomaly_score={pred.anomaly_score} | "
+                    f"probability={pred.confidence_or_probability} | "
+                    f"threshold={pred.decision_threshold} | "
+                    f"timestamp={pred.predicted_at.strftime('%Y-%m-%d %H:%M:%S UTC')}"
+                )
         self._flow_detail_viewer.setPlainText("\n".join(lines))
 
     def _refresh_datasets_and_jobs(self) -> None:

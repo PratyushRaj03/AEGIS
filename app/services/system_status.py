@@ -121,7 +121,7 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         title="Threat Detection",
         nav_label="Threat Detection",
         subtitle="ML anomaly scoring, signature matching, and alert triage",
-        planned_phase="Phase 3 (Planned)",
+        planned_phase="Phase 4 (Planned)",
         implemented=False,
         status_badge="PLANNED",
         description=(
@@ -215,20 +215,20 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="model_laboratory",
         title="Model Laboratory",
         nav_label="Model Laboratory",
-        subtitle="Local ML model evaluation, feature inspection, and threshold calibration",
-        planned_phase="Phase 3 (Planned)",
-        implemented=False,
-        status_badge="PLANNED",
+        subtitle="ML training, leakage-safe evaluation, and versioned model registry",
+        planned_phase="Phase 3 (Active)",
+        implemented=True,
+        status_badge="ACTIVE",
         description=(
-            "Offline workspace for benchmarking custom intrusion detection models, "
-            "inspecting confusion matrices, and managing model artifacts."
+            "Offline CPU-friendly machine learning workspace for training Scikit-learn "
+            "threat classifiers and Isolation Forest anomaly detectors on aegis.flow.v1."
         ),
         planned_capabilities=(
-            "Model registry with versioned weights and validation metrics",
-            "ROC/PR curve visualization via PyQtGraph",
-            "Drift monitoring and threshold tuning",
+            "Leakage-audited train/validation/test splits and train-only preprocessing",
+            "Per-class evaluation reports, confusion matrices, ROC/PR-AUC & feature importance",
+            "SHA-256 versioned model registry with flow inference integration",
         ),
-        future_stack=("PyTorch", "Scikit-learn", "Pandas", "PyQtGraph"),
+        future_stack=("Scikit-learn", "Joblib", "PyQtGraph", "SQLite"),
     ),
     ModuleDescriptor(
         key="system_logs",
@@ -303,6 +303,8 @@ class SystemStatusService:
         metadata = self._database.get_metadata_map() if db_ok else {}
         events = self._database.fetch_recent_events(limit=10) if db_ok else []
         net_overview = self._database.get_network_overview() if db_ok else {}
+        trained_models = self._database.list_trained_models(limit=100) if db_ok else []
+        validated_models = [m for m in trained_models if m.validation_status == "validated"]
 
         log_size_kb = 0.0
         if self._log_file.exists():
@@ -316,6 +318,14 @@ class SystemStatusService:
             f"{capture_count} capture(s) • {total_packets:,} packets ingested"
             if capture_count > 0
             else "PCAP/PCAPNG & CSV pipelines active — no captures imported yet"
+        )
+
+        model_count = len(validated_models)
+        model_value = f"{model_count} VALIDATED" if model_count > 0 else "READY · 0 MODELS"
+        model_detail = (
+            f"Latest: {validated_models[0].model_name} {validated_models[0].model_version}"
+            if model_count > 0
+            else "Model Laboratory active — import a CSV dataset to train models"
         )
 
         subsystems = (
@@ -343,7 +353,7 @@ class SystemStatusService:
                 label="Threat Detection",
                 value="STANDBY",
                 state="planned",
-                detail="Placeholder — Anomaly & signature engines scheduled for Phase 3",
+                detail="Placeholder — Automated detection triage scheduled for Phase 4",
                 is_demo=True,
             ),
             SubsystemIndicator(
@@ -351,16 +361,16 @@ class SystemStatusService:
                 label="Active AI Agents",
                 value="0 / 0 ONLINE",
                 state="standby",
-                detail="Local LangGraph & Ollama orchestration disabled in Phase 1",
+                detail="Local LangGraph & Ollama orchestration disabled in Phase 3",
                 is_demo=True,
             ),
             SubsystemIndicator(
                 key="model_status",
                 label="ML Model Runtime",
-                value="UNLOADED",
-                state="planned",
-                detail="Placeholder — PyTorch & Scikit-learn registry scheduled for Phase 3",
-                is_demo=True,
+                value=model_value,
+                state="active" if model_count > 0 else "standby",
+                detail=model_detail,
+                is_demo=False,
             ),
         )
 
@@ -378,8 +388,8 @@ class SystemStatusService:
 
         return SystemStatusSnapshot(
             generated_at_utc=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            app_state="ONLINE (PHASE 2)",
-            ai_engine_state="STANDBY · PHASE 3+",
+            app_state="ONLINE (PHASE 3)",
+            ai_engine_state="STANDBY · PHASE 4+",
             database_connected=db_ok,
             database_path=str(self._paths.database_file),
             log_file_path=str(self._log_file),
