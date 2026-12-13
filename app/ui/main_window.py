@@ -115,6 +115,7 @@ class MainWindow(QMainWindow):
             page = InvestigationLabPage(
                 self._context.orchestration_service,
                 self.worker_coordinator,
+                ml_service=self._context.ml_service,
             )
             page.investigation_updated.connect(self.refresh_status)
             return page
