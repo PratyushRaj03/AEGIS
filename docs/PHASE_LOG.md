@@ -4,6 +4,25 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 6: ML and Multi-Agent Integration
+
+- **Status:** **COMPLETE** (on feature branch `feat/phase6-ml-agent-integration`, awaiting review before merge)
+- **Completion Date:** 2026-12-13
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase6-ml-agent-integration`, branched from `main` commit `fa8005cfeff6e89839a5b3f17c8785f928318693`)
+
+### Deliverables Completed
+- Upgraded SQLite schema safely via `ALTER TABLE` to `SCHEMA_VERSION = "6.0.0-phase6"` adding `flow_predictions.experiment_id` + `evaluation_uid` provenance and `investigations` ML/epistemic fields (`model_id`, `model_name`, `model_version`, `evaluated_flow_count`, `suspicious_flow_count`, `prediction_summary_json`, `epistemic_sections_json`, `correlated_entities_json`, `confidence_assessment_json`) while preserving all Phase 1–5 data.
+- Enhanced `MLService` (`select_validated_model`, `get_latest_predictions_for_model`, `evaluate_network_flows(..., force_re_evaluate=False)`) to prevent duplicate prediction rows across repeated evaluations and isolate predictions cleanly by `model_id`.
+- Upgraded `ThreatDetectionAgent` and `InvestigationAgent` with canonical feature drivers, probability uncertainty / `IsolationForest` outlier disclaimers, statistical multi-flow co-occurrence correlation (`ml_attribute_cluster` without causal fabrication), clear 0-alert clean verdicts, and `src_ip`/`dst_ip`/`flow_id` entity correlation (`correlated_entities`).
+- Integrated explicit `ml_inference -> threat_detection` routing into `InvestigationOrchestrator` (`StateGraph`) with 5-tier epistemic separation (`verified_facts`, `ml_predictions`, `agent_interpretations`, `threat_intelligence_matches`, `analyst_recommendations`) and partial cancel/timeout retention.
+- Upgraded `InvestigationLabPage` with an ML Model Selector (`_model_combo` + validation status badge), `Re-run ML Inference` option, `ML Evidence & Explanations` tab (`_ml_summary_view` + `_entities_table`), and filterable `Fact vs Prediction Separation` explorer.
+- Added `tests/test_phase6_integration.py` (7 total Phase 6 integration, audit accounting, migration, tamper, and UI tests; `76` total passing tests, `ruff check .` clean), verified migration preservation on a copy of `data/aegis.db` (`6.0.0-phase6`), verified real CICIDS2017 (`5 BENIGN + 5 DDoS`) + SHA-256 verified `aegis_flow_classifier v1` end-to-end execution, and verified `5/5` real local models SHA-256 checksum checks.
+- **Final Audit Pass:** Reconciled `flow_limit` across `ml_inference` and `ThreatDetectionAgent`, fixed `verified_facts` `source_type` allowlist to match factual agent telemetry/log/TI identifiers strictly, added per-flow vs cluster vs filtered confidence accounting, and retained partial epistemic sections on cancelled/timed-out traces (`MERGE-READY` recommendation).
+- **Architecture Decisions:** `ADR-020` (dedicated pre-agent `ml_inference` node & model-scoped deduplicated predictions) and `ADR-021` (5-tier epistemic separation of facts, predictions, interpretations, TI, and recommendations).
+- **Known Limitations:** Live Ollama synthesis requires an optional local Ollama daemon (offline deterministic fallback remains default); headless Windows environment lacks a `libpcap` live-capture provider; `Threat Detection`, `Threat Intelligence`, and `Incident Reports` sidebar pages remain architectural placeholders; Phase 3.5 cross-capture domain shift limits unseen attack-family recall until corroborated by external intelligence/logs.
+
+---
+
 ## Phase 5: LangGraph Multi-Agent Orchestration & Investigation Lab
 
 - **Status:** **COMPLETE & MERGED TO `main`** (merge commit `72220d9c95b405867c9d83b2fa3e83a879b891d3`; feature branch `feat/phase5-orchestration` preserved at `351fa25009e222729a1e09b2697078e9a446e20a`)

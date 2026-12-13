@@ -195,11 +195,12 @@ class InvestigationAgent(BaseSecurityAgent):
                     continue
                 meta = finding.get("metadata") if isinstance(finding.get("metadata"), dict) else {}
                 refs = [f"{run_ref}:{r}" for r in finding.get("evidence_refs", [])]
-                if meta.get("entity_ip"):
-                    ent = str(meta["entity_ip"])
-                    if not focus or focus.lower() in ent.lower():
-                        entity_sources[ent].add(agent_id)
-                        entity_ev_refs[ent].extend(refs)
+                for ip_key in ("entity_ip", "src_ip", "dst_ip"):
+                    if meta.get(ip_key):
+                        ent = str(meta[ip_key])
+                        if not focus or focus.lower() in ent.lower():
+                            entity_sources[ent].add(agent_id)
+                            entity_ev_refs[ent].extend(refs)
                 if meta.get("flow_id") is not None:
                     ent = f"flow#{meta['flow_id']}"
                     if not focus or focus.lower() in ent.lower():
@@ -264,6 +265,17 @@ class InvestigationAgent(BaseSecurityAgent):
             )
 
         multi_count = sum(1 for s in entity_sources.values() if len(s) >= 2)
+        correlated_entities = [
+            {
+                "entity": entity,
+                "sources": sorted(agent_set),
+                "evidence_refs": list(dict.fromkeys(entity_ev_refs[entity]))[:12],
+                "corroborated": len(agent_set) >= 2,
+            }
+            for entity, agent_set in sorted(
+                entity_sources.items(), key=lambda kv: (len(kv[1]), kv[0]), reverse=True
+            )[:25]
+        ]
         reasoning_steps = [
             f"Ingested {len(sources)} completed upstream agent output(s).",
             f"Constructed {len(timeline)}-event timeline preserving run/evidence IDs.",
@@ -282,7 +294,8 @@ class InvestigationAgent(BaseSecurityAgent):
             metrics={
                 "sources_correlated": len(sources),
                 "timeline_events": len(timeline),
-                "corroborated_entities": sum(1 for s in entity_sources.values() if len(s) >= 2),
+                "corroborated_entities": multi_count,
+                "correlated_entities": correlated_entities,
                 "timeline": timeline[:30],
             },
         )

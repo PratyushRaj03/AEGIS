@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from app.config.logging_config import get_logger
 from app.orchestration.schemas import InvestigationRequest
+from app.services.ml_service import MLService
 from app.services.orchestration_service import OrchestrationService
 from app.services.system_status import SystemStatusSnapshot
 from app.ui.components.empty_state import EmptyStateWidget
@@ -64,16 +65,19 @@ class InvestigationLabPage(BasePage):
         self,
         orchestration_service: OrchestrationService,
         worker_coordinator: WorkerCoordinator,
+        ml_service: MLService | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._service = orchestration_service
+        self._ml_service = ml_service
         self._workers = worker_coordinator
         self._active_worker: OrchestrationWorker | None = None
         self._metric_cards: dict[str, MetricCard] = {}
         self._current_findings: list[dict[str, Any]] = []
         self._current_evidence: list[dict[str, Any]] = []
         self._current_recommendations: list[dict[str, Any]] = []
+        self._current_epistemic: dict[str, Any] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -105,11 +109,11 @@ class InvestigationLabPage(BasePage):
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(12)
 
-        layout.addWidget(StatusBadge("PHASE 5 · LANGGRAPH", "live"))
+        layout.addWidget(StatusBadge("PHASE 6 · ML + LANGGRAPH", "live"))
         note = QLabel(
-            "Supervisor-led LangGraph StateGraph dynamically routes AEGIS's 6 defensive agents, "
-            "skips missing prerequisites, enforces step/timeout limits, and traces every claim "
-            "back to originating evidence. Advisory recommendations require human approval."
+            "Integrated ML + LangGraph StateGraph coordinates SHA-256 validated ML flow inference "
+            "and AEGIS's 6 defensive agents, correlates multi-source evidence cleanly, enforces "
+            "step/timeout bounds, and separates ML predictions from verified facts."
         )
         note.setObjectName("MutedText")
         note.setWordWrap(True)
@@ -184,6 +188,12 @@ class InvestigationLabPage(BasePage):
         ctrl_row = QHBoxLayout()
         ctrl_row.setSpacing(8)
 
+        self._model_combo = QComboBox()
+        self._model_combo.setMinimumWidth(240)
+        self._model_combo.addItem("Auto (Active Validated ML Model)", None)
+        self._model_status_badge = StatusBadge("ML READY", "info")
+
+        self._force_ml_cb = QCheckBox("Re-run ML Inference")
         self._second_pass_cb = QCheckBox("Adaptive 2nd-Pass IOC Check")
         self._second_pass_cb.setChecked(True)
         self._use_llm_cb = QCheckBox("Optional Ollama Synthesis")
@@ -201,8 +211,16 @@ class InvestigationLabPage(BasePage):
         self._launch_btn.setIcon(render_svg_icon("investigation", COLORS["bg_window"], size=14))
         self._launch_btn.clicked.connect(self._on_launch_clicked)
 
-        ctrl_row.addWidget(self._second_pass_cb)
-        ctrl_row.addWidget(self._use_llm_cb)
+        ml_row = QHBoxLayout()
+        ml_row.setSpacing(8)
+        ml_row.addWidget(QLabel("ML Model:"))
+        ml_row.addWidget(self._model_combo, 2)
+        ml_row.addWidget(self._model_status_badge)
+        ml_row.addWidget(self._force_ml_cb)
+        ml_row.addWidget(self._second_pass_cb)
+        ml_row.addWidget(self._use_llm_cb)
+        panel.body_layout.addLayout(ml_row)
+
         ctrl_row.addWidget(self._context_badge)
         ctrl_row.addWidget(self._context_lbl, 1)
         ctrl_row.addWidget(self._cancel_btn)
@@ -257,9 +275,11 @@ class InvestigationLabPage(BasePage):
         tl_panel.body_layout.addWidget(self._timeline_table, 1)
         splitter.addWidget(tl_panel)
 
-        # Bottom: Findings, Provenance, Recommendations & Summary sub-tabs
+        # Bottom: Findings, ML Explanations, Epistemic Separation, Provenance, Recommendations
         self._detail_tabs = QTabWidget()
         self._detail_tabs.addTab(self._build_summary_subtab(), "Consolidated Summary & Gaps")
+        self._detail_tabs.addTab(self._build_ml_subtab(), "ML Evidence & Explanations")
+        self._detail_tabs.addTab(self._build_epistemic_subtab(), "Fact vs Prediction Separation")
         self._detail_tabs.addTab(self._build_findings_subtab(), "Correlated Findings")
         self._detail_tabs.addTab(self._build_evidence_subtab(), "Traceable Evidence")
         self._detail_tabs.addTab(self._build_recommendations_subtab(), "Defensive Recommendations")
@@ -296,6 +316,60 @@ class InvestigationLabPage(BasePage):
         layout.addWidget(self._summary_view, 1)
         layout.addWidget(QLabel("Missing Evidence, Skipped Stages & Warnings:"))
         layout.addWidget(self._gaps_view)
+        return page
+
+    def _build_ml_subtab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(6, 8, 6, 6)
+        layout.setSpacing(6)
+
+        self._ml_summary_view = QPlainTextEdit()
+        self._ml_summary_view.setReadOnly(True)
+        self._ml_summary_view.setMaximumHeight(130)
+
+        self._entities_table = QTableWidget(0, 4)
+        self._entities_table.setHorizontalHeaderLabels(
+            ["Entity", "Corroborated", "Sources / Agents", "Evidence References"]
+        )
+        self._entities_table.verticalHeader().setVisible(False)
+        self._entities_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._entities_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        hdr = self._entities_table.horizontalHeader()
+        for col in (0, 1, 2):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+
+        layout.addWidget(QLabel("Validated ML Inference, Feature Drivers & Uncertainty Caveats:"))
+        layout.addWidget(self._ml_summary_view)
+        layout.addWidget(QLabel("Cross-Flow & Cross-Agent Correlated Entities:"))
+        layout.addWidget(self._entities_table, 1)
+        return page
+
+    def _build_epistemic_subtab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(6, 8, 6, 6)
+        layout.setSpacing(6)
+
+        top_row = QHBoxLayout()
+        top_row.addWidget(QLabel("Evidence Epistemic Bucket:"))
+        self._epistemic_combo = QComboBox()
+        self._epistemic_combo.addItem("All Buckets Overview", "all")
+        self._epistemic_combo.addItem("1. Verified Local Facts", "verified_facts")
+        self._epistemic_combo.addItem("2. ML Predictions (Unverified)", "ml_predictions")
+        self._epistemic_combo.addItem("3. Agent Interpretations", "agent_interpretations")
+        self._epistemic_combo.addItem(
+            "4. Threat Intelligence Matches", "threat_intelligence_matches"
+        )
+        self._epistemic_combo.addItem("5. Advisory Recommendations", "analyst_recommendations")
+        self._epistemic_combo.currentIndexChanged.connect(self._render_epistemic)
+        top_row.addWidget(self._epistemic_combo, 1)
+        layout.addLayout(top_row)
+
+        self._epistemic_view = QPlainTextEdit()
+        self._epistemic_view.setReadOnly(True)
+        layout.addWidget(self._epistemic_view, 1)
         return page
 
     def _build_findings_subtab(self) -> QWidget:
@@ -432,6 +506,35 @@ class InvestigationLabPage(BasePage):
             f"Logs: {'Yes' if ctx['log_exists'] else 'DB Events'} | "
             f"Local IOCs: {ctx['local_ti_feed_count']}"
         )
+        self._reload_models()
+
+    def _reload_models(self) -> None:
+        prev_selection = self._model_combo.currentData()
+        self._model_combo.blockSignals(True)
+        self._model_combo.clear()
+        self._model_combo.addItem("Auto (Active Validated ML Model)", None)
+        models = self._ml_service.list_models(limit=50) if self._ml_service is not None else []
+        validated_cnt = 0
+        for m in models:
+            if m.validation_status == "validated":
+                validated_cnt += 1
+            active_tag = " · ACTIVE" if m.is_active else ""
+            label = (
+                f"#{m.id} · {m.model_name} {m.model_version} "
+                f"({m.model_type} · {m.validation_status.upper()}{active_tag})"
+            )
+            self._model_combo.addItem(label, m.id)
+        if prev_selection is not None:
+            idx = self._model_combo.findData(prev_selection)
+            if idx >= 0:
+                self._model_combo.setCurrentIndex(idx)
+        self._model_combo.blockSignals(False)
+        if validated_cnt > 0:
+            self._model_status_badge.set_state(f"{validated_cnt} VALIDATED", "live")
+        elif models:
+            self._model_status_badge.set_state("UNVALIDATED", "error")
+        else:
+            self._model_status_badge.set_state("NO MODELS", "standby")
 
     def _on_launch_clicked(self) -> None:
         if self._active_worker is not None:
@@ -450,6 +553,8 @@ class InvestigationLabPage(BasePage):
                 request_type=self._mode_combo.currentData(),
                 focus_indicator=indicators[0] if indicators else "",
                 indicators=indicators,
+                model_id=self._model_combo.currentData(),
+                force_ml_re_evaluate=self._force_ml_cb.isChecked(),
                 max_steps=self._max_steps_spin.value(),
                 timeout_sec=self._timeout_spin.value(),
                 allow_second_pass=self._second_pass_cb.isChecked(),
@@ -586,6 +691,10 @@ class InvestigationLabPage(BasePage):
         self._timeline_table.setRowCount(0)
         self._summary_view.clear()
         self._gaps_view.clear()
+        self._ml_summary_view.setPlainText("No ML inference executed or selected yet.")
+        self._entities_table.setRowCount(0)
+        self._current_epistemic = {}
+        self._epistemic_view.setPlainText("No investigation epistemic breakdown yet.")
         self._current_findings = []
         self._current_evidence = []
         self._current_recommendations = []
@@ -603,6 +712,10 @@ class InvestigationLabPage(BasePage):
         self._current_findings = _safe_json(rec.correlated_findings_json, [])
         self._current_evidence = _safe_json(rec.evidence_refs_json, [])
         self._current_recommendations = _safe_json(rec.recommendations_json, [])
+        self._current_epistemic = _safe_json(getattr(rec, "epistemic_sections_json", "{}"), {})
+        pred_summary = _safe_json(getattr(rec, "prediction_summary_json", "{}"), {})
+        corr_entities = _safe_json(getattr(rec, "correlated_entities_json", "[]"), [])
+        conf_assess = _safe_json(getattr(rec, "confidence_assessment_json", "{}"), {})
         missing = _safe_json(rec.missing_evidence_json, [])
         warnings = _safe_json(rec.warnings_json, [])
 
@@ -629,9 +742,17 @@ class InvestigationLabPage(BasePage):
             for col, val in enumerate(vals):
                 self._timeline_table.setItem(idx, col, QTableWidgetItem(val))
 
+        eval_cnt = int(getattr(rec, "evaluated_flow_count", 0) or 0)
+        susp_cnt = int(getattr(rec, "suspicious_flow_count", 0) or 0)
+        model_label = (
+            f"{rec.model_name} {rec.model_version or ''}".strip()
+            if getattr(rec, "model_name", None)
+            else "None applied"
+        )
         summary_lines = [
             f"UID: {rec.investigation_uid} | Title: {rec.title} | Mode: {rec.request_type}",
             f"Status: {rec.status.upper()} | Steps: {rec.steps_executed}/{rec.max_steps} | "
+            f"ML Model: {model_label} | Flows Evaluated: {eval_cnt} (Suspicious: {susp_cnt}) | "
             f"LLM Used: {'Yes (' + str(rec.llm_model) + ')' if rec.llm_used else 'Deterministic'}",
             "",
             rec.consolidated_summary or "",
@@ -645,6 +766,8 @@ class InvestigationLabPage(BasePage):
             "\n".join(gap_lines) if gap_lines else "No missing evidence gaps or warnings reported."
         )
 
+        self._render_ml_section(rec, pred_summary, corr_entities, conf_assess)
+        self._render_epistemic()
         self._render_findings()
         self._render_evidence()
         self._render_recommendations()
@@ -658,7 +781,10 @@ class InvestigationLabPage(BasePage):
             else "standby"
         )
         self._metric_cards["latest_status"].update_data(
-            st_upper, rec.investigation_uid, state=st_color, is_demo=False
+            st_upper,
+            f"{rec.investigation_uid} · {eval_cnt} flows ({susp_cnt} susp.)",
+            state=st_color,
+            is_demo=False,
         )
         self._metric_cards["steps_exec"].update_data(
             f"{rec.steps_executed} / {rec.max_steps}",
@@ -678,6 +804,90 @@ class InvestigationLabPage(BasePage):
             state="active" if self._current_recommendations else "standby",
             is_demo=False,
         )
+
+    def _render_ml_section(
+        self,
+        rec: Any,
+        pred_summary: dict[str, Any],
+        corr_entities: list[dict[str, Any]],
+        conf_assess: dict[str, Any],
+    ) -> None:
+        if not pred_summary and not getattr(rec, "model_name", None):
+            self._ml_summary_view.setPlainText(
+                "No ML model was executed for this investigation "
+                "(missing flows/model or preset skipped ML)."
+            )
+        else:
+            imp_items = pred_summary.get("top_feature_importances") or []
+            imp_str = ", ".join(
+                f"{item.get('feature')} ({float(item.get('importance', 0.0)):.3f})"
+                for item in imp_items[:5]
+                if isinstance(item, dict)
+            )
+            unc_notes = conf_assess.get("uncertainty_notes") or []
+            lines = [
+                f"Model: {getattr(rec, 'model_name', '—')} {getattr(rec, 'model_version', '')} "
+                f"(type={pred_summary.get('model_type', '—')}, "
+                f"algorithm={pred_summary.get('algorithm', '—')}, "
+                f"experiment=#{pred_summary.get('experiment_id', '—')})",
+                f"Flows Evaluated: {getattr(rec, 'evaluated_flow_count', 0)} "
+                f"(new={pred_summary.get('newly_evaluated_count', '—')}, "
+                f"reused={pred_summary.get('reused_count', '—')}) | "
+                f"Suspicious: {getattr(rec, 'suspicious_flow_count', 0)} | "
+                f"Score Type: {pred_summary.get('score_type', '—')} | "
+                f"Threshold: {pred_summary.get('decision_threshold', '—')}",
+                f"Class Counts: {json.dumps(pred_summary.get('class_counts', {}))}",
+            ]
+            if imp_str:
+                lines.append(f"Top Feature Drivers: {imp_str}")
+            if unc_notes:
+                lines.append(
+                    "Uncertainty / Domain Caveats: " + " | ".join(str(u) for u in unc_notes)
+                )
+            self._ml_summary_view.setPlainText("\n".join(lines))
+
+        self._entities_table.setRowCount(len(corr_entities))
+        for idx, ent in enumerate(corr_entities):
+            vals = (
+                str(ent.get("entity", "")),
+                "YES" if ent.get("corroborated") else "NO",
+                ", ".join(str(s) for s in ent.get("sources", [])),
+                ", ".join(str(r) for r in ent.get("evidence_refs", [])),
+            )
+            for col, val in enumerate(vals):
+                self._entities_table.setItem(idx, col, QTableWidgetItem(val))
+
+    def _render_epistemic(self) -> None:
+        if not self._current_epistemic:
+            self._epistemic_view.setPlainText("No epistemic separation metadata recorded.")
+            return
+        bucket = self._epistemic_combo.currentData()
+        labels = [
+            ("verified_facts", "1. VERIFIED LOCAL FACTS"),
+            ("ml_predictions", "2. ML PREDICTIONS (STATISTICAL — NOT VERIFIED INCIDENTS)"),
+            ("agent_interpretations", "3. AGENT INTERPRETATIONS"),
+            ("threat_intelligence_matches", "4. THREAT INTELLIGENCE MATCHES"),
+            ("analyst_recommendations", "5. ADVISORY RECOMMENDATIONS (HUMAN APPROVAL REQUIRED)"),
+        ]
+        blocks: list[str] = []
+        for key, heading in labels:
+            if bucket != "all" and bucket != key:
+                continue
+            items = self._current_epistemic.get(key) or []
+            blocks.append(f"=== {heading} ({len(items)}) ===")
+            if not items:
+                blocks.append("  (none recorded)")
+            else:
+                for item in items[:25]:
+                    if isinstance(item, dict):
+                        title_or_sum = item.get("title") or item.get("summary") or str(item)
+                        extra = item.get("source") or item.get("originating_agent") or ""
+                        suffix = f" [{extra}]" if extra else ""
+                        blocks.append(f"  - {title_or_sum}{suffix}")
+                    else:
+                        blocks.append(f"  - {item}")
+            blocks.append("")
+        self._epistemic_view.setPlainText("\n".join(blocks).strip())
 
     def _render_findings(self) -> None:
         needle = self._finding_filter.text().strip().lower()

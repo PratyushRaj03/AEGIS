@@ -56,3 +56,12 @@ AEGIS is designed as an offline-first, defensive cybersecurity desktop workstati
 - **Oversized & Malformed Request Bounds (`app/orchestration/schemas.py`):** `InvestigationRequest` restricts `indicators` (`<= 100` entries, `<= 255` chars), restricts `agent_parameters` keys to the 6 registered agents, and enforces a `32 KB` parameter JSON limit.
 - **Duplicate Concurrency & Secret Redaction (`app/services/orchestration_service.py`):** `OrchestrationService` enforces a mutually exclusive `_active_lock` (`_is_running`), recursively applies `redact_sensitive_text()` over persisted `InvestigationRecord.request_payload_json`, `title`, and `focus_indicator`, and uses SQLite crash recovery (`recover_interrupted_runs()`) for orphaned `"running"` `investigations`.
 - **Zero Auto-Execution & Minimized Attack Surface:** Consolidated recommendations inherit `ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED` (`auto_executed: False`), and all orchestration executes strictly in-process without opening unauthenticated HTTP/FastAPI sockets.
+
+---
+
+## 7. Phase 6 Integrated ML + Agent Provenance & Reliability Guards
+
+- **SHA-256 & Containment Before Every ML Investigation:** Both `ml_inference` and `ThreatDetectionAgent` call `MLService.select_validated_model()` / `validate_registered_model()` which enforce `models_dir` containment, `require_sha256=True`, and `aegis.flow.v1` schema compatibility before deserializing any `.joblib` artifact.
+- **No Unintended Duplicate Scoring or Cross-Model Shadowing:** `FlowPrediction` stores `experiment_id` + `evaluation_uid`, `get_predictions_for_model()` scopes lookups strictly by `model_id`, and `evaluate_network_flows()` reuses existing predictions unless `force_re_evaluate=True` is explicitly chosen.
+- **Strict Fact-vs-Prediction Separation:** Every ML finding and `epistemic_sections["ml_predictions"]` entry is flagged `is_verified_incident: False`; continuous `IsolationForest` outlier scores remain cleanly isolated from supervised class probabilities; and multi-flow `ml_attribute_cluster` findings state statistical co-occurrence without claiming causality.
+- **Safe Schema Upgrade (`6.0.0-phase6`):** `_ensure_table_columns()` checks `PRAGMA table_info(...)` before issuing additive `ALTER TABLE` statements, preserving existing Phase 1–5 data during upgrade.

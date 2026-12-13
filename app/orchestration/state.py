@@ -35,6 +35,17 @@ class InvestigationState(TypedDict, total=False):
     recommendations: list[dict[str, Any]]
     missing_evidence: list[str]
 
+    # Phase 6 ML integration & explainable result structures
+    ml_completed: bool
+    selected_model: dict[str, Any]
+    evaluated_flow_count: int
+    suspicious_flow_count: int
+    prediction_summary: dict[str, Any]
+    correlated_entities: list[dict[str, Any]]
+    confidence_assessment: dict[str, Any]
+    timeline: list[dict[str, Any]]
+    epistemic_sections: dict[str, Any]
+
     # Final outcome & metadata
     status: str
     consolidated_summary: str

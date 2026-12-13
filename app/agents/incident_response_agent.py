@@ -115,7 +115,11 @@ class IncidentResponseAgent(BaseSecurityAgent):
                     "3. With SOC approval, stage defensive firewall/EDR containment ticket."
                 ),
             )
-        if "ml_threat_prediction" in cat or "anomaly_score_outlier" in cat:
+        if (
+            "ml_threat_prediction" in cat
+            or "anomaly_score_outlier" in cat
+            or "ml_attribute_cluster" in cat
+        ):
             return (
                 f"P2 Detection Triage: Verify ML Alert & Model Domain Context ({title})",
                 "medium",

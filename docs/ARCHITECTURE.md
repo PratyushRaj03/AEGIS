@@ -115,3 +115,13 @@ AEGIS is a layered, local-first native desktop cybersecurity workstation designe
 - **Prerequisite-Aware Routing & Bounded Second Pass:** Before dispatching, the supervisor snapshots local SQLite flows, validated ML model count, rotating log state, and Threat Intel feed count — skipping unavailable stages with explicit `missing_evidence` notices rather than fabricating detections. If upstream nodes uncover new IPs (`allow_second_pass=True`), the supervisor routes one bounded second pass to `ThreatIntelligenceAgent` before moving to `InvestigationAgent` correlation and `IncidentResponseAgent` advisory guidance.
 - **Provenance & Traceability:** Every evidence artifact and finding preserves `originating_agent`, `agent_name`, execution `step`, and `evidence_id` references across `investigations` (`SCHEMA_VERSION = "5.0.0-phase5"`).
 - **In-Process Architecture (No Internal FastAPI Bridge Needed):** Because PySide6, `QThread` workers, SQLAlchemy, Scikit-learn, and LangGraph already share one local process cleanly, introducing a separate FastAPI HTTP daemon would add unnecessary localhost network attack surface and socket failure modes; see [DECISIONS.md](DECISIONS.md) (`ADR-019`).
+
+---
+
+## 7. Phase 6 Integrated ML + Multi-Agent Pipeline (`6.0.0-phase6`)
+
+### Unified ML-to-Recommendation Flow
+- **Graph Topology:** `START -> supervisor -> ml_inference -> threat_detection -> [network_monitoring, log_analysis, threat_intelligence (+ optional 2nd pass)] -> investigation -> incident_response -> finalize -> END`.
+- **Validated Deduplicated Inference Node (`ml_inference`):** Runs `MLService.select_validated_model()` (enforcing directory containment, SHA-256 verification, and `aegis.flow.v1` compatibility) and scores persisted flows cleanly using `force_re_evaluate=False` by default so repeated runs reuse existing `(flow_id, model_id)` `FlowPrediction` records with linked `experiment_id` and `evaluation_uid` provenance.
+- **Explainable ML Agent Handoff (`ThreatDetectionAgent`):** Consumes `FlowPrediction` records scoped strictly to `model_id`, surfaces top feature drivers from parent `MLExperiment.feature_importance_json`, flags near-threshold uncertainty or non-probabilistic `IsolationForest` anomaly scores, and detects multi-flow co-occurrence clusters (`ml_attribute_cluster`) without inventing causality.
+- **5-Tier Epistemic Separation (`epistemic_sections`):** `ConsolidatedInvestigationResult` and SQLite `investigations` (`SCHEMA_VERSION = "6.0.0-phase6"`) explicitly partition `verified_facts`, `ml_predictions` (`is_verified_incident=False`), `agent_interpretations`, `threat_intelligence_matches`, and `analyst_recommendations` (`human_approval_required=True`). See `ADR-020` and `ADR-021`.

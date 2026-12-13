@@ -17,6 +17,7 @@ RequestType = Literal[
 ]
 
 OrchestrationAgentId = Literal[
+    "ml_inference",
     "network_monitoring",
     "threat_detection",
     "log_analysis",
@@ -28,6 +29,7 @@ OrchestrationAgentId = Literal[
 
 _VALID_AGENT_IDS = frozenset(
     {
+        "ml_inference",
         "network_monitoring",
         "threat_detection",
         "log_analysis",
@@ -47,6 +49,8 @@ class InvestigationRequest(BaseModel):
     indicators: list[str] = Field(default_factory=list)
     capture_id: int | None = Field(default=None, ge=1)
     model_id: int | None = Field(default=None, ge=1)
+    force_ml_re_evaluate: bool = False
+    flow_limit: int = Field(default=200, ge=1, le=2000)
     selected_agents: list[OrchestrationAgentId] | None = None
     max_steps: int = Field(default=12, ge=3, le=25)
     timeout_sec: int = Field(default=60, ge=5, le=600)
@@ -127,6 +131,17 @@ class ConsolidatedInvestigationResult(BaseModel):
     correlated_findings: list[dict[str, Any]] = Field(default_factory=list)
     recommendations: list[dict[str, Any]] = Field(default_factory=list)
     missing_evidence: list[str] = Field(default_factory=list)
+    model_id: int | None = None
+    model_name: str | None = None
+    model_version: str | None = None
+    selected_model: dict[str, Any] = Field(default_factory=dict)
+    evaluated_flow_count: int = 0
+    suspicious_flow_count: int = 0
+    prediction_summary: dict[str, Any] = Field(default_factory=dict)
+    correlated_entities: list[dict[str, Any]] = Field(default_factory=list)
+    confidence_assessment: dict[str, Any] = Field(default_factory=dict)
+    timeline: list[dict[str, Any]] = Field(default_factory=list)
+    epistemic_sections: dict[str, Any] = Field(default_factory=dict)
     consolidated_summary: str
     llm_used: bool = False
     llm_model: str | None = None

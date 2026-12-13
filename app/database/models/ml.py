@@ -138,6 +138,10 @@ class FlowPrediction(Base):
     model_id: Mapped[int] = mapped_column(
         ForeignKey("trained_models.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    experiment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ml_experiments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    evaluation_uid: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     model_name: Mapped[str] = mapped_column(String(128), nullable=False)
     model_version: Mapped[str] = mapped_column(String(32), nullable=False)
     model_type: Mapped[str] = mapped_column(String(32), nullable=False)

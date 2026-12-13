@@ -155,6 +155,15 @@ class OrchestrationService:
                 recommendations=result.recommendations,
                 missing_evidence=result.missing_evidence,
                 consolidated_summary=result.consolidated_summary,
+                model_id=result.model_id,
+                model_name=result.model_name,
+                model_version=result.model_version,
+                evaluated_flow_count=result.evaluated_flow_count,
+                suspicious_flow_count=result.suspicious_flow_count,
+                prediction_summary=result.prediction_summary,
+                epistemic_sections=result.epistemic_sections,
+                correlated_entities=result.correlated_entities,
+                confidence_assessment=result.confidence_assessment,
                 llm_used=result.llm_used,
                 llm_model=result.llm_model,
                 warnings=result.warnings,
@@ -187,6 +196,8 @@ class OrchestrationService:
                 "result": result.model_dump(),
             }
         except WorkerCancelledError as exc:
+            sel_m = partial_sink.get("selected_model") or {}
+            built_partial = self._orchestrator.build_epistemic_and_confidence(partial_sink)
             self._database.complete_investigation(
                 inv_rec.id,
                 status="cancelled",
@@ -195,16 +206,22 @@ class OrchestrationService:
                 supervisor_decisions=partial_sink.get("supervisor_decisions") or [],
                 agent_results=partial_sink.get("agent_results") or {},
                 evidence_refs=partial_sink.get("evidence_refs") or [],
-                correlated_findings=[
-                    *(partial_sink.get("correlated_findings") or []),
-                    *(partial_sink.get("raw_findings") or []),
-                ],
+                correlated_findings=built_partial["consolidated_findings"],
                 recommendations=partial_sink.get("recommendations") or [],
                 missing_evidence=partial_sink.get("missing_evidence") or [],
                 consolidated_summary=(
                     f"Investigation cancelled by analyst after "
                     f"{int(partial_sink.get('step_count', 0))} step(s)."
                 ),
+                model_id=sel_m.get("model_id"),
+                model_name=sel_m.get("model_name"),
+                model_version=sel_m.get("model_version"),
+                evaluated_flow_count=built_partial["evaluated_flow_count"],
+                suspicious_flow_count=built_partial["suspicious_flow_count"],
+                prediction_summary=built_partial["prediction_summary"],
+                epistemic_sections=built_partial["epistemic_sections"],
+                correlated_entities=partial_sink.get("correlated_entities") or [],
+                confidence_assessment=built_partial["confidence_assessment"],
                 error_message=str(exc),
             )
             self._database.update_processing_job(
@@ -220,6 +237,8 @@ class OrchestrationService:
             raise
         except InvestigationTimeoutError as exc:
             msg = redact_sensitive_text(str(exc))
+            sel_m = partial_sink.get("selected_model") or {}
+            built_partial = self._orchestrator.build_epistemic_and_confidence(partial_sink)
             self._database.complete_investigation(
                 inv_rec.id,
                 status="timed_out",
@@ -228,13 +247,19 @@ class OrchestrationService:
                 supervisor_decisions=partial_sink.get("supervisor_decisions") or [],
                 agent_results=partial_sink.get("agent_results") or {},
                 evidence_refs=partial_sink.get("evidence_refs") or [],
-                correlated_findings=[
-                    *(partial_sink.get("correlated_findings") or []),
-                    *(partial_sink.get("raw_findings") or []),
-                ],
+                correlated_findings=built_partial["consolidated_findings"],
                 recommendations=partial_sink.get("recommendations") or [],
                 missing_evidence=partial_sink.get("missing_evidence") or [],
                 consolidated_summary=f"Investigation stopped cleanly on timeout: {msg}",
+                model_id=sel_m.get("model_id"),
+                model_name=sel_m.get("model_name"),
+                model_version=sel_m.get("model_version"),
+                evaluated_flow_count=built_partial["evaluated_flow_count"],
+                suspicious_flow_count=built_partial["suspicious_flow_count"],
+                prediction_summary=built_partial["prediction_summary"],
+                epistemic_sections=built_partial["epistemic_sections"],
+                correlated_entities=partial_sink.get("correlated_entities") or [],
+                confidence_assessment=built_partial["confidence_assessment"],
                 error_message=msg,
             )
             self._database.update_processing_job(

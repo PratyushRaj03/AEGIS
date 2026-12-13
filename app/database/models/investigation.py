@@ -63,6 +63,19 @@ class InvestigationRecord(Base):
     evidence_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     recommendations_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
+    # Phase 6: Integrated ML model, prediction summaries, & epistemic traceability
+    model_id: Mapped[int | None] = mapped_column(
+        ForeignKey("trained_models.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    model_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    model_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    evaluated_flow_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    suspicious_flow_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    prediction_summary_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    epistemic_sections_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    correlated_entities_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    confidence_assessment_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
     llm_used: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     llm_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
     warnings_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")

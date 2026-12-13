@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from threading import Event
 from typing import Any
+from uuid import uuid4
 
 from app.config.logging_config import get_logger
 from app.core.exceptions import MLError, ModelCompatibilityError, WorkerCancelledError
@@ -74,6 +75,41 @@ class MLService:
     def get_latest_predictions_by_flow(self, flow_ids: list[int] | None = None):
         """Return latest FlowPrediction mapped by flow_id."""
         return self._database.get_latest_predictions_by_flow(flow_ids=flow_ids)
+
+    def get_latest_predictions_for_model(
+        self, model_id: int, flow_ids: list[int] | None = None
+    ):
+        """Return latest FlowPrediction per flow_id scoped strictly to one model_id."""
+        return self._database.get_predictions_for_model(model_id, flow_ids=flow_ids)
+
+    def select_validated_model(
+        self, model_id: int | None = None
+    ) -> tuple[Any | None, dict[str, Any] | None]:
+        """Select requested or active registered model and enforce SHA-256 + schema check."""
+        models = self.list_models(limit=100)
+        if not models:
+            if model_id is not None:
+                raise ModelCompatibilityError(f"Model #{model_id} does not exist.")
+            return None, None
+
+        target = None
+        if model_id is not None:
+            for item in models:
+                if item.id == model_id:
+                    target = item
+                    break
+            if target is None:
+                raise ModelCompatibilityError(f"Model #{model_id} does not exist.")
+        else:
+            active = [m for m in models if m.is_active and m.validation_status == "validated"]
+            if active:
+                target = active[0]
+            else:
+                validated = [m for m in models if m.validation_status == "validated"]
+                target = validated[0] if validated else models[0]
+
+        validation = self.validate_registered_model(target.id)
+        return target, validation
 
     def train_from_dataset_import(
         self,
@@ -329,10 +365,13 @@ class MLService:
         model_id: int,
         flow_ids: list[int] | None = None,
         *,
+        capture_id: int | None = None,
+        flow_limit: int = 500,
+        force_re_evaluate: bool = False,
         progress_callback: Callable[[int, str], None] | None = None,
         cancel_event: Event | None = None,
     ) -> dict[str, Any]:
-        """Evaluate persisted NetworkFlow rows using a validated trained model."""
+        """Evaluate persisted NetworkFlow rows using a validated trained model cleanly."""
         if cancel_event is not None and cancel_event.is_set():
             raise WorkerCancelledError("Flow inference cancelled by user.")
 
@@ -343,59 +382,136 @@ class MLService:
         if progress_callback:
             progress_callback(15, f"Validating model {model.model_name} {model.model_version}...")
 
-        bundle = ModelRegistry.load_and_validate(
-            model.artifact_path,
-            expected_sha256=model.artifact_sha256,
-            allowed_dir=self._paths.models_dir,
-        )
+        try:
+            bundle = ModelRegistry.load_and_validate(
+                model.artifact_path,
+                expected_sha256=model.artifact_sha256,
+                allowed_dir=self._paths.models_dir,
+            )
+            self._database.update_model_validation_status(model.id, validation_status="validated")
+        except ModelCompatibilityError:
+            self._database.update_model_validation_status(
+                model.id, validation_status="incompatible", is_active=False
+            )
+            raise
 
-        flows = self._database.list_flows_by_ids(flow_ids=flow_ids, limit=500)
+        flows = self._database.list_flows_by_ids(
+            flow_ids=flow_ids, capture_id=capture_id, limit=max(1, int(flow_limit))
+        )
         if not flows:
             raise MLError("No persisted network flows found to evaluate.")
 
         if cancel_event is not None and cancel_event.is_set():
             raise WorkerCancelledError("Flow inference cancelled by user.")
 
-        if progress_callback:
-            progress_callback(50, f"Scoring {len(flows)} flows via {bundle.schema_version}...")
+        ordered_flow_ids = [f.id for f in flows]
+        existing_preds = self._database.get_predictions_for_model(
+            model.id, flow_ids=ordered_flow_ids
+        )
+        pending_flows = (
+            flows
+            if force_re_evaluate
+            else [flow for flow in flows if flow.id not in existing_preds]
+        )
 
-        x_df, ordered_ids = extract_features_from_network_flows(flows)
-        preds = predict_with_bundle(bundle, x_df)
+        eval_uid = f"eval_{uuid4().hex[:12]}"
+        saved = 0
+        if pending_flows:
+            if progress_callback:
+                progress_callback(
+                    50,
+                    f"Scoring {len(pending_flows)} flow(s) via {bundle.schema_version}...",
+                )
+            x_df, ordered_ids = extract_features_from_network_flows(pending_flows)
+            preds = predict_with_bundle(bundle, x_df)
 
-        rows_to_save: list[dict[str, Any]] = []
-        class_counts: dict[str, int] = {}
-        for fid, pred in zip(ordered_ids, preds, strict=False):
-            cls_name = pred["predicted_class"]
-            class_counts[cls_name] = class_counts.get(cls_name, 0) + 1
-            rows_to_save.append(
-                {
-                    "flow_id": fid,
-                    "model_id": model.id,
-                    "model_name": model.model_name,
-                    "model_version": model.model_version,
-                    "model_type": model.model_type,
-                    **pred,
-                }
+            rows_to_save: list[dict[str, Any]] = []
+            for fid, pred in zip(ordered_ids, preds, strict=False):
+                rows_to_save.append(
+                    {
+                        "flow_id": fid,
+                        "model_id": model.id,
+                        "experiment_id": model.experiment_id,
+                        "evaluation_uid": eval_uid,
+                        "model_name": model.model_name,
+                        "model_version": model.model_version,
+                        "model_type": model.model_type,
+                        **pred,
+                    }
+                )
+            saved = self._database.save_flow_predictions(rows_to_save)
+            existing_preds = self._database.get_predictions_for_model(
+                model.id, flow_ids=ordered_flow_ids
             )
+        else:
+            eval_uid = "reused_cached"
+            if progress_callback:
+                progress_callback(
+                    70,
+                    f"Reusing {len(existing_preds)} existing validated predictions "
+                    "(no duplicates).",
+                )
 
-        saved = self._database.save_flow_predictions(rows_to_save)
+        class_counts: dict[str, int] = {}
+        suspicious_count = 0
+        for fid in ordered_flow_ids:
+            pred_row = existing_preds.get(fid)
+            if pred_row is None:
+                continue
+            cls_name = pred_row.predicted_class
+            class_counts[cls_name] = class_counts.get(cls_name, 0) + 1
+            if cls_name.upper() not in {"BENIGN", "NORMAL"} and pred_row.schema_compatibility_ok:
+                suspicious_count += 1
+
+        exp = self._database.get_ml_experiment(model.experiment_id)
+        top_importances: list[dict[str, Any]] = []
+        if exp is not None and exp.feature_importance_json:
+            try:
+                raw_imp = json.loads(exp.feature_importance_json)
+                if isinstance(raw_imp, list):
+                    top_importances = [
+                        item for item in raw_imp[:8] if isinstance(item, dict) and "feature" in item
+                    ]
+            except json.JSONDecodeError:
+                top_importances = []
+
+        reused_count = max(0, len(ordered_flow_ids) - len(pending_flows))
         self._database.record_system_event(
             level="INFO",
             source="services.ml",
-            title=f"Evaluated {saved} Flows ({model.model_name} {model.model_version})",
-            detail=f"Prediction breakdown: {json.dumps(class_counts)}",
+            title=(
+                f"Evaluated {len(existing_preds)} Flows "
+                f"({model.model_name} {model.model_version})"
+            ),
+            detail=(
+                f"new={saved} | reused={reused_count} | suspicious={suspicious_count} | "
+                f"breakdown={json.dumps(class_counts)}"
+            ),
             is_demo=False,
         )
         if progress_callback:
-            progress_callback(100, f"Evaluated {saved} flows.")
+            progress_callback(100, f"Evaluated {len(existing_preds)} flows.")
 
         return {
             "model_id": model.id,
             "model_name": model.model_name,
             "model_version": model.model_version,
             "model_type": model.model_type,
-            "evaluated_count": saved,
+            "algorithm": model.algorithm,
+            "experiment_id": model.experiment_id,
+            "schema_version": bundle.schema_version,
+            "decision_threshold": bundle.decision_threshold,
+            "score_type": (
+                "anomaly_score" if model.model_type == "anomaly_detection" else "probability"
+            ),
+            "target_classes": list(bundle.target_classes),
+            "evaluation_uid": eval_uid,
+            "evaluated_count": len(existing_preds),
+            "newly_evaluated_count": saved,
+            "reused_count": reused_count,
+            "suspicious_count": suspicious_count,
             "class_counts": class_counts,
+            "top_feature_importances": top_importances,
         }
 
     def list_cross_dataset_evaluations(self, limit: int = 50):
