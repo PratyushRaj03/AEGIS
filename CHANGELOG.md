@@ -17,7 +17,12 @@ All notable changes to **AEGIS** are documented in this file.
   - Safely migrated SQLite schema to `6.0.0-phase6` via `ALTER TABLE` helpers preserving all Phase 1–5 records.
   - Upgraded `InvestigationLabPage` with an active/registered `ML Model` selector (`_model_combo`), `Re-run ML Inference` toggle, `ML Evidence & Explanations` tab with correlated entities table, and interactive `Fact vs Prediction Separation` explorer.
 - **Automated Integration, Migration & UI Tests (`tests/test_phase6_integration.py`):**
-  - Added 5 Phase 6 tests verifying prediction deduplication, multi-model scoping, `IsolationForest` anomaly score isolation, multi-flow correlation, Phase 5->6 migration, tampered/cancelled ML retention, real CICIDS2017 + `aegis_flow_classifier v1` end-to-end execution, and desktop UI rendering (`74` passing tests, `ruff check .` clean).
+  - Added 5 Phase 6 tests verifying prediction deduplication, multi-model scoping, `IsolationForest` anomaly score isolation, multi-flow correlation, Phase 5->6 migration, tampered/cancelled ML retention, real CICIDS2017 + `aegis_flow_classifier v1` end-to-end execution, and desktop UI rendering.
+
+### Audited & Fixed (`[0.6.0]` Final Independent Audit)
+- **Flow Limit Alignment Across Inference & Detection (`app/services/ml_service.py`, `app/orchestration/graph.py`):** Added `flow_limit: int = 500` to `MLService.evaluate_network_flows()` and passed `request.flow_limit` from the `ml_inference` node so `ml_inference` and `ThreatDetectionAgent` score the exact same flow window.
+- **Fact-vs-Prediction Source Type Accuracy & Partial Epistemic Persistence (`app/orchestration/graph.py`, `app/services/orchestration_service.py`):** Extracted `InvestigationOrchestrator.build_epistemic_and_confidence()`, reconciled `per_flow_suspicious_findings` / `ml_cluster_findings` / `filtered_below_min_confidence` counts, aligned `verified_facts` strictly with genuine factual agent `source_type` values (`ml_inference_batch`, `network_flow`, `network_flow_group`, `system_log_group`, `log_temporal_cluster`, `security_log_entry`, `local_threat_intel`, `external_threat_intel` — never `flow_prediction` or unverified checks), and retained partial epistemic/confidence structures on cancelled and timed-out investigations.
+- **Audit Regression Coverage (`tests/test_phase6_integration.py`):** Added 2 regression tests (`test_audit_math_accounting_flow_limit_provenance_and_epistemic_boundaries`, `test_audit_tampered_active_model_blocked_cleanly_in_orchestration`) + verified migration preservation on a live copy of `data/aegis.db` (`76` total passing tests, `ruff check .` clean).
 
 ## [0.5.1] - 2026-12-13 — Phase 5 Final Audit & Merge into `main`
 

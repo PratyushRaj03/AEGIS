@@ -197,6 +197,7 @@ class OrchestrationService:
             }
         except WorkerCancelledError as exc:
             sel_m = partial_sink.get("selected_model") or {}
+            built_partial = self._orchestrator.build_epistemic_and_confidence(partial_sink)
             self._database.complete_investigation(
                 inv_rec.id,
                 status="cancelled",
@@ -205,10 +206,7 @@ class OrchestrationService:
                 supervisor_decisions=partial_sink.get("supervisor_decisions") or [],
                 agent_results=partial_sink.get("agent_results") or {},
                 evidence_refs=partial_sink.get("evidence_refs") or [],
-                correlated_findings=[
-                    *(partial_sink.get("correlated_findings") or []),
-                    *(partial_sink.get("raw_findings") or []),
-                ],
+                correlated_findings=built_partial["consolidated_findings"],
                 recommendations=partial_sink.get("recommendations") or [],
                 missing_evidence=partial_sink.get("missing_evidence") or [],
                 consolidated_summary=(
@@ -218,10 +216,12 @@ class OrchestrationService:
                 model_id=sel_m.get("model_id"),
                 model_name=sel_m.get("model_name"),
                 model_version=sel_m.get("model_version"),
-                evaluated_flow_count=int(partial_sink.get("evaluated_flow_count", 0)),
-                suspicious_flow_count=int(partial_sink.get("suspicious_flow_count", 0)),
-                prediction_summary=partial_sink.get("prediction_summary") or {},
+                evaluated_flow_count=built_partial["evaluated_flow_count"],
+                suspicious_flow_count=built_partial["suspicious_flow_count"],
+                prediction_summary=built_partial["prediction_summary"],
+                epistemic_sections=built_partial["epistemic_sections"],
                 correlated_entities=partial_sink.get("correlated_entities") or [],
+                confidence_assessment=built_partial["confidence_assessment"],
                 error_message=str(exc),
             )
             self._database.update_processing_job(
@@ -238,6 +238,7 @@ class OrchestrationService:
         except InvestigationTimeoutError as exc:
             msg = redact_sensitive_text(str(exc))
             sel_m = partial_sink.get("selected_model") or {}
+            built_partial = self._orchestrator.build_epistemic_and_confidence(partial_sink)
             self._database.complete_investigation(
                 inv_rec.id,
                 status="timed_out",
@@ -246,20 +247,19 @@ class OrchestrationService:
                 supervisor_decisions=partial_sink.get("supervisor_decisions") or [],
                 agent_results=partial_sink.get("agent_results") or {},
                 evidence_refs=partial_sink.get("evidence_refs") or [],
-                correlated_findings=[
-                    *(partial_sink.get("correlated_findings") or []),
-                    *(partial_sink.get("raw_findings") or []),
-                ],
+                correlated_findings=built_partial["consolidated_findings"],
                 recommendations=partial_sink.get("recommendations") or [],
                 missing_evidence=partial_sink.get("missing_evidence") or [],
                 consolidated_summary=f"Investigation stopped cleanly on timeout: {msg}",
                 model_id=sel_m.get("model_id"),
                 model_name=sel_m.get("model_name"),
                 model_version=sel_m.get("model_version"),
-                evaluated_flow_count=int(partial_sink.get("evaluated_flow_count", 0)),
-                suspicious_flow_count=int(partial_sink.get("suspicious_flow_count", 0)),
-                prediction_summary=partial_sink.get("prediction_summary") or {},
+                evaluated_flow_count=built_partial["evaluated_flow_count"],
+                suspicious_flow_count=built_partial["suspicious_flow_count"],
+                prediction_summary=built_partial["prediction_summary"],
+                epistemic_sections=built_partial["epistemic_sections"],
                 correlated_entities=partial_sink.get("correlated_entities") or [],
+                confidence_assessment=built_partial["confidence_assessment"],
                 error_message=msg,
             )
             self._database.update_processing_job(

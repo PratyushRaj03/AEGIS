@@ -366,6 +366,7 @@ class MLService:
         flow_ids: list[int] | None = None,
         *,
         capture_id: int | None = None,
+        flow_limit: int = 500,
         force_re_evaluate: bool = False,
         progress_callback: Callable[[int, str], None] | None = None,
         cancel_event: Event | None = None,
@@ -395,7 +396,7 @@ class MLService:
             raise
 
         flows = self._database.list_flows_by_ids(
-            flow_ids=flow_ids, capture_id=capture_id, limit=500
+            flow_ids=flow_ids, capture_id=capture_id, limit=max(1, int(flow_limit))
         )
         if not flows:
             raise MLError("No persisted network flows found to evaluate.")

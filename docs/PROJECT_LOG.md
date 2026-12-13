@@ -13,7 +13,10 @@ Chronological engineering log of implemented features, modifications, and bug fi
 2. **Explainable Threat Detection & Cross-Signal Correlation (`app/agents/threat_detection_agent.py`, `investigation_agent.py`, `incident_response_agent.py`)**
    - Surfaced per-flow feature drivers paired with normalized `aegis.flow.v1` values, threshold uncertainty / `IsolationForest` outlier disclaimers, multi-flow statistical co-occurrence clusters (`ml_attribute_cluster`), clean `0`-alert verdicts, and expanded `InvestigationAgent` entity correlation (`src_ip`, `dst_ip`, `flow_id`).
 3. **Integrated LangGraph ML Node, Epistemic Separation & Investigation Lab UI (`app/orchestration/`, `orchestration_service.py`, `investigation_lab_page.py`)**
-   - Inserted validated `ml_inference` stage ahead of `threat_detection` inside `StateGraph`, partitioned results into 5 explicit epistemic tiers, upgraded `InvestigationLabPage` with ML model selector + explanations + fact-vs-prediction explorer, updated `app_version="0.6.0"`, and verified `74` passing tests + clean `ruff check .` + real CICIDS2017 `aegis_flow_classifier v1` end-to-end execution.
+   - Inserted validated `ml_inference` stage ahead of `threat_detection` inside `StateGraph`, partitioned results into 5 explicit epistemic tiers, upgraded `InvestigationLabPage` with ML model selector + explanations + fact-vs-prediction explorer, updated `app_version="0.6.0"`, and verified real CICIDS2017 `aegis_flow_classifier v1` end-to-end execution.
+
+### Audit Modifications & Fixes (2026-12-13)
+- **Phase 6 Independent Audit (`app/services/ml_service.py`, `app/orchestration/graph.py`, `app/services/orchestration_service.py`, `tests/test_phase6_integration.py`):** Aligned `flow_limit` across `ml_inference` and `ThreatDetectionAgent`, extracted shared `build_epistemic_and_confidence()` helper reconciling per-flow vs cluster vs filtered counts, corrected `verified_facts` `source_type` allowlist (`network_flow_group`, `system_log_group`, `log_temporal_cluster`, `local_threat_intel`, etc.) so predictions and unverified IOCs never leak into `verified_facts`, persisted partial epistemic/confidence structures on cancelled/timed-out runs, verified lossless migration on a copy of `data/aegis.db`, and added 2 audit regression tests (`76` total passing tests, `ruff check .` clean).
 
 ---
 

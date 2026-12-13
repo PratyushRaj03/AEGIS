@@ -406,3 +406,126 @@ def test_phase6_investigation_lab_ui_model_selector_ml_explanations_and_epistemi
         assert "5. ADVISORY RECOMMENDATIONS" not in page._epistemic_view.toPlainText()
     finally:
         window.close()
+
+
+def test_audit_math_accounting_flow_limit_provenance_and_epistemic_boundaries(
+    isolated_context: ApplicationContext,
+    tmp_path: Path,
+) -> None:
+    """Audit flow_limit sync, prediction accounting, full provenance links & factual bounds."""
+    rf_info, cap_info = _seed_model_and_pcap(isolated_context, tmp_path, model_name="audit_rf")
+    isolated_context.paths.threat_intel_dir.joinpath("local_indicators.json").write_text(
+        json.dumps(
+            {
+                "indicators": {
+                    "198.51.100.44": {
+                        "severity": "critical",
+                        "threat_type": "scanner",
+                        "description": "Audit IOC hit",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out = isolated_context.orchestration_service.run_investigation(
+        InvestigationRequest(
+            title="Audit Accounting & Epistemic Bound",
+            request_type="full_investigation",
+            model_id=rf_info["model_id"],
+            capture_id=cap_info["capture_id"],
+            flow_limit=4,
+            max_steps=14,
+        )
+    )
+    res = out["result"]
+    assert res["status"] == "completed"
+
+    # 1. Flow limit parity across ml_inference, ThreatDetectionAgent, and ConsolidatedResult
+    td_metrics = res["agent_results"]["threat_detection"]["metrics"]
+    assert res["evaluated_flow_count"] == 4
+    assert td_metrics["flows_evaluated"] == 4
+    assert sum(res["prediction_summary"]["class_counts"].values()) == 4
+
+    # 2. Suspicious flow accounting identity
+    ca = res["confidence_assessment"]
+    assert ca["ml_evaluated_flows"] == 4
+    assert ca["ml_per_flow_findings"] + ca["ml_filtered_below_confidence"] == (
+        res["suspicious_flow_count"]
+    )
+
+    # 3. Every per-flow ML finding references real FlowPrediction, MLExperiment, Model, and Flow
+    allowed_fact_sources = {
+        "sqlite_inventory",
+        "model_registry",
+        "ml_inference_batch",
+        "network_flow",
+        "network_flow_group",
+        "system_log_group",
+        "log_temporal_cluster",
+        "security_log_entry",
+        "local_threat_intel",
+        "external_threat_intel",
+    }
+    for fact in res["epistemic_sections"]["verified_facts"]:
+        assert fact["source"] in allowed_fact_sources
+    for pred_f in res["epistemic_sections"]["ml_predictions"]:
+        assert pred_f["metadata"].get("is_verified_incident") is False
+        if pred_f["category"] == "ml_threat_prediction":
+            meta = pred_f["metadata"]
+            assert isinstance(meta.get("prediction_id"), int)
+            assert meta.get("experiment_id") == rf_info["experiment_id"]
+            assert meta.get("model_id") == rf_info["model_id"]
+            assert isinstance(meta.get("flow_id"), int)
+            assert pred_f["evidence_refs"]
+
+    # 4. Partial epistemic sections preserved when cancelled right after Step 1
+    cancel_ev = Event()
+
+    def _cancel_step2(_pct: int, msg: str) -> None:
+        if "[Step 2/" in msg:
+            cancel_ev.set()
+
+    with pytest.raises(WorkerCancelledError):
+        isolated_context.orchestration_service.run_investigation(
+            InvestigationRequest(
+                title="Audit Partial Epistemic Cancel",
+                request_type="full_investigation",
+                model_id=rf_info["model_id"],
+                flow_limit=4,
+            ),
+            progress_callback=_cancel_step2,
+            cancel_event=cancel_ev,
+        )
+    latest = isolated_context.orchestration_service.list_investigations(limit=1)[0]
+    partial_ep = json.loads(latest.epistemic_sections_json)
+    partial_ca = json.loads(latest.confidence_assessment_json)
+    assert partial_ep and "verified_facts" in partial_ep
+    assert partial_ca["ml_evaluated_flows"] == 4
+
+
+def test_audit_tampered_active_model_blocked_cleanly_in_orchestration(
+    isolated_context: ApplicationContext,
+    tmp_path: Path,
+) -> None:
+    """Tampered active model fails SHA-256 cleanly in ml_inference & ThreatDetectionAgent."""
+    rf_info, _ = _seed_model_and_pcap(isolated_context, tmp_path, model_name="tamper_rf")
+    Path(rf_info["artifact_path"]).write_bytes(b"corrupted-weights-audit")
+
+    out = isolated_context.orchestration_service.run_investigation(
+        InvestigationRequest(
+            title="Tampered Model Audit",
+            request_type="full_investigation",
+            model_id=rf_info["model_id"],
+            max_steps=14,
+        )
+    )
+    res = out["result"]
+    assert res["status"] == "completed"
+    seq_by_node = {step["node"]: step for step in res["execution_sequence"]}
+    assert seq_by_node["ml_inference"]["status"] == "failed"
+    assert seq_by_node["threat_detection"]["status"] == "failed"
+    assert any("ml_inference failed cleanly" in m for m in res["missing_evidence"])
+    assert any("threat_detection failed cleanly" in m for m in res["missing_evidence"])
+    assert res["evaluated_flow_count"] == 0

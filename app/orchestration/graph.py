@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
@@ -611,6 +611,7 @@ class InvestigationOrchestrator:
                 inf_summary = self._ml_service.evaluate_network_flows(
                     model.id,
                     capture_id=request.capture_id,
+                    flow_limit=request.flow_limit,
                     force_re_evaluate=request.force_ml_re_evaluate,
                     cancel_event=cancel_event,
                 )
@@ -926,20 +927,16 @@ class InvestigationOrchestrator:
         return _node
 
     @staticmethod
-    def _finalize_node(state: InvestigationState) -> dict[str, Any]:
-        status = str(state.get("status", "running"))
-        if status == "running":
-            status = "completed"
-
-        executed = state.get("executed_agents", [])
-        skipped = state.get("skipped_agents", [])
-        raw_findings = state.get("raw_findings", [])
-        corr_findings = state.get("correlated_findings", [])
-        recs = state.get("recommendations", [])
-        ev_refs = state.get("evidence_refs", [])
-        missing = state.get("missing_evidence", [])
-        ctx = state.get("available_context", {})
-        sel_model = state.get("selected_model") or {}
+    def build_epistemic_and_confidence(
+        state: Mapping[str, Any] | InvestigationState,
+    ) -> dict[str, Any]:
+        """Partition investigation artifacts into epistemic tiers & reconcile ML/agent counts."""
+        raw_findings = list(state.get("raw_findings", []))
+        corr_findings = list(state.get("correlated_findings", []))
+        recs = list(state.get("recommendations", []))
+        ev_refs = list(state.get("evidence_refs", []))
+        ctx = dict(state.get("available_context", {}))
+        sel_model = dict(state.get("selected_model") or {})
         pred_summary = dict(state.get("prediction_summary") or {})
         evaluated_cnt = int(
             state.get("evaluated_flow_count", pred_summary.get("evaluated_count", 0))
@@ -958,6 +955,14 @@ class InvestigationOrchestrator:
             if f.get("category")
             in {"ml_threat_prediction", "anomaly_score_outlier", "ml_attribute_cluster"}
         ]
+        per_flow_ml_cnt = sum(
+            1
+            for f in ml_predictions
+            if f.get("category") in {"ml_threat_prediction", "anomaly_score_outlier"}
+        )
+        cluster_ml_cnt = sum(
+            1 for f in ml_predictions if f.get("category") == "ml_attribute_cluster"
+        )
         ti_matches: list[dict[str, Any]] = [
             f
             for f in consolidated
@@ -993,14 +998,19 @@ class InvestigationOrchestrator:
                     "source": "model_registry",
                 }
             )
+        # Only factual log/flow/checksum/matched-TI evidence may enter verified_facts;
+        # predictions ("flow_prediction"), unverified/private checks, and syntheses stay out.
         for ev in ev_refs:
             stype = str(ev.get("source_type", ""))
             if stype in {
                 "ml_inference_batch",
                 "network_flow",
-                "log_file",
-                "system_event",
-                "local_json",
+                "network_flow_group",
+                "system_log_group",
+                "log_temporal_cluster",
+                "security_log_entry",
+                "local_threat_intel",
+                "external_threat_intel",
             }:
                 verified_facts.append(
                     {
@@ -1019,17 +1029,32 @@ class InvestigationOrchestrator:
             "analyst_recommendations": recs,
         }
 
+        td_res = (state.get("agent_results") or {}).get("threat_detection") or {}
+        td_metrics = td_res.get("metrics") if isinstance(td_res, dict) else {}
+        filtered_below_conf = int((td_metrics or {}).get("filtered_below_min_confidence", 0))
+        if td_metrics and int(td_metrics.get("flows_evaluated", 0)) > 0 and evaluated_cnt == 0:
+            evaluated_cnt = int(td_metrics["flows_evaluated"])
+            suspicious_cnt = int(td_metrics.get("suspicious_flagged", 0)) + filtered_below_conf
+
+        if pred_summary:
+            pred_summary["per_flow_suspicious_findings"] = per_flow_ml_cnt
+            pred_summary["ml_cluster_findings"] = cluster_ml_cnt
+            pred_summary["filtered_below_min_confidence"] = filtered_below_conf
+
         uncertain_notes: list[str] = []
         if sel_model.get("model_type") == "anomaly_detection":
             uncertain_notes.append(
                 "IsolationForest produces uncalibrated anomaly scores (NOT threat probabilities)."
             )
-        td_res = (state.get("agent_results") or {}).get("threat_detection") or {}
-        td_metrics = td_res.get("metrics") if isinstance(td_res, dict) else {}
         if td_metrics and int(td_metrics.get("uncertain_flagged", 0)) > 0:
             uncertain_notes.append(
                 f"{td_metrics['uncertain_flagged']} flagged prediction(s) lie near the "
                 "decision threshold or lack calibrated probabilities."
+            )
+        if filtered_below_conf > 0:
+            uncertain_notes.append(
+                f"{filtered_below_conf} non-benign prediction(s) fell below "
+                "min_confidence threshold."
             )
         uncertain_notes.append(
             "Phase 3.5 cross-capture domain caveat: supervised ML predictions do not "
@@ -1039,8 +1064,14 @@ class InvestigationOrchestrator:
         confidence_assessment = {
             "ml_evaluated_flows": evaluated_cnt,
             "ml_suspicious_flows": suspicious_cnt,
+            "ml_per_flow_findings": per_flow_ml_cnt,
+            "ml_cluster_findings": cluster_ml_cnt,
+            "ml_filtered_below_confidence": filtered_below_conf,
+            "verified_facts_count": len(epistemic_sections["verified_facts"]),
             "ti_confirmed_hits": sum(
-                1 for item in ti_matches if "hit" in str(item.get("category", "")).lower()
+                1
+                for item in ti_matches
+                if item.get("category") == "verified_threat_intel_hit"
             ),
             "corroborated_entities_count": len(state.get("correlated_entities", [])),
             "uncertainty_notes": uncertain_notes,
@@ -1062,6 +1093,35 @@ class InvestigationOrchestrator:
                 }
                 for ev in ev_refs[:30]
             ]
+
+        return {
+            "evaluated_flow_count": evaluated_cnt,
+            "suspicious_flow_count": suspicious_cnt,
+            "prediction_summary": pred_summary,
+            "epistemic_sections": epistemic_sections,
+            "confidence_assessment": confidence_assessment,
+            "timeline": timeline,
+            "consolidated_findings": consolidated,
+        }
+
+    @classmethod
+    def _finalize_node(cls, state: InvestigationState) -> dict[str, Any]:
+        status = str(state.get("status", "running"))
+        if status == "running":
+            status = "completed"
+
+        executed = state.get("executed_agents", [])
+        skipped = state.get("skipped_agents", [])
+        raw_findings = state.get("raw_findings", [])
+        corr_findings = state.get("correlated_findings", [])
+        recs = state.get("recommendations", [])
+        ev_refs = state.get("evidence_refs", [])
+        missing = state.get("missing_evidence", [])
+        sel_model = state.get("selected_model") or {}
+
+        built = cls.build_epistemic_and_confidence(state)
+        evaluated_cnt = built["evaluated_flow_count"]
+        suspicious_cnt = built["suspicious_flow_count"]
 
         if status in {"cancelled", "timed_out"}:
             summary = (
@@ -1091,10 +1151,10 @@ class InvestigationOrchestrator:
             "status": status,
             "evaluated_flow_count": evaluated_cnt,
             "suspicious_flow_count": suspicious_cnt,
-            "prediction_summary": pred_summary,
-            "epistemic_sections": epistemic_sections,
-            "confidence_assessment": confidence_assessment,
-            "timeline": timeline,
-            "correlated_findings": consolidated,
+            "prediction_summary": built["prediction_summary"],
+            "epistemic_sections": built["epistemic_sections"],
+            "confidence_assessment": built["confidence_assessment"],
+            "timeline": built["timeline"],
+            "correlated_findings": built["consolidated_findings"],
             "consolidated_summary": summary,
         }
