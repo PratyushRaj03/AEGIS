@@ -444,16 +444,21 @@ class InvestigationLabPage(BasePage):
 
         raw_focus = self._focus_edit.text().strip()
         indicators = [part.strip() for part in raw_focus.split(",") if part.strip()]
-        request = InvestigationRequest(
-            title=title,
-            request_type=self._mode_combo.currentData(),
-            focus_indicator=indicators[0] if indicators else "",
-            indicators=indicators,
-            max_steps=self._max_steps_spin.value(),
-            timeout_sec=self._timeout_spin.value(),
-            allow_second_pass=self._second_pass_cb.isChecked(),
-            use_llm=self._use_llm_cb.isChecked(),
-        )
+        try:
+            request = InvestigationRequest(
+                title=title,
+                request_type=self._mode_combo.currentData(),
+                focus_indicator=indicators[0] if indicators else "",
+                indicators=indicators,
+                max_steps=self._max_steps_spin.value(),
+                timeout_sec=self._timeout_spin.value(),
+                allow_second_pass=self._second_pass_cb.isChecked(),
+                use_llm=self._use_llm_cb.isChecked(),
+            )
+        except Exception as exc:
+            self._context_badge.set_state("INVALID INPUT", "error")
+            self._progress_lbl.setText(f"Invalid request input: {exc}")
+            return
         worker = OrchestrationWorker(self._service, request)
         self._active_worker = worker
         self._set_running_state(True, f"Starting LangGraph investigation '{title}'...")
@@ -500,12 +505,14 @@ class InvestigationLabPage(BasePage):
         self._progress_lbl.setText(f"Cancelled: {reason}")
         self._context_badge.set_state("CANCELLED", "standby")
         self._reload_history(load_latest=True)
+        self.investigation_updated.emit()
 
     def _on_worker_failed(self, error_msg: str) -> None:
         self._progress_bar.setValue(0)
         self._progress_lbl.setText(f"Failed: {error_msg}")
         self._context_badge.set_state("FAILED", "error")
         self._reload_history(load_latest=True)
+        self.investigation_updated.emit()
 
     def _on_worker_finished(self) -> None:
         self._active_worker = None

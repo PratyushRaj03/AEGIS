@@ -115,6 +115,7 @@ class InvestigationOrchestrator:
         investigation_uid: str,
         progress_callback: ProgressCallback | None = None,
         cancel_event: Event | None = None,
+        partial_state_sink: dict[str, Any] | None = None,
     ) -> ConsolidatedInvestigationResult:
         """Build, compile, and run a bounded LangGraph StateGraph investigation."""
         started_dt = datetime.now(UTC)
@@ -128,6 +129,7 @@ class InvestigationOrchestrator:
             request=request,
             progress_callback=progress_callback,
             cancel_event=cancel_event,
+            partial_state_sink=partial_state_sink,
         )
 
         initial_inds = list(request.indicators)
@@ -226,15 +228,26 @@ class InvestigationOrchestrator:
         request: InvestigationRequest,
         progress_callback: ProgressCallback | None,
         cancel_event: Event | None,
+        partial_state_sink: dict[str, Any] | None = None,
     ):
         builder = StateGraph(InvestigationState)
 
+        def _sync_sink(state: InvestigationState, patch: dict[str, Any]) -> dict[str, Any]:
+            if partial_state_sink is not None:
+                merged = {**state, **patch}
+                partial_state_sink.clear()
+                partial_state_sink.update(merged)
+            return patch
+
         def _supervisor(state: InvestigationState) -> dict[str, Any]:
-            return self._supervisor_node(
+            return _sync_sink(
                 state,
-                request=request,
-                progress_callback=progress_callback,
-                cancel_event=cancel_event,
+                self._supervisor_node(
+                    state,
+                    request=request,
+                    progress_callback=progress_callback,
+                    cancel_event=cancel_event,
+                ),
             )
 
         builder.add_node("supervisor", _supervisor)
@@ -246,15 +259,17 @@ class InvestigationOrchestrator:
             "investigation",
             "incident_response",
         ):
-            builder.add_node(
+            inner_node = self._make_agent_node(
                 aid,
-                self._make_agent_node(
-                    aid,
-                    request=request,
-                    progress_callback=progress_callback,
-                    cancel_event=cancel_event,
-                ),
+                request=request,
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
             )
+
+            def _wrapped_node(state: InvestigationState, fn=inner_node) -> dict[str, Any]:
+                return _sync_sink(state, fn(state))
+
+            builder.add_node(aid, _wrapped_node)
             builder.add_edge(aid, "supervisor")
 
         builder.add_node("finalize", self._finalize_node)
@@ -363,86 +378,73 @@ class InvestigationOrchestrator:
                 skipped.append(agent_id)
                 missing.append(reason)
 
-        # 2. Collection agents routing (skip missing/irrelevant inputs!)
+        # 2. Collection agents routing following allowed order (skip missing inputs)
         next_node: str | None = None
         rationale = ""
         followup_inds: list[str] = list(state.get("followup_indicators", []))
         second_pass_requested = bool(state.get("second_pass_requested", False))
 
-        if (
-            "network_monitoring" in allowed
-            and "network_monitoring" not in executed
-            and "network_monitoring" not in skipped
-        ):
-            if int(ctx.get("flows_count", 0)) > 0 or request.request_type == "network_triage":
-                next_node = "network_monitoring"
-                rationale = (
-                    "Routing to Network Monitoring Agent "
-                    f"({ctx.get('flows_count', 0)} persisted flow(s))."
-                )
-            else:
+        for candidate in allowed:
+            if candidate in ("investigation", "incident_response"):
+                continue
+            if candidate in executed or candidate in skipped:
+                continue
+
+            if candidate == "network_monitoring":
+                if int(ctx.get("flows_count", 0)) > 0 or request.request_type == "network_triage":
+                    next_node = "network_monitoring"
+                    rationale = (
+                        "Routing to Network Monitoring Agent "
+                        f"({ctx.get('flows_count', 0)} persisted flow(s))."
+                    )
+                    break
                 _note_skip(
                     "network_monitoring",
                     "Network Monitoring skipped: 0 PCAP flows imported in SQLite.",
                 )
 
-        if (
-            next_node is None
-            and "threat_detection" in allowed
-            and "threat_detection" not in executed
-            and "threat_detection" not in skipped
-        ):
-            has_ml = int(ctx.get("validated_models_count", 0)) > 0
-            has_flows = int(ctx.get("flows_count", 0)) > 0
-            if (has_ml and has_flows) or request.request_type == "ml_threat_audit":
-                next_node = "threat_detection"
-                rationale = (
-                    "Routing to Threat Detection Agent "
-                    f"({ctx.get('validated_models_count', 0)} model(s), "
-                    f"{ctx.get('flows_count', 0)} flow(s))."
-                )
-            else:
+            elif candidate == "threat_detection":
+                has_ml = int(ctx.get("validated_models_count", 0)) > 0
+                has_flows = int(ctx.get("flows_count", 0)) > 0
+                if (has_ml and has_flows) or request.request_type == "ml_threat_audit":
+                    next_node = "threat_detection"
+                    rationale = (
+                        "Routing to Threat Detection Agent "
+                        f"({ctx.get('validated_models_count', 0)} model(s), "
+                        f"{ctx.get('flows_count', 0)} flow(s))."
+                    )
+                    break
                 _note_skip(
                     "threat_detection",
                     "Threat Detection skipped: requires >=1 validated ML model and >=1 flow.",
                 )
 
-        if (
-            next_node is None
-            and "log_analysis" in allowed
-            and "log_analysis" not in executed
-            and "log_analysis" not in skipped
-        ):
-            if (
-                bool(ctx.get("log_exists"))
-                or int(ctx.get("db_events_count", 0)) > 0
-                or request.request_type == "log_audit"
-            ):
-                next_node = "log_analysis"
-                rationale = (
-                    "Routing to Log Analysis Agent to audit structured logs and SQLite events."
-                )
-            else:
+            elif candidate == "log_analysis":
+                if (
+                    bool(ctx.get("log_exists"))
+                    or int(ctx.get("db_events_count", 0)) > 0
+                    or request.request_type == "log_audit"
+                ):
+                    next_node = "log_analysis"
+                    rationale = (
+                        "Routing to Log Analysis Agent to audit structured logs and SQLite events."
+                    )
+                    break
                 _note_skip("log_analysis", "Log Analysis skipped: no logs or DB events available.")
 
-        if (
-            next_node is None
-            and "threat_intelligence" in allowed
-            and "threat_intelligence" not in executed
-            and "threat_intelligence" not in skipped
-        ):
-            discovered = state.get("discovered_indicators", [])
-            if (
-                discovered
-                or int(ctx.get("flows_count", 0)) > 0
-                or request.request_type == "ioc_enrichment"
-            ):
-                next_node = "threat_intelligence"
-                rationale = (
-                    f"Routing to Threat Intelligence Agent ({len(discovered)} indicator(s), "
-                    f"{ctx.get('local_ti_feed_count', 0)} local IOC(s))."
-                )
-            else:
+            elif candidate == "threat_intelligence":
+                discovered = state.get("discovered_indicators", [])
+                if (
+                    discovered
+                    or int(ctx.get("flows_count", 0)) > 0
+                    or request.request_type == "ioc_enrichment"
+                ):
+                    next_node = "threat_intelligence"
+                    rationale = (
+                        f"Routing to Threat Intelligence Agent ({len(discovered)} indicator(s), "
+                        f"{ctx.get('local_ti_feed_count', 0)} local IOC(s))."
+                    )
+                    break
                 _note_skip(
                     "threat_intelligence",
                     "Threat Intelligence skipped: no explicit or flow indicators available.",
@@ -544,9 +546,12 @@ class InvestigationOrchestrator:
             elif agent_id == "threat_detection" and request.model_id is not None:
                 params.setdefault("model_id", request.model_id)
             elif agent_id == "threat_intelligence":
+                is_pass2 = bool(state.get("followup_indicators"))
                 target_inds = state.get("followup_indicators") or discovered
                 if target_inds:
                     params.setdefault("indicators", list(dict.fromkeys(target_inds)))
+                if is_pass2 or target_inds:
+                    params.setdefault("include_flow_endpoints", False)
                 for ind in params.get("indicators", []):
                     if ind not in checked:
                         checked.append(ind)
@@ -693,7 +698,8 @@ class InvestigationOrchestrator:
         ev_refs = state.get("evidence_refs", [])
         missing = state.get("missing_evidence", [])
 
-        consolidated = corr_findings if corr_findings else raw_findings
+        # Preserve both correlated findings AND upstream agent findings cleanly
+        consolidated = [*corr_findings, *raw_findings]
         if status in {"cancelled", "timed_out"}:
             summary = (
                 f"Investigation halted early ({status}): {state.get('error_message', '')} "

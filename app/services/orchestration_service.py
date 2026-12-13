@@ -134,12 +134,14 @@ class OrchestrationService:
             if progress_callback is not None:
                 progress_callback(pct, msg)
 
+        partial_sink: dict[str, Any] = {}
         try:
             result: ConsolidatedInvestigationResult = self._orchestrator.run(
                 request,
                 investigation_uid=inv_uid,
                 progress_callback=_report,
                 cancel_event=cancel_event,
+                partial_state_sink=partial_sink,
             )
             self._database.complete_investigation(
                 inv_rec.id,
@@ -188,7 +190,21 @@ class OrchestrationService:
             self._database.complete_investigation(
                 inv_rec.id,
                 status="cancelled",
-                consolidated_summary="Investigation cancelled by analyst.",
+                steps_executed=int(partial_sink.get("step_count", 0)),
+                execution_sequence=partial_sink.get("execution_sequence") or [],
+                supervisor_decisions=partial_sink.get("supervisor_decisions") or [],
+                agent_results=partial_sink.get("agent_results") or {},
+                evidence_refs=partial_sink.get("evidence_refs") or [],
+                correlated_findings=[
+                    *(partial_sink.get("correlated_findings") or []),
+                    *(partial_sink.get("raw_findings") or []),
+                ],
+                recommendations=partial_sink.get("recommendations") or [],
+                missing_evidence=partial_sink.get("missing_evidence") or [],
+                consolidated_summary=(
+                    f"Investigation cancelled by analyst after "
+                    f"{int(partial_sink.get('step_count', 0))} step(s)."
+                ),
                 error_message=str(exc),
             )
             self._database.update_processing_job(
@@ -207,6 +223,17 @@ class OrchestrationService:
             self._database.complete_investigation(
                 inv_rec.id,
                 status="timed_out",
+                steps_executed=int(partial_sink.get("step_count", 0)),
+                execution_sequence=partial_sink.get("execution_sequence") or [],
+                supervisor_decisions=partial_sink.get("supervisor_decisions") or [],
+                agent_results=partial_sink.get("agent_results") or {},
+                evidence_refs=partial_sink.get("evidence_refs") or [],
+                correlated_findings=[
+                    *(partial_sink.get("correlated_findings") or []),
+                    *(partial_sink.get("raw_findings") or []),
+                ],
+                recommendations=partial_sink.get("recommendations") or [],
+                missing_evidence=partial_sink.get("missing_evidence") or [],
                 consolidated_summary=f"Investigation stopped cleanly on timeout: {msg}",
                 error_message=msg,
             )

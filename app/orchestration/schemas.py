@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -23,6 +24,18 @@ OrchestrationAgentId = Literal[
     "investigation",
     "incident_response",
 ]
+
+
+_VALID_AGENT_IDS = frozenset(
+    {
+        "network_monitoring",
+        "threat_detection",
+        "log_analysis",
+        "threat_intelligence",
+        "investigation",
+        "incident_response",
+    }
+)
 
 
 class InvestigationRequest(BaseModel):
@@ -55,7 +68,23 @@ class InvestigationRequest(BaseModel):
             return []
         if not isinstance(value, list):
             raise ValueError("indicators must be a list of strings.")
-        return [str(x).strip() for x in value if str(x).strip()]
+        cleaned = [str(x).strip() for x in value if str(x).strip()]
+        if len(cleaned) > 100:
+            raise ValueError("indicators list cannot exceed 100 items.")
+        for item in cleaned:
+            if len(item) > 255:
+                raise ValueError("Each indicator must be <= 255 characters.")
+        return cleaned
+
+    @field_validator("agent_parameters")
+    @classmethod
+    def _validate_agent_params(cls, value: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        unknown = [k for k in value if k not in _VALID_AGENT_IDS]
+        if unknown:
+            raise ValueError(f"Unsupported agent_parameters key(s): {', '.join(unknown)}.")
+        if len(json.dumps(value, default=str)) > 32_768:
+            raise ValueError("agent_parameters payload exceeds 32 KB limit.")
+        return value
 
 
 class SupervisorDecision(BaseModel):
