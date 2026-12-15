@@ -37,8 +37,8 @@ class SystemLogsPage(BasePage):
         self._auto_refresh_timer.timeout.connect(self.reload_from_disk)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 18)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(14)
 
         panel = SectionPanel(
             "Local Rotating Application Logs",

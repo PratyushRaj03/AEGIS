@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from app.ml.trainer import SUPPORTED_ALGORITHMS, TrainingConfig
 from app.services.ml_service import MLService
 from app.services.system_status import SystemStatusSnapshot
+from app.ui.components.chart_theme import CHART_PALETTE, style_plot_widget
 from app.ui.components.empty_state import EmptyStateWidget
 from app.ui.components.metric_card import MetricCard
 from app.ui.components.section_panel import SectionPanel
@@ -84,8 +85,8 @@ class ModelLaboratoryPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
-        self._root_layout.setSpacing(12)
+        self._root_layout.setContentsMargins(20, 18, 20, 20)
+        self._root_layout.setSpacing(14)
         scroll.setWidget(container)
 
         self._build_status_strip()
@@ -115,7 +116,7 @@ class ModelLaboratoryPage(BasePage):
         row1.addWidget(self._dataset_readiness_lbl, 1)
 
         self._cancel_btn = QPushButton("Cancel Training")
-        self._cancel_btn.setObjectName("ActionButton")
+        self._cancel_btn.setObjectName("DangerButton")
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
         row1.addWidget(self._cancel_btn)
@@ -149,10 +150,10 @@ class ModelLaboratoryPage(BasePage):
         self._error_banner.setVisible(False)
         self._error_banner.setStyleSheet(
             f"background-color: {COLORS['accent_red_dim']};"
-            f"color: {COLORS['accent_red']};"
-            "border: 1px solid #642128;"
-            "border-radius: 4px;"
-            "padding: 6px 10px;"
+            f"color: #FF8A80;"
+            "border: 1px solid rgba(255, 69, 58, 90);"
+            "border-radius: 9px;"
+            "padding: 8px 12px;"
             "font-size: 12px;"
         )
         outer.addWidget(self._error_banner)
@@ -331,7 +332,7 @@ class ModelLaboratoryPage(BasePage):
 
         btn_row = QHBoxLayout()
         self._start_train_btn = QPushButton("Start Training Job")
-        self._start_train_btn.setObjectName("ActionButton")
+        self._start_train_btn.setObjectName("PrimaryButton")
         self._start_train_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._start_train_btn.clicked.connect(self._on_start_training_clicked)
         btn_row.addWidget(self._start_train_btn)
@@ -459,24 +460,20 @@ class ModelLaboratoryPage(BasePage):
         chart_grid = QGridLayout()
         chart_grid.setSpacing(10)
 
-        self._cmp_plot = pg.PlotWidget()
-        self._cmp_plot.setBackground(COLORS["bg_input"])
-        self._cmp_plot.showGrid(x=True, y=True, alpha=0.2)
-        self._cmp_plot.setTitle(
-            "Model Comparison (Test F1 / ROC-AUC)", color=COLORS["text_primary"], size="10pt"
+        self._cmp_plot = style_plot_widget(
+            pg.PlotWidget(),
+            title="Model Comparison (Test F1 / ROC-AUC)",
+            y_label="Score",
+            min_height=190,
         )
-        self._cmp_plot.setLabel("left", "Score", color=COLORS["text_secondary"])
-        self._cmp_plot.setMinimumHeight(180)
         chart_grid.addWidget(self._cmp_plot, 0, 0)
 
-        self._fi_plot = pg.PlotWidget()
-        self._fi_plot.setBackground(COLORS["bg_input"])
-        self._fi_plot.showGrid(x=True, y=True, alpha=0.2)
-        self._fi_plot.setTitle(
-            "Top Feature Importances", color=COLORS["text_primary"], size="10pt"
+        self._fi_plot = style_plot_widget(
+            pg.PlotWidget(),
+            title="Top Feature Importances",
+            y_label="Importance",
+            min_height=190,
         )
-        self._fi_plot.setLabel("left", "Importance", color=COLORS["text_secondary"])
-        self._fi_plot.setMinimumHeight(180)
         chart_grid.addWidget(self._fi_plot, 0, 1)
 
         chart_grid.setColumnStretch(0, 1)
@@ -536,7 +533,7 @@ class ModelLaboratoryPage(BasePage):
 
         btn_row = QHBoxLayout()
         self._run_cross_btn = QPushButton("Run Cross-Dataset Evaluation")
-        self._run_cross_btn.setObjectName("ActionButton")
+        self._run_cross_btn.setObjectName("PrimaryButton")
         self._run_cross_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._run_cross_btn.clicked.connect(self._on_run_cross_eval_clicked)
         btn_row.addWidget(self._run_cross_btn)
@@ -673,7 +670,7 @@ class ModelLaboratoryPage(BasePage):
 
         btn_row = QHBoxLayout()
         self._run_gen_btn = QPushButton("Run Generalization Investigation")
-        self._run_gen_btn.setObjectName("ActionButton")
+        self._run_gen_btn.setObjectName("PrimaryButton")
         self._run_gen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._run_gen_btn.clicked.connect(self._on_run_gen_clicked)
         btn_row.addWidget(self._run_gen_btn)
@@ -1633,7 +1630,7 @@ class ModelLaboratoryPage(BasePage):
             xs = list(range(len(top_fi)))
             heights = [float(item["importance"]) for item in top_fi]
             self._fi_plot.addItem(
-                pg.BarGraphItem(x=xs, height=heights, width=0.55, brush=COLORS["accent_emerald"])
+                pg.BarGraphItem(x=xs, height=heights, width=0.55, brush=CHART_PALETTE["emerald"])
             )
             self._fi_plot.getAxis("bottom").setTicks(
                 [[(i, item["feature"][:10]) for i, item in enumerate(top_fi)]]
@@ -1655,7 +1652,7 @@ class ModelLaboratoryPage(BasePage):
             vals.append(float(score))
             ticks.append((idx, f"#{exp.id} {exp.algorithm[:6]}"))
         self._cmp_plot.addItem(
-            pg.BarGraphItem(x=xs, height=vals, width=0.5, brush=COLORS["accent_blue"])
+            pg.BarGraphItem(x=xs, height=vals, width=0.5, brush=CHART_PALETTE["blue"])
         )
         self._cmp_plot.getAxis("bottom").setTicks([ticks])
 

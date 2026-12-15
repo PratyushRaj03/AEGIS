@@ -88,8 +88,8 @@ class AIAgentsPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
-        self._root_layout.setSpacing(12)
+        self._root_layout.setContentsMargins(20, 18, 20, 20)
+        self._root_layout.setSpacing(14)
         scroll.setWidget(container)
 
         self._build_header_strip()
@@ -260,11 +260,12 @@ class AIAgentsPage(BasePage):
         self._llm_model_combo.setMinimumWidth(140)
 
         self._run_btn = QPushButton("Run Selected Agent")
-        self._run_btn.setIcon(render_svg_icon("agents", COLORS["bg_window"], size=14))
+        self._run_btn.setObjectName("PrimaryButton")
+        self._run_btn.setIcon(render_svg_icon("agents", "#FFFFFF", size=14))
         self._run_btn.clicked.connect(self._on_run_agent_clicked)
 
         self._cancel_btn = QPushButton("Cancel")
-        self._cancel_btn.setObjectName("SecondaryButton")
+        self._cancel_btn.setObjectName("DangerButton")
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
 
@@ -303,10 +304,10 @@ class AIAgentsPage(BasePage):
 
         # Output Sub-Tabs
         self._output_tabs = QTabWidget()
-        self._output_tabs.addTab(self._build_summary_output_tab(), "Summary & Reasoning")
+        self._output_tabs.addTab(self._build_summary_output_tab(), "Summary · Reasoning")
         self._output_tabs.addTab(self._build_findings_output_tab(), "Findings")
         self._output_tabs.addTab(self._build_evidence_output_tab(), "Traceable Evidence")
-        self._output_tabs.addTab(self._build_raw_io_tab(), "Input & Metrics JSON")
+        self._output_tabs.addTab(self._build_raw_io_tab(), "Input · Metrics JSON")
         detail_layout.addWidget(self._output_tabs, 1)
 
         splitter.addWidget(detail_container)

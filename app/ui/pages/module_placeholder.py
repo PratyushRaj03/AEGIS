@@ -36,7 +36,7 @@ class ModulePlaceholderPage(BasePage):
 
         container = QWidget()
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(18, 16, 18, 18)
+        layout.setContentsMargins(20, 18, 20, 20)
         layout.setSpacing(14)
         scroll.setWidget(container)
 

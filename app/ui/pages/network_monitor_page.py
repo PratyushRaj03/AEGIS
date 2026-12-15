@@ -36,6 +36,7 @@ from app.services.dataset_service import DatasetService
 from app.services.ml_service import MLService
 from app.services.system_status import SystemStatusSnapshot
 from app.services.telemetry_service import TelemetryService
+from app.ui.components.chart_theme import CHART_PALETTE, style_plot_widget
 from app.ui.components.empty_state import EmptyStateWidget
 from app.ui.components.metric_card import MetricCard
 from app.ui.components.section_panel import SectionPanel
@@ -97,8 +98,8 @@ class NetworkMonitorPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
-        self._root_layout.setSpacing(12)
+        self._root_layout.setContentsMargins(20, 18, 20, 20)
+        self._root_layout.setSpacing(14)
         scroll.setWidget(container)
 
         self._build_import_toolbar()
@@ -122,7 +123,7 @@ class NetworkMonitorPage(BasePage):
         row1.addWidget(StatusBadge("OFFLINE PCAP · PRIVACY MODE", "info"))
 
         self._import_pcap_btn = QPushButton("Import PCAP / PCAPNG")
-        self._import_pcap_btn.setObjectName("ActionButton")
+        self._import_pcap_btn.setObjectName("PrimaryButton")
         self._import_pcap_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._import_pcap_btn.clicked.connect(self._on_import_pcap_clicked)
         row1.addWidget(self._import_pcap_btn)
@@ -138,7 +139,7 @@ class NetworkMonitorPage(BasePage):
         row1.addWidget(self._import_csv_btn)
 
         self._cancel_btn = QPushButton("Cancel Job")
-        self._cancel_btn.setObjectName("ActionButton")
+        self._cancel_btn.setObjectName("DangerButton")
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
         row1.addWidget(self._cancel_btn)
@@ -176,10 +177,10 @@ class NetworkMonitorPage(BasePage):
         self._error_banner.setVisible(False)
         self._error_banner.setStyleSheet(
             f"background-color: {COLORS['accent_red_dim']};"
-            f"color: {COLORS['accent_red']};"
-            "border: 1px solid #642128;"
-            "border-radius: 4px;"
-            "padding: 6px 10px;"
+            f"color: #FF8A80;"
+            "border: 1px solid rgba(255, 69, 58, 90);"
+            "border-radius: 9px;"
+            "padding: 8px 12px;"
             "font-size: 12px;"
         )
         outer.addWidget(self._error_banner)
@@ -223,15 +224,13 @@ class NetworkMonitorPage(BasePage):
 
     def _create_plot_widget(self, title: str, y_label: str) -> pg.PlotWidget:
         plot = pg.PlotWidget()
-        plot.setBackground(COLORS["bg_input"])
-        plot.showGrid(x=True, y=True, alpha=0.2)
-        plot.setTitle(title, color=COLORS["text_primary"], size="10pt")
-        plot.setLabel("left", y_label, color=COLORS["text_secondary"])
-        plot.setLabel("bottom", "Capture Offset (s)", color=COLORS["text_secondary"])
-        plot.getAxis("left").setTextPen(COLORS["text_secondary"])
-        plot.getAxis("bottom").setTextPen(COLORS["text_secondary"])
-        plot.setMinimumHeight(210)
-        return plot
+        return style_plot_widget(
+            plot,
+            title=title,
+            y_label=y_label,
+            x_label="Capture Offset (s)",
+            min_height=210,
+        )
 
     def _build_visualization_tab(self) -> QWidget:
         tab = QWidget()
@@ -720,28 +719,28 @@ class NetworkMonitorPage(BasePage):
             self._volume_plot.plot(
                 xs,
                 bytes_y,
-                pen=pg.mkPen(COLORS["accent_blue"], width=2),
+                pen=pg.mkPen(CHART_PALETTE["cyan"], width=2),
                 symbol="o",
                 symbolSize=5,
-                symbolBrush=COLORS["accent_blue"],
+                symbolBrush=CHART_PALETTE["cyan"],
             )
             self._packet_flow_plot.plot(
                 xs,
                 pkts_y,
                 name="Packets",
-                pen=pg.mkPen(COLORS["accent_emerald"], width=2),
+                pen=pg.mkPen(CHART_PALETTE["emerald"], width=2),
                 symbol="o",
                 symbolSize=5,
-                symbolBrush=COLORS["accent_emerald"],
+                symbolBrush=CHART_PALETTE["emerald"],
             )
             self._packet_flow_plot.plot(
                 xs,
                 flows_y,
                 name="New Flows",
-                pen=pg.mkPen(COLORS["accent_amber"], width=2),
+                pen=pg.mkPen(CHART_PALETTE["amber"], width=2),
                 symbol="t",
                 symbolSize=5,
-                symbolBrush=COLORS["accent_amber"],
+                symbolBrush=CHART_PALETTE["amber"],
             )
 
         # 3: Protocol distribution bar chart
@@ -752,7 +751,7 @@ class NetworkMonitorPage(BasePage):
             x=proto_x,
             height=proto_counts,
             width=0.55,
-            brushes=[COLORS["accent_blue"], COLORS["accent_emerald"], COLORS["accent_amber"]],
+            brushes=[CHART_PALETTE["blue"], CHART_PALETTE["emerald"], CHART_PALETTE["amber"]],
         )
         self._protocol_plot.addItem(bars)
         self._protocol_plot.getAxis("bottom").setTicks([[(0, "TCP"), (1, "UDP"), (2, "Other")]])
@@ -772,7 +771,7 @@ class NetworkMonitorPage(BasePage):
                     x=[r - 0.18 for r in ranks],
                     height=src_vals,
                     width=0.34,
-                    brush=COLORS["accent_blue"],
+                    brush=CHART_PALETTE["blue"],
                 )
             )
             self._endpoints_plot.addItem(
@@ -780,7 +779,7 @@ class NetworkMonitorPage(BasePage):
                     x=[r + 0.18 for r in ranks],
                     height=dst_vals,
                     width=0.34,
-                    brush=COLORS["accent_emerald"],
+                    brush=CHART_PALETTE["emerald"],
                 )
             )
             src_txt = ", ".join(f"{ip} ({_format_bytes(b)})" for ip, b in src_list[:4]) or "None"

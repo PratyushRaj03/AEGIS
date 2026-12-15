@@ -96,8 +96,8 @@ class InvestigationLabPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
-        self._root_layout.setSpacing(12)
+        self._root_layout.setContentsMargins(20, 18, 20, 20)
+        self._root_layout.setSpacing(14)
         scroll.setWidget(container)
 
         self._build_header_strip()
@@ -209,12 +209,13 @@ class InvestigationLabPage(BasePage):
         self._context_lbl.setObjectName("MutedText")
 
         self._cancel_btn = QPushButton("Cancel")
-        self._cancel_btn.setObjectName("SecondaryButton")
+        self._cancel_btn.setObjectName("DangerButton")
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
 
         self._launch_btn = QPushButton("Launch Investigation")
-        self._launch_btn.setIcon(render_svg_icon("investigation", COLORS["bg_window"], size=14))
+        self._launch_btn.setObjectName("PrimaryButton")
+        self._launch_btn.setIcon(render_svg_icon("investigation", "#FFFFFF", size=14))
         self._launch_btn.clicked.connect(self._on_launch_clicked)
 
         ml_row = QHBoxLayout()
@@ -247,7 +248,7 @@ class InvestigationLabPage(BasePage):
 
     def _build_tabs(self) -> None:
         self._tabs = QTabWidget()
-        self._tabs.addTab(self._build_workspace_tab(), "Orchestration & Evidence")
+        self._tabs.addTab(self._build_workspace_tab(), "Orchestration · Evidence")
         self._tabs.addTab(self._build_history_tab(), "Investigation History")
         self._root_layout.addWidget(self._tabs, 1)
 
@@ -295,6 +296,7 @@ class InvestigationLabPage(BasePage):
             self._inc_sev_combo.addItem(f"Severity: {sev}", sev)
 
         self._create_incident_btn = QPushButton("Create Suspected Incident")
+        self._create_incident_btn.setObjectName("PrimaryButton")
         self._create_incident_btn.clicked.connect(self._on_create_incident_clicked)
 
         self._existing_incident_combo = QComboBox()
@@ -316,8 +318,8 @@ class InvestigationLabPage(BasePage):
 
         # Bottom: Findings, ML Explanations, Epistemic Separation, Provenance, Recommendations
         self._detail_tabs = QTabWidget()
-        self._detail_tabs.addTab(self._build_summary_subtab(), "Consolidated Summary & Gaps")
-        self._detail_tabs.addTab(self._build_ml_subtab(), "ML Evidence & Explanations")
+        self._detail_tabs.addTab(self._build_summary_subtab(), "Consolidated Summary · Gaps")
+        self._detail_tabs.addTab(self._build_ml_subtab(), "ML Evidence · Explanations")
         self._detail_tabs.addTab(self._build_epistemic_subtab(), "Fact vs Prediction Separation")
         self._detail_tabs.addTab(self._build_findings_subtab(), "Correlated Findings")
         self._detail_tabs.addTab(self._build_evidence_subtab(), "Traceable Evidence")

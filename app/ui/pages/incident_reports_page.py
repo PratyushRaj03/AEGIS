@@ -48,7 +48,6 @@ from app.ui.components.section_panel import SectionPanel
 from app.ui.components.status_badge import StatusBadge
 from app.ui.pages.base_page import BasePage
 from app.ui.resources.icons import render_svg_icon
-from app.ui.themes.dark_theme import COLORS
 from app.workers.incident_workers import ReportExportWorker
 from app.workers.ingestion_workers import WorkerCoordinator
 
@@ -63,6 +62,8 @@ class _ManualIncidentDialog(QDialog):
         self.setWindowTitle("Create Manual Security Incident")
         self.setMinimumWidth(460)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
 
         form = QFormLayout()
         self.title_edit = QLineEdit()
@@ -133,8 +134,8 @@ class IncidentReportsPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
-        self._root_layout.setSpacing(12)
+        self._root_layout.setContentsMargins(20, 18, 20, 20)
+        self._root_layout.setSpacing(14)
         scroll.setWidget(container)
 
         self._build_header_strip()
@@ -160,7 +161,8 @@ class IncidentReportsPage(BasePage):
         layout.addWidget(note, 1)
 
         new_btn = QPushButton("New Manual Incident")
-        new_btn.setIcon(render_svg_icon("reports", COLORS["bg_window"], size=14))
+        new_btn.setObjectName("PrimaryButton")
+        new_btn.setIcon(render_svg_icon("reports", "#FFFFFF", size=14))
         new_btn.clicked.connect(self._on_new_manual_clicked)
         layout.addWidget(new_btn)
 
@@ -251,11 +253,11 @@ class IncidentReportsPage(BasePage):
 
         # Bottom: Detail workbench tabs
         self._detail_tabs = QTabWidget()
-        self._detail_tabs.addTab(self._build_overview_tab(), "Overview & Lifecycle")
+        self._detail_tabs.addTab(self._build_overview_tab(), "Overview · Lifecycle")
         self._detail_tabs.addTab(self._build_evidence_tab(), "Centralized Evidence")
         self._detail_tabs.addTab(self._build_timeline_tab(), "Investigation Timeline")
-        self._detail_tabs.addTab(self._build_notes_tab(), "Analyst Notes & Conclusions")
-        self._detail_tabs.addTab(self._build_reports_tab(), "Reports & Export History")
+        self._detail_tabs.addTab(self._build_notes_tab(), "Analyst Notes · Conclusions")
+        self._detail_tabs.addTab(self._build_reports_tab(), "Reports · Export History")
         splitter.addWidget(self._detail_tabs)
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 3)
@@ -277,8 +279,10 @@ class IncidentReportsPage(BasePage):
         )
         layout.addWidget(self._empty_notice)
 
-        ctrl_grid = QHBoxLayout()
-        ctrl_grid.setSpacing(8)
+        ctrl_row1 = QHBoxLayout()
+        ctrl_row1.setSpacing(8)
+        ctrl_row2 = QHBoxLayout()
+        ctrl_row2.setSpacing(8)
 
         self._edit_sev = QComboBox()
         for sev in ("Critical", "High", "Medium", "Low", "Informational"):
@@ -298,21 +302,27 @@ class IncidentReportsPage(BasePage):
         self._edit_reason.setPlaceholderText("Transition reason for audit log...")
 
         self._save_lifecycle_btn = QPushButton("Save Lifecycle Update")
+        self._save_lifecycle_btn.setObjectName("PrimaryButton")
         self._save_lifecycle_btn.clicked.connect(self._on_save_lifecycle_clicked)
         self._lifecycle_badge = StatusBadge("IDLE", "standby")
 
-        ctrl_grid.addWidget(QLabel("Severity:"))
-        ctrl_grid.addWidget(self._edit_sev)
-        ctrl_grid.addWidget(QLabel("Status:"))
-        ctrl_grid.addWidget(self._edit_status)
-        ctrl_grid.addWidget(QLabel("State:"))
-        ctrl_grid.addWidget(self._edit_confirm)
-        ctrl_grid.addWidget(QLabel("Analyst:"))
-        ctrl_grid.addWidget(self._edit_analyst, 1)
-        ctrl_grid.addWidget(self._edit_reason, 1)
-        ctrl_grid.addWidget(self._save_lifecycle_btn)
-        ctrl_grid.addWidget(self._lifecycle_badge)
-        layout.addLayout(ctrl_grid)
+        ctrl_row1.addWidget(QLabel("Severity:"))
+        ctrl_row1.addWidget(self._edit_sev)
+        ctrl_row1.addWidget(QLabel("Status:"))
+        ctrl_row1.addWidget(self._edit_status)
+        ctrl_row1.addWidget(QLabel("State:"))
+        ctrl_row1.addWidget(self._edit_confirm)
+        ctrl_row1.addStretch(1)
+        ctrl_row1.addWidget(self._save_lifecycle_btn)
+        ctrl_row1.addWidget(self._lifecycle_badge)
+
+        ctrl_row2.addWidget(QLabel("Analyst:"))
+        ctrl_row2.addWidget(self._edit_analyst, 1)
+        ctrl_row2.addWidget(QLabel("Reason:"))
+        ctrl_row2.addWidget(self._edit_reason, 2)
+
+        layout.addLayout(ctrl_row1)
+        layout.addLayout(ctrl_row2)
 
         self._overview_summary = QPlainTextEdit()
         self._overview_summary.setReadOnly(True)
@@ -416,6 +426,7 @@ class IncidentReportsPage(BasePage):
             "Document investigation findings, verification steps, or conclusions..."
         )
         self._add_note_btn = QPushButton("Add Note")
+        self._add_note_btn.setObjectName("PrimaryButton")
         self._add_note_btn.clicked.connect(self._on_add_note_clicked)
 
         form_row.addWidget(self._note_type_combo)
@@ -451,12 +462,13 @@ class IncidentReportsPage(BasePage):
         )
         self._force_regen_cb = QCheckBox("Force Regenerate")
         self._export_pdf_btn = QPushButton("Export PDF Report")
+        self._export_pdf_btn.setObjectName("PrimaryButton")
         self._export_pdf_btn.clicked.connect(lambda: self._start_export("PDF"))
         self._export_json_btn = QPushButton("Export JSON Report")
         self._export_json_btn.setObjectName("SecondaryButton")
         self._export_json_btn.clicked.connect(lambda: self._start_export("JSON"))
         self._cancel_export_btn = QPushButton("Cancel")
-        self._cancel_export_btn.setObjectName("SecondaryButton")
+        self._cancel_export_btn.setObjectName("DangerButton")
         self._cancel_export_btn.setEnabled(False)
         self._cancel_export_btn.clicked.connect(self._on_cancel_export_clicked)
 

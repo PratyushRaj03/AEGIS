@@ -488,6 +488,24 @@ class DatabaseManager:
                 "latest_provenance": latest_provenance,
             }
 
+    def get_prediction_summary(self) -> dict[str, int]:
+        """Compute aggregate ML prediction counts across persisted FlowPrediction rows."""
+        with self.session_scope() as session:
+            total = int(session.scalar(select(func.count(FlowPrediction.id))) or 0)
+            suspicious = int(
+                session.scalar(
+                    select(func.count(FlowPrediction.id)).where(
+                        func.upper(FlowPrediction.predicted_class).notin_(("BENIGN", "NORMAL"))
+                    )
+                )
+                or 0
+            )
+            return {
+                "total_predictions": total,
+                "suspicious_predictions": suspicious,
+                "benign_predictions": max(0, total - suspicious),
+            }
+
     def list_captures(self, limit: int = 25) -> list[NetworkCapture]:
         """Return recent imported network captures."""
         with self.session_scope() as session:

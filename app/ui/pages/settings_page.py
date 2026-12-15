@@ -40,7 +40,7 @@ class SettingsPage(BasePage):
 
         container = QWidget()
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(18, 16, 18, 18)
+        layout.setContentsMargins(20, 18, 20, 20)
         layout.setSpacing(14)
         scroll.setWidget(container)
 
@@ -61,24 +61,27 @@ class SettingsPage(BasePage):
         cfg_panel.body_layout.addWidget(self._config_table)
         layout.addWidget(cfg_panel)
 
-        # Future AI service endpoints
+        # AI & Orchestration endpoints
         ai_panel = SectionPanel(
-            "Local AI & Service Endpoints (Standby — Phase 4/5)",
-            badge_text="STANDBY · PHASE 4+",
-            badge_variant="standby",
+            "Local AI & Orchestration Configuration",
+            badge_text="ACTIVE / CONFIGURABLE",
+            badge_variant="info",
         )
-        ai_table = QTableWidget(2, 3)
-        ai_table.setHorizontalHeaderLabels(["Service", "Configured Endpoint", "Current State"])
+        ai_table = QTableWidget(3, 3)
+        ai_table.setHorizontalHeaderLabels(["Service", "Configured Target", "Current Mode"])
         ai_table.verticalHeader().setVisible(False)
         ai_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        ai_table.setMinimumHeight(104)
-        ai_table.setMaximumHeight(120)
+        ai_table.setMinimumHeight(136)
+        ai_table.setMaximumHeight(160)
         ai_table.setItem(0, 0, QTableWidgetItem("Ollama Local LLM Runtime"))
         ai_table.setItem(0, 1, QTableWidgetItem(self._settings.ollama_base_url))
-        ai_table.setItem(0, 2, QTableWidgetItem("DISABLED (Phase 5 Target)"))
-        ai_table.setItem(1, 0, QTableWidgetItem("Internal FastAPI AI Bridge"))
-        ai_table.setItem(1, 1, QTableWidgetItem(self._settings.ai_service_url))
-        ai_table.setItem(1, 2, QTableWidgetItem("DISABLED (Phase 4+ Target)"))
+        ai_table.setItem(0, 2, QTableWidgetItem("OPTIONAL (Deterministic Fallback Active)"))
+        ai_table.setItem(1, 0, QTableWidgetItem("LangGraph Multi-Agent Engine"))
+        ai_table.setItem(1, 1, QTableWidgetItem("In-Process StateGraph"))
+        ai_table.setItem(1, 2, QTableWidgetItem("ACTIVE (6 Defensive Agents)"))
+        ai_table.setItem(2, 0, QTableWidgetItem("Configured AI Bridge URL"))
+        ai_table.setItem(2, 1, QTableWidgetItem(self._settings.ai_service_url))
+        ai_table.setItem(2, 2, QTableWidgetItem("STANDBY (Local In-Process Mode)"))
         a_header = ai_table.horizontalHeader()
         a_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         a_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -91,8 +94,8 @@ class SettingsPage(BasePage):
         footer.addWidget(StatusBadge("SECRETS NEVER EXPOSED IN UI OR LOGS", "info"))
         footer.addStretch(1)
 
-        about_btn = QPushButton("About AEGIS Foundation")
-        about_btn.setObjectName("ActionButton")
+        about_btn = QPushButton("About AEGIS")
+        about_btn.setObjectName("PrimaryButton")
         about_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         about_btn.clicked.connect(self.about_requested.emit)
         footer.addWidget(about_btn)
