@@ -1,14 +1,15 @@
-"""Reusable structured container panel with crisp header bar."""
+"""Reusable Apple-inspired glass container panel with crisp header bar."""
 
 from __future__ import annotations
 
+from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from app.ui.components.status_badge import StatusBadge
 
 
 class SectionPanel(QFrame):
-    """Titled workstation panel housing tables, telemetry, or empty states."""
+    """Titled workstation glass panel housing tables, telemetry, charts, or empty states."""
 
     def __init__(
         self,
@@ -30,8 +31,8 @@ class SectionPanel(QFrame):
         header = QFrame()
         header.setObjectName("SectionHeader")
         self._header_layout = QHBoxLayout(header)
-        self._header_layout.setContentsMargins(14, 10, 14, 10)
-        self._header_layout.setSpacing(8)
+        self._header_layout.setContentsMargins(16, 11, 16, 11)
+        self._header_layout.setSpacing(10)
 
         title_label = QLabel(title)
         title_label.setObjectName("PanelTitle")
@@ -45,10 +46,21 @@ class SectionPanel(QFrame):
 
         self._body = QWidget()
         self.body_layout = QVBoxLayout(self._body)
-        self.body_layout.setContentsMargins(14, 12, 14, 14)
-        self.body_layout.setSpacing(10)
+        self.body_layout.setContentsMargins(16, 14, 16, 16)
+        self.body_layout.setSpacing(12)
         root_layout.addWidget(self._body, 1)
 
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Add restrained top glass highlight matching Apple macOS surfaces."""
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor(255, 255, 255, 18))
+        pen.setWidth(1)
+        painter.setPen(pen)
+        rect = self.rect()
+        painter.drawLine(rect.left() + 12, rect.top() + 1, rect.right() - 12, rect.top() + 1)
+
     def add_header_widget(self, widget: QWidget) -> None:
-        """Add an auxiliary control (e.g. Refresh button) into the header bar."""
+        """Add an auxiliary control (e.g. Refresh or Quick Open button) into the header bar."""
         self._header_layout.addWidget(widget)

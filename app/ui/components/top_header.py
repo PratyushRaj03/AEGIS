@@ -1,4 +1,4 @@
-"""Top workstation header displaying page context, runtime health, and controls."""
+"""Compact macOS-inspired workstation header with status capsules and quick controls."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from app.ui.themes.dark_theme import COLORS
 
 
 class TopHeader(QFrame):
-    """Workstation header bar with page metadata, status indicators, and quick actions."""
+    """Compact toolbar header displaying page context, runtime health pills, and actions."""
 
     notifications_clicked = Signal()
     settings_clicked = Signal()
@@ -19,11 +19,11 @@ class TopHeader(QFrame):
     def __init__(self, workspace_name: str, operator_name: str, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("TopHeader")
-        self.setFixedHeight(60)
+        self.setFixedHeight(58)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(18, 8, 18, 8)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 8, 20, 8)
+        layout.setSpacing(10)
 
         # Page title + subtitle
         title_col = QVBoxLayout()
@@ -40,13 +40,13 @@ class TopHeader(QFrame):
         layout.addLayout(title_col, 1)
 
         # System & AI Engine status pills
-        self._app_status_badge = StatusBadge("APP: ONLINE", "active")
-        self._app_status_badge.setToolTip("Desktop application shell & SQLite store status")
+        self._app_status_badge = StatusBadge("SQLITE: ONLINE", "active")
+        self._app_status_badge.setToolTip("Local SQLite WAL persistence and workstation store")
         layout.addWidget(self._app_status_badge)
 
-        self._ai_status_badge = StatusBadge("AI: STANDBY · P2+", "standby")
+        self._ai_status_badge = StatusBadge("AI: READY", "info")
         self._ai_status_badge.setToolTip(
-            "Local LLM & LangGraph agent orchestration are inactive in Phase 1"
+            "6 defensive agents, LangGraph orchestration, and ML scoring status"
         )
         layout.addWidget(self._ai_status_badge)
 
@@ -56,7 +56,7 @@ class TopHeader(QFrame):
         self._notif_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._notif_btn.setIcon(render_svg_icon("bell", COLORS["text_secondary"], size=15))
         self._notif_btn.setIconSize(QSize(15, 15))
-        self._notif_btn.setToolTip("View workstation notifications")
+        self._notif_btn.setToolTip("View open incidents and workstation notifications")
         self._notif_btn.clicked.connect(self.notifications_clicked.emit)
         layout.addWidget(self._notif_btn)
 
@@ -66,23 +66,19 @@ class TopHeader(QFrame):
         self._settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._settings_btn.setIcon(render_svg_icon("settings", COLORS["text_secondary"], size=15))
         self._settings_btn.setIconSize(QSize(15, 15))
-        self._settings_btn.setToolTip("Open Settings")
+        self._settings_btn.setToolTip("Open Workstation Settings")
         self._settings_btn.clicked.connect(self.settings_clicked.emit)
         layout.addWidget(self._settings_btn)
 
         # Local workspace / operator indicator
         workspace_pill = QFrame()
-        workspace_pill.setStyleSheet(
-            f"background-color: {COLORS['bg_surface']};"
-            f"border: 1px solid {COLORS['border_subtle']};"
-            "border-radius: 4px;"
-        )
+        workspace_pill.setObjectName("GlassPill")
         ws_layout = QHBoxLayout(workspace_pill)
-        ws_layout.setContentsMargins(10, 4, 10, 4)
+        ws_layout.setContentsMargins(10, 5, 10, 5)
         ws_layout.setSpacing(6)
 
         user_icon = QLabel()
-        user_icon.setPixmap(render_svg_icon("user", COLORS["accent_blue"], size=14).pixmap(14, 14))
+        user_icon.setPixmap(render_svg_icon("user", COLORS["accent_cyan"], size=14).pixmap(14, 14))
         ws_layout.addWidget(user_icon)
 
         self._workspace_lbl = QLabel(f"{operator_name} · {workspace_name}")
@@ -97,10 +93,17 @@ class TopHeader(QFrame):
         self._page_title.setText(title)
         self._page_subtitle.setText(subtitle)
 
-    def update_status(self, *, db_connected: bool, ai_state: str) -> None:
-        """Update runtime status badges."""
+    def update_status(
+        self,
+        *,
+        db_connected: bool,
+        ai_state: str,
+        open_incidents: int = 0,
+    ) -> None:
+        """Update runtime status badges and open-incident alert count."""
         if db_connected:
-            self._app_status_badge.set_state("APP: ONLINE", "active")
+            self._app_status_badge.set_state("SQLITE: ONLINE", "active")
         else:
-            self._app_status_badge.set_state("APP: DB ERROR", "error")
-        self._ai_status_badge.set_state(f"AI: {ai_state}", "standby")
+            self._app_status_badge.set_state("SQLITE: ERROR", "error")
+        self._ai_status_badge.set_state(f"AI: {ai_state}", "info" if db_connected else "standby")
+        self._notif_btn.setText(f" Alerts ({open_incidents})")

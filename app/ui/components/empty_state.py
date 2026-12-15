@@ -1,4 +1,4 @@
-"""Restrained empty-state widget for inactive Phase 2+ modules and queues."""
+"""Restrained Apple-inspired empty-state card without fabricated telemetry."""
 
 from __future__ import annotations
 
@@ -9,14 +9,14 @@ from app.ui.components.status_badge import StatusBadge
 
 
 class EmptyStateWidget(QFrame):
-    """Explicitly communicates inactive/empty states without fabricating security data."""
+    """Explicitly communicates empty or standby states without fabricating security data."""
 
     def __init__(
         self,
         title: str,
         description: str,
         *,
-        badge_text: str = "NO DATA · PHASE 1",
+        badge_text: str = "NO DATA",
         badge_variant: str = "planned",
         parent=None,
     ) -> None:
@@ -25,7 +25,7 @@ class EmptyStateWidget(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 20, 18, 20)
+        layout.setContentsMargins(20, 22, 20, 22)
         layout.setSpacing(8)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -41,5 +41,5 @@ class EmptyStateWidget(QFrame):
         desc_lbl.setObjectName("MutedText")
         desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         desc_lbl.setWordWrap(True)
-        desc_lbl.setMinimumHeight(68)
+        desc_lbl.setMinimumHeight(56)
         layout.addWidget(desc_lbl)

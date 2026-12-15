@@ -1,4 +1,4 @@
-"""Compact semantic status badge widget."""
+"""Compact semantic capsule badge widget aligned with Apple dark-mode pills."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ from PySide6.QtWidgets import QLabel
 from app.ui.themes.dark_theme import COLORS
 
 _BADGE_STYLES: dict[str, tuple[str, str, str]] = {
-    "active": (COLORS["accent_emerald_dim"], COLORS["accent_emerald"], "#14533E"),
-    "live": (COLORS["accent_emerald_dim"], COLORS["accent_emerald"], "#14533E"),
-    "info": (COLORS["accent_blue_dim"], COLORS["accent_blue"], "#194361"),
-    "standby": (COLORS["accent_amber_dim"], COLORS["accent_amber"], "#593E12"),
-    "planned": ("#161D28", COLORS["text_secondary"], COLORS["border_default"]),
-    "demo": (COLORS["accent_amber_dim"], COLORS["accent_amber"], "#593E12"),
-    "error": (COLORS["accent_red_dim"], COLORS["accent_red"], "#642128"),
+    "active": (COLORS["accent_emerald_dim"], "#34D399", "rgba(16, 185, 129, 72)"),
+    "live": (COLORS["accent_emerald_dim"], "#34D399", "rgba(16, 185, 129, 72)"),
+    "info": (COLORS["accent_blue_dim"], COLORS["accent_cyan"], "rgba(56, 189, 248, 72)"),
+    "standby": (COLORS["accent_amber_dim"], "#FBBF24", "rgba(245, 158, 11, 72)"),
+    "planned": ("rgba(255, 255, 255, 12)", COLORS["text_secondary"], COLORS["border_default"]),
+    "demo": (COLORS["accent_amber_dim"], "#FBBF24", "rgba(245, 158, 11, 72)"),
+    "error": (COLORS["accent_red_dim"], "#FF6961", "rgba(255, 69, 58, 78)"),
 }
 
 
 class StatusBadge(QLabel):
-    """Crisp pill badge indicating live, standby, planned, or error states."""
+    """Crisp translucent pill badge indicating live, standby, planned, or error states."""
 
     def __init__(self, text: str, variant: str = "planned", parent=None) -> None:
         super().__init__(text, parent)
@@ -34,8 +34,8 @@ class StatusBadge(QLabel):
             f"background-color: {bg};"
             f"color: {fg};"
             f"border: 1px solid {border};"
-            "border-radius: 3px;"
-            "padding: 2px 7px;"
+            "border-radius: 10px;"
+            "padding: 3px 9px;"
             "font-size: 10px;"
             "font-weight: 700;"
             "letter-spacing: 0.6px;"

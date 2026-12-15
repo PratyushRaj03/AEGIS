@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QColor, QPainter, QPaintEvent, QRadialGradient, QResizeEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
-    QMessageBox,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -16,6 +15,7 @@ from app.config.logging_config import get_logger
 from app.core.application import ApplicationContext
 from app.services.system_status import ModuleDescriptor, SystemStatusSnapshot
 from app.ui.components.sidebar import SidebarNav
+from app.ui.components.toast import NotificationToast
 from app.ui.components.top_header import TopHeader
 from app.ui.dialogs.about_dialog import AboutDialog
 from app.ui.pages.ai_agents_page import AIAgentsPage
@@ -33,6 +33,30 @@ from app.ui.themes.dark_theme import COLORS
 from app.workers.ingestion_workers import WorkerCoordinator
 
 logger = get_logger("ui.main_window")
+
+
+class _AmbientRootWidget(QWidget):
+    """Deep obsidian-charcoal desktop canvas with restrained macOS-style ambient depth."""
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        rect = self.rect()
+        painter.fillRect(rect, QColor(COLORS["bg_window"]))
+
+        top_glow = QRadialGradient(rect.width() * 0.25, 0, max(360, int(rect.width() * 0.55)))
+        top_glow.setColorAt(0.0, QColor(10, 132, 255, 18))
+        top_glow.setColorAt(0.6, QColor(56, 189, 248, 6))
+        top_glow.setColorAt(1.0, QColor(9, 12, 16, 0))
+        painter.fillRect(rect, top_glow)
+
+        corner_glow = QRadialGradient(
+            rect.width() * 0.88, rect.height() * 0.85, max(320, int(rect.width() * 0.45))
+        )
+        corner_glow.setColorAt(0.0, QColor(16, 185, 129, 10))
+        corner_glow.setColorAt(1.0, QColor(9, 12, 16, 0))
+        painter.fillRect(rect, corner_glow)
+        super().paintEvent(event)
 
 
 class MainWindow(QMainWindow):
@@ -55,19 +79,23 @@ class MainWindow(QMainWindow):
     def _configure_window(self) -> None:
         settings = self._context.settings
         self.setWindowTitle(f"{settings.app_name} — {settings.app_subtitle}")
-        self.setWindowIcon(render_svg_icon("shield", COLORS["accent_blue"], size=32))
+        self.setWindowIcon(render_svg_icon("shield", COLORS["accent_cyan"], size=32))
         self.setMinimumSize(settings.min_window_width, settings.min_window_height)
         self.resize(settings.window_width, settings.window_height)
 
     def _build_layout(self) -> None:
         settings = self._context.settings
 
-        root = QWidget()
+        root = _AmbientRootWidget()
         root_layout = QHBoxLayout(root)
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        self.sidebar = SidebarNav(self._modules)
+        self.sidebar = SidebarNav(
+            self._modules,
+            app_version=settings.app_version,
+            phase_label=settings.phase_label,
+        )
         self.sidebar.navigation_requested.connect(self.navigate_to)
         root_layout.addWidget(self.sidebar)
 
@@ -90,6 +118,8 @@ class MainWindow(QMainWindow):
         root_layout.addWidget(right_container, 1)
         self.setCentralWidget(root)
 
+        self.toast = NotificationToast(self)
+
         self._register_pages()
 
     def _register_pages(self) -> None:
@@ -102,6 +132,7 @@ class MainWindow(QMainWindow):
         if module.key == "command_center":
             page = CommandCenterPage()
             page.refresh_requested.connect(self.refresh_status)
+            page.open_module_requested.connect(self.navigate_to)
             return page
         if module.key == "network_monitor":
             page = NetworkMonitorPage(
@@ -177,6 +208,7 @@ class MainWindow(QMainWindow):
         self.top_header.update_status(
             db_connected=snapshot.database_connected,
             ai_state=snapshot.ai_engine_state,
+            open_incidents=int(snapshot.threat_summary.get("open_incidents", 0)),
         )
         active_page = self._pages.get(self._current_key)
         if active_page is not None:
@@ -191,6 +223,11 @@ class MainWindow(QMainWindow):
         """Return the total number of registered stacked pages."""
         return self.stack.count()
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        if self.toast.isVisible():
+            self.toast._reposition()
+
     def closeEvent(self, event: QCloseEvent) -> None:
         """Cancel and wait for active background workers before closing the window."""
         self.worker_coordinator.shutdown()
@@ -199,15 +236,15 @@ class MainWindow(QMainWindow):
     def _show_notifications(self) -> None:
         snapshot = self._context.status_service.build_snapshot()
         db_state = "Connected" if snapshot.database_connected else "Unavailable"
-        QMessageBox.information(
-            self,
-            "AEGIS Notifications",
+        open_cases = int(snapshot.threat_summary.get("open_incidents", 0))
+        suspicious = int(snapshot.threat_summary.get("suspicious_predictions", 0))
+        validated = int(snapshot.ml_summary.get("validated_models", 0))
+        self.toast.show_message(
+            f"AEGIS Alerts ({open_cases} Open)",
             (
-                "0 active autonomous alerts.\n\n"
-                f"Workstation Posture ({self._context.settings.phase_label}):\n"
-                f"• SQLite Store: {db_state}\n"
-                f"• Rotating Logger: {snapshot.log_size_kb:.1f} KB\n"
-                f"• AI Orchestration: {snapshot.ai_engine_state}"
+                f"SQLite Store: {db_state}  ·  Log: {snapshot.log_size_kb:.1f} KB\n"
+                f"Validated ML Models: {validated}  ·  Flagged Flows: {suspicious:,}\n"
+                f"Open Incidents: {open_cases}  ·  AI Orchestration: {snapshot.ai_engine_state}"
             ),
         )
 

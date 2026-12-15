@@ -1,15 +1,16 @@
-"""Compact workstation telemetry metric card."""
+"""Apple-inspired translucent glass KPI card with top specular hairline."""
 
 from __future__ import annotations
 
+from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout
 
 from app.ui.components.status_badge import StatusBadge
-from app.ui.themes.dark_theme import COLORS
+from app.ui.themes.dark_theme import COLORS, FONT_DISPLAY
 
 
 class MetricCard(QFrame):
-    """High-density KPI card distinguishing live metrics from Phase 2+ placeholders."""
+    """Refined workstation KPI card with native specular glass edge and semantic state."""
 
     def __init__(
         self,
@@ -27,8 +28,8 @@ class MetricCard(QFrame):
         self.setMinimumWidth(0)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(5)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(6)
 
         top_row = QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
@@ -45,13 +46,17 @@ class MetricCard(QFrame):
         badge_variant = "demo" if is_demo else "live"
         self._badge = StatusBadge(badge_text, badge_variant)
         if is_demo:
-            self._badge.setToolTip("Placeholder indicator — scheduled for Phase 2+")
+            self._badge.setToolTip("Placeholder indicator — awaiting module integration")
         top_row.addWidget(self._badge)
         layout.addLayout(top_row)
 
         self._value_label = QLabel(value)
         self._value_label.setStyleSheet(
-            f"font-size: 16px; font-weight: 700; color: {self._value_color(state)};"
+            f"font-family: {FONT_DISPLAY};"
+            f"font-size: 19px;"
+            f"font-weight: 700;"
+            f"letter-spacing: -0.3px;"
+            f"color: {self._value_color(state)};"
         )
         layout.addWidget(self._value_label)
 
@@ -60,11 +65,23 @@ class MetricCard(QFrame):
         self._detail_label.setWordWrap(True)
         layout.addWidget(self._detail_label)
 
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """Render frame plus a subtle top inner glass highlight."""
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor(255, 255, 255, 22))
+        pen.setWidth(1)
+        painter.setPen(pen)
+        rect = self.rect()
+        painter.drawLine(rect.left() + 10, rect.top() + 1, rect.right() - 10, rect.top() + 1)
+
     @staticmethod
     def _value_color(state: str) -> str:
         mapping = {
-            "active": COLORS["accent_emerald"],
-            "standby": COLORS["accent_amber"],
+            "active": "#34D399",
+            "info": COLORS["accent_cyan"],
+            "standby": "#FBBF24",
             "error": COLORS["accent_red"],
             "planned": COLORS["text_primary"],
         }
@@ -74,12 +91,16 @@ class MetricCard(QFrame):
         """Refresh displayed telemetry without reconstructing the widget."""
         self._value_label.setText(value)
         self._value_label.setStyleSheet(
-            f"font-size: 16px; font-weight: 700; color: {self._value_color(state)};"
+            f"font-family: {FONT_DISPLAY};"
+            f"font-size: 19px;"
+            f"font-weight: 700;"
+            f"letter-spacing: -0.3px;"
+            f"color: {self._value_color(state)};"
         )
         self._detail_label.setText(detail)
         if is_demo:
             self._badge.set_state("DEMO", "demo")
-            self._badge.setToolTip("Placeholder indicator — scheduled for Phase 2+")
+            self._badge.setToolTip("Placeholder indicator — awaiting module integration")
         else:
             self._badge.set_state("LIVE", "live")
             self._badge.setToolTip("Verified local telemetry")
