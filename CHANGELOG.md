@@ -13,6 +13,11 @@ All notable changes to **AEGIS** are documented in this file.
   - Redesigned `CommandCenterPage` with KPI cards, 3-column summary Bento cards (`Network Activity`, `Threat & ML Status`, `AI Agents & Graph`), live `Recent Investigations` and `Recent Incidents` case tables with quick module launchers, and real SQLite `Activity Timeline`.
 - **Cross-Application Harmonization & Visual Verification (`app/ui/pages/*.py`, `app/ui/dialogs/about_dialog.py`, `tests/test_ui_redesign.py`):**
   - Harmonized margins, button hierarchy, segmented tabs (removing Windows `&` mnemonic underlines cleanly), and PyQtGraph palettes across all 10 pages, updated `SettingsPage` and `AboutDialog` copy, added `tests/test_ui_redesign.py`, and verified desktop rendering at `1440x900`.
+- **Full Dataset Audit, Label Taxonomy & Bug Repairs (`app/ml/`, `app/datasets/`, `app/agents/`):**
+  - Inventoried all 8 CICIDS2017 CSV captures (`~2.83M` populated flow rows across 15 unique labels plus `288,602` trailing blank rows in `Thursday-WorkingHours-Morning-WebAttacks`) inside `dataset/GeneratedLabelledFlows/TrafficLabelling/`.
+  - Resolved `Unsupported class label 'DoS slowloris'` by implementing canonical semantic label normalization (`normalize_target_label`, `get_attack_family`, `DEFAULT_BINARY_MAPPING_SPEC`, `ATTACK_FAMILY_MAP`) supporting all CICIDS2017 (`BENIGN`, `Bot`, `DDoS`, `DoS slowloris`, `DoS Slowhttptest`, `DoS Hulk`, `DoS GoldenEye`, `Heartbleed`, `PortScan`, `FTP-Patator`, `SSH-Patator`, `Infiltration`, `Web Attack - Brute Force`, `Web Attack - XSS`, `Web Attack - Sql Injection`) and UNSW-NB15 classes while still rejecting genuinely unknown labels loudly (`ModelCompatibilityError`).
+  - Extended `app/ml/cross_dataset.py` to project multi-class supervised models cleanly into `BENIGN` vs `ATTACK` (`sum(proba[:, attack_indices])`) and fixed `retained_row_indices` alignment for `time_ordered` timestamps in `trainer.py`.
+  - Fixed Windows-1252 (`cp1252`) `\x96` decoding in `load_csv_dataframe()`, excluded `<MISSING>` labels from `malicious_count` in `DatasetInspector`, cleaned 100%-empty CSV rows before imputation in `DatasetNormalizer`, and resolved a package-order circular import in `app/agents/threat_detection_agent.py`.
 
 ## [0.7.0] - 2026-12-15 — Phase 7: Incident Investigation & Reporting (Merged to `main`)
 

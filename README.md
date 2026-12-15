@@ -2,7 +2,7 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 7 Complete & Merged (`main` · `1f51b0a`)** — Incident Investigation & Reporting (source branch `feat/phase7-incident-reporting` preserved at `62acfd8`).
+> **Current Status:** **Phase 7 Complete & Merged (`main` · `1f51b0a`)** + **UI Phase 1 & Full System Audit active on `feat/ios-inspired-ui-redesign`**.
 > `Threat Detection` and `Threat Intelligence` dedicated views remain optional future extensions (with full detection and TI engines operating inside `Model Laboratory`, `AI Agents`, `Investigation Lab`, and `Incident Reports`).
 
 ---
@@ -142,7 +142,8 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 7 Complete & Merged (`v0.7.0`, schema `7.0.0-phase7`, `main` merge `1f51b0a`; backup branch `feat/phase7-incident-reporting` preserved at `62acfd8`)
+- **Active Feature Branch:** `feat/ios-inspired-ui-redesign` (Apple-inspired UI redesign + CICIDS2017 full-label taxonomy & full system audit, schema `7.0.0-phase7`)
+- **Latest Merged `main`:** Phase 7 (`v0.7.0`, schema `7.0.0-phase7`, `main` merge `1f51b0a`; backup branch `feat/phase7-incident-reporting` preserved at `62acfd8`)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
 - **Security & Architecture Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Next Step:** Phase 8 remains unstarted; await explicit authorization before beginning Phase 8.

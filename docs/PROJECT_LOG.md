@@ -14,7 +14,11 @@ Chronological engineering log of implemented features, modifications, and bug fi
    - Added read-only `DatabaseManager.get_prediction_summary()` and expanded `SystemStatusSnapshot` with real network, ML model, prediction, agent, investigation, and incident summaries.
    - Redesigned `CommandCenterPage` into a clean Bento overview covering system health, threat monitoring, network activity, ML model runtime, AI agents, recent investigations, recent incidents, and activity timeline.
    - Harmonized spacing, buttons, segmented tab labels, charts, `SettingsPage`, and `AboutDialog` across all 10 desktop pages without altering ML logic, agent logic, orchestration, or SQLite schemas.
-   - Added `tests/test_ui_redesign.py` and verified all 10 desktop routes and `1440x900` native window screenshots.
+3. **Full Dataset Audit, Multi-Label Taxonomy & System Bug Fixes (`feature_pipeline.py`, `cross_dataset.py`, `trainer.py`, `inspector.py`, `normalizer.py`, `threat_detection_agent.py`)**
+   - Inventoried all 8 CICIDS2017 CSV captures (`2,561,699` labeled rows across 15 unique classes + `288,602` empty trailing rows in WebAttacks) in `dataset/GeneratedLabelledFlows/TrafficLabelling/`.
+   - Replaced the narrow 4-class cross-dataset map with canonical semantic normalization (`normalize_target_label`, `get_attack_family`, `DEFAULT_BINARY_MAPPING_SPEC`, `ATTACK_FAMILY_MAP`) resolving `DoS slowloris` and covering all CICIDS2017 & UNSW-NB15 classes (while still rejecting unrecognized classes loudly).
+   - Enabled multiclass-to-binary probability projection (`sum(P(attack))`) in `evaluate_model_cross_dataset()`, aligned `retained_row_indices` timestamps in `trainer.py`, prioritized `cp1252` in `load_csv_dataframe()`, stopped `<MISSING>` labels from inflating `malicious_count` in `DatasetInspector`, stripped 100%-all-NaN trailing rows before imputation in `DatasetNormalizer`, and fixed a package-order circular import in `ThreatDetectionAgent`.
+   - Added regression coverage in `tests/test_cross_dataset.py`, `tests/test_datasets.py`, and `tests/test_agents.py`.
 
 ---
 
