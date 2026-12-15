@@ -2,6 +2,18 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.7.1-ui1] - 2026-12-16 — UI Phase 1: Apple-Inspired Desktop UI Redesign (`feat/ios-inspired-ui-redesign`)
+
+### Added & Changed
+- **Apple-Inspired Workstation Design System (`app/ui/themes/dark_theme.py`, `app/main.py`, `app/ui/components/`):**
+  - Replaced legacy sharp-edged palette styling with deep obsidian/charcoal backgrounds (`#090C10`), layered dark surfaces, restrained hairline borders, SF/Segoe UI Variable typography tokens, subtle Apple Blue (`#0A84FF`) / Cyan (`#38BDF8`) accents, full `build_dark_palette()` Fusion dark palette integration (eliminating light-grey widget leaks), unified button roles (`PrimaryButton`, `SecondaryButton`, `ActionButton`, `DangerButton`), and segmented pill `QTabBar` controls.
+  - Upgraded shared components: `MetricCard` & `SectionPanel` (native specular top hairline highlight in `paintEvent`), `StatusBadge` capsule pills, `SidebarNav` dynamic version/phase footer + rounded capsule selection, `TopHeader` compact toolbar with live open-incident alerts badge, `NotificationToast` non-blocking HUD notification overlay, `style_plot_widget` PyQtGraph theme helper, and missing SVG icon aliases in `app/ui/resources/icons.py`.
+- **Live Data-Backed Command Center Dashboard (`app/ui/pages/command_center.py`, `app/services/system_status.py`, `app/database/database.py`):**
+  - Enriched `SystemStatusSnapshot` and read-only `DatabaseManager.get_prediction_summary()` with real SQLite network, ML model, prediction, agent, investigation, and incident counts without altering database schemas or fabricating metrics.
+  - Redesigned `CommandCenterPage` with KPI cards, 3-column summary Bento cards (`Network Activity`, `Threat & ML Status`, `AI Agents & Graph`), live `Recent Investigations` and `Recent Incidents` case tables with quick module launchers, and real SQLite `Activity Timeline`.
+- **Cross-Application Harmonization & Visual Verification (`app/ui/pages/*.py`, `app/ui/dialogs/about_dialog.py`, `tests/test_ui_redesign.py`):**
+  - Harmonized margins, button hierarchy, segmented tabs (removing Windows `&` mnemonic underlines cleanly), and PyQtGraph palettes across all 10 pages, updated `SettingsPage` and `AboutDialog` copy, added `tests/test_ui_redesign.py`, and verified desktop rendering at `1440x900`.
+
 ## [0.7.0] - 2026-12-15 — Phase 7: Incident Investigation & Reporting (Merged to `main`)
 
 ### Merged & Verified
