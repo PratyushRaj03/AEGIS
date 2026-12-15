@@ -301,6 +301,11 @@ class NetworkMonitorPage(BasePage):
         self._flow_proto_combo.currentTextChanged.connect(self.refresh_flow_table)
         filter_row.addWidget(self._flow_proto_combo)
 
+        clear_flt = QPushButton("Clear Filters")
+        clear_flt.setObjectName("ActionButton")
+        clear_flt.clicked.connect(self._clear_flow_filters)
+        filter_row.addWidget(clear_flt)
+
         self._ml_model_combo = QComboBox()
         self._ml_model_combo.setMinimumWidth(190)
         filter_row.addWidget(self._ml_model_combo)
@@ -787,6 +792,11 @@ class NetworkMonitorPage(BasePage):
             self._endpoint_summary_lbl.setText(
                 f"Top Sources [Blue]: {src_txt}   |   Top Destinations [Emerald]: {dst_txt}"
             )
+
+    def _clear_flow_filters(self) -> None:
+        self._flow_search_input.clear()
+        self._flow_proto_combo.setCurrentIndex(0)
+        self.refresh_flow_table()
 
     def refresh_flow_table(self) -> None:
         """Query and populate the searchable/sortable Flow Explorer table."""

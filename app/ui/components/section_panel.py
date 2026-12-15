@@ -36,8 +36,9 @@ class SectionPanel(QFrame):
 
         title_label = QLabel(title)
         title_label.setObjectName("PanelTitle")
-        self._header_layout.addWidget(title_label)
-        self._header_layout.addStretch(1)
+        title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        title_label.setMinimumWidth(0)
+        self._header_layout.addWidget(title_label, 1)
 
         if badge_text:
             self._header_layout.addWidget(StatusBadge(badge_text, badge_variant))
@@ -64,3 +65,11 @@ class SectionPanel(QFrame):
     def add_header_widget(self, widget: QWidget) -> None:
         """Add an auxiliary control (e.g. Refresh or Quick Open button) into the header bar."""
         self._header_layout.addWidget(widget)
+
+    def add_widget(self, widget: QWidget, stretch: int = 0) -> None:
+        """Add a body widget to the panel's inner layout."""
+        self.body_layout.addWidget(widget, stretch)
+
+    def add_layout(self, layout, stretch: int = 0) -> None:
+        """Add a nested layout to the panel's inner layout."""
+        self.body_layout.addLayout(layout, stretch)

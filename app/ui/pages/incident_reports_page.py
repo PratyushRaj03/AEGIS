@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, time
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDateEdit,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -179,6 +181,7 @@ class IncidentReportsPage(BasePage):
         defs = (
             ("total_inc", "Total Incidents", "0", "SQLite incidents table"),
             ("open_inc", "Open Cases", "0", "New / Investigating / Contained"),
+            ("critical_inc", "Critical Severity", "0", "Priority triage cases"),
             ("confirmed_inc", "Confirmed", "0", "Analyst-verified incidents"),
             ("evidence_cnt", "Case Evidence", "0", "Centralized SHA-256 records"),
             ("reports_cnt", "Exported Reports", "0", "Completed PDF / JSON artifacts"),
@@ -220,10 +223,46 @@ class IncidentReportsPage(BasePage):
             lambda: self.reload_incidents(select_latest=False)
         )
 
+        self._confirm_filter = QComboBox()
+        for label, val in (
+            ("Verification: ALL", "ALL"),
+            ("Suspected", "Suspected"),
+            ("Confirmed", "Confirmed"),
+        ):
+            self._confirm_filter.addItem(label, val)
+        self._confirm_filter.currentIndexChanged.connect(
+            lambda: self.reload_incidents(select_latest=False)
+        )
+
         flt_row.addWidget(self._search_edit, 2)
         flt_row.addWidget(self._sev_filter, 1)
         flt_row.addWidget(self._status_filter, 1)
+        flt_row.addWidget(self._confirm_filter, 1)
         queue_panel.body_layout.addLayout(flt_row)
+
+        flt_row2 = QHBoxLayout()
+        flt_row2.setSpacing(8)
+        self._date_filter_cb = QCheckBox("Updated Date:")
+        self._date_filter_cb.stateChanged.connect(
+            lambda: self.reload_incidents(select_latest=False)
+        )
+        self._date_from = QDateEdit(QDate.currentDate().addDays(-30))
+        self._date_from.setCalendarPopup(True)
+        self._date_from.dateChanged.connect(lambda: self.reload_incidents(select_latest=False))
+        self._date_to = QDateEdit(QDate.currentDate())
+        self._date_to.setCalendarPopup(True)
+        self._date_to.dateChanged.connect(lambda: self.reload_incidents(select_latest=False))
+
+        clear_btn = QPushButton("Clear Filters")
+        clear_btn.setObjectName("ActionButton")
+        clear_btn.clicked.connect(self._clear_filters)
+
+        flt_row2.addWidget(self._date_filter_cb)
+        flt_row2.addWidget(self._date_from)
+        flt_row2.addWidget(self._date_to)
+        flt_row2.addWidget(clear_btn)
+        flt_row2.addStretch(1)
+        queue_panel.body_layout.addLayout(flt_row2)
 
         self._incident_table = QTableWidget(0, 8)
         self._incident_table.setHorizontalHeaderLabels(
@@ -242,6 +281,7 @@ class IncidentReportsPage(BasePage):
         self._incident_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._incident_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._incident_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._incident_table.setSortingEnabled(True)
         self._incident_table.setMinimumHeight(140)
         hdr = self._incident_table.horizontalHeader()
         for col in (0, 1, 3, 4, 5, 6, 7):
@@ -258,6 +298,7 @@ class IncidentReportsPage(BasePage):
         self._detail_tabs.addTab(self._build_timeline_tab(), "Investigation Timeline")
         self._detail_tabs.addTab(self._build_notes_tab(), "Analyst Notes · Conclusions")
         self._detail_tabs.addTab(self._build_reports_tab(), "Reports · Export History")
+        self._detail_tabs.addTab(self._build_recommendations_tab(), "Defensive Actions")
         splitter.addWidget(self._detail_tabs)
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 3)
@@ -503,6 +544,33 @@ class IncidentReportsPage(BasePage):
         layout.addWidget(self._reports_table, 1)
         return page
 
+    def _build_recommendations_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 10, 8, 8)
+        layout.setSpacing(6)
+
+        policy_banner = QLabel(
+            "All defensive recommendations remain strictly ADVISORY ONLY and require explicit "
+            "human analyst authorization before action."
+        )
+        policy_banner.setObjectName("MutedText")
+        layout.addWidget(policy_banner)
+
+        self._case_recs_view = QPlainTextEdit()
+        self._case_recs_view.setReadOnly(True)
+        self._case_recs_view.setPlainText("No defensive recommendations linked to this case.")
+        layout.addWidget(self._case_recs_view, 1)
+        return page
+
+    def _clear_filters(self) -> None:
+        self._search_edit.clear()
+        self._sev_filter.setCurrentIndex(0)
+        self._status_filter.setCurrentIndex(0)
+        self._confirm_filter.setCurrentIndex(0)
+        self._date_filter_cb.setChecked(False)
+        self.reload_incidents(select_latest=False)
+
     # ------------------------------------------------------------------
     # Actions & Data Refresh
     # ------------------------------------------------------------------
@@ -537,6 +605,7 @@ class IncidentReportsPage(BasePage):
         all_inc = self._incidents.list_incidents(limit=200)
         all_reports = self._incidents.list_reports(limit=200)
         open_count = sum(1 for r in all_inc if r.status != "Closed")
+        critical_count = sum(1 for r in all_inc if r.severity == "Critical")
         conf_count = sum(1 for r in all_inc if r.confirmation_state == "Confirmed")
         completed_reps = sum(1 for r in all_reports if r.status == "completed")
 
@@ -550,6 +619,12 @@ class IncidentReportsPage(BasePage):
             str(open_count),
             "Active triage queue",
             state="active" if open_count else "standby",
+            is_demo=False,
+        )
+        self._metric_cards["critical_inc"].update_data(
+            str(critical_count),
+            "Priority escalation",
+            state="active" if critical_count else "standby",
             is_demo=False,
         )
         self._metric_cards["confirmed_inc"].update_data(
@@ -575,22 +650,48 @@ class IncidentReportsPage(BasePage):
         needle = self._search_edit.text().strip().lower()
         sev_flt = self._sev_filter.currentData()
         st_flt = self._status_filter.currentData()
-        filtered = [
-            inc
-            for inc in all_inc
-            if (sev_flt == "ALL" or inc.severity == sev_flt)
-            and (st_flt == "ALL" or inc.status == st_flt)
-            and (
-                not needle
-                or needle in inc.incident_uid.lower()
+        conf_flt = self._confirm_filter.currentData()
+        use_date = self._date_filter_cb.isChecked()
+        d_from = (
+            datetime.combine(self._date_from.date().toPython(), time.min, tzinfo=UTC)
+            if use_date
+            else None
+        )
+        d_to = (
+            datetime.combine(self._date_to.date().toPython(), time.max, tzinfo=UTC)
+            if use_date
+            else None
+        )
+
+        filtered = []
+        for inc in all_inc:
+            if sev_flt != "ALL" and inc.severity != sev_flt:
+                continue
+            if st_flt != "ALL" and inc.status != st_flt:
+                continue
+            if conf_flt != "ALL" and inc.confirmation_state != conf_flt:
+                continue
+            if use_date and inc.updated_at is not None:
+                upd = (
+                    inc.updated_at
+                    if inc.updated_at.tzinfo
+                    else inc.updated_at.replace(tzinfo=UTC)
+                )
+                if d_from and upd < d_from:
+                    continue
+                if d_to and upd > d_to:
+                    continue
+            if needle and not (
+                needle in inc.incident_uid.lower()
                 or needle in inc.title.lower()
                 or needle in inc.category.lower()
                 or needle in inc.assigned_analyst.lower()
-            )
-        ]
+            ):
+                continue
+            filtered.append(inc)
 
+        self._incident_table.setSortingEnabled(False)
         self._incident_table.setRowCount(len(filtered))
-        target_row = -1
         desired_id = (
             focus_incident_id if focus_incident_id is not None else self._current_incident_id
         )
@@ -610,15 +711,24 @@ class IncidentReportsPage(BasePage):
                 cell = QTableWidgetItem(val)
                 cell.setData(Qt.ItemDataRole.UserRole, inc.id)
                 self._incident_table.setItem(idx, col, cell)
-            if desired_id is not None and inc.id == desired_id:
-                target_row = idx
+        self._incident_table.setSortingEnabled(True)
+
+        target_row = -1
+        if desired_id is not None:
+            for r_idx in range(self._incident_table.rowCount()):
+                item = self._incident_table.item(r_idx, 0)
+                if item and item.data(Qt.ItemDataRole.UserRole) == desired_id:
+                    target_row = r_idx
+                    break
 
         if target_row >= 0:
             self._incident_table.selectRow(target_row)
             self._load_incident_detail(int(desired_id))  # type: ignore[arg-type]
         elif select_latest and filtered:
             self._incident_table.selectRow(0)
-            self._load_incident_detail(filtered[0].id)
+            first_item = self._incident_table.item(0, 0)
+            first_id = first_item.data(Qt.ItemDataRole.UserRole) if first_item else filtered[0].id
+            self._load_incident_detail(int(first_id))
         elif not filtered:
             self._clear_detail()
 
@@ -642,6 +752,7 @@ class IncidentReportsPage(BasePage):
         self._timeline_table.setRowCount(0)
         self._notes_table.setRowCount(0)
         self._reports_table.setRowCount(0)
+        self._case_recs_view.setPlainText("No incident selected.")
         self._metric_cards["evidence_cnt"].update_data(
             "0", "No case selected", state="standby", is_demo=False
         )
@@ -736,6 +847,24 @@ class IncidentReportsPage(BasePage):
                 )
             ):
                 self._reports_table.setItem(row_idx, col, QTableWidgetItem(val))
+
+        # Defensive recommendations & analyst conclusions summary
+        rec_items = [e for e in ev_items if e.epistemic_tier == "defensive_recommendations"]
+        conclusions = [n for n in notes if n.note_type == "conclusion"]
+        rec_lines: list[str] = [f"Analyst Conclusions ({len(conclusions)}):"]
+        for c in conclusions:
+            rec_lines.append(f"  • [{c.author}] {c.content}")
+        if not conclusions:
+            rec_lines.append("  • No formal analyst conclusions recorded yet.")
+        rec_lines.extend(["", f"Recommended Defensive Actions ({len(rec_items)}):"])
+        for r_item in rec_items:
+            rec_lines.append(
+                f"  • [{r_item.source_agent_or_subsystem}] ({r_item.original_source_ref}) "
+                f"{r_item.description}"
+            )
+        if not rec_items:
+            rec_lines.append("  • No advisory defensive recommendations attached.")
+        self._case_recs_view.setPlainText("\n".join(rec_lines))
 
     def _render_evidence_table(self) -> None:
         if not self._current_bundle:

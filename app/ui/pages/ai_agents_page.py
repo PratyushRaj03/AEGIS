@@ -541,6 +541,17 @@ class AIAgentsPage(BasePage):
         else:
             self._clear_output_views()
 
+    def select_and_prefill_agent(
+        self, agent_id: str, parameters: dict[str, Any] | None = None
+    ) -> None:
+        """Select an agent and optionally populate custom JSON parameters cleanly."""
+        self._select_agent(agent_id)
+        if parameters is not None:
+            meta = self._agents_by_id.get(agent_id)
+            merged = dict(meta.default_parameters if meta else {})
+            merged.update(parameters)
+            self._params_editor.setPlainText(json.dumps(merged, indent=2))
+
     def _on_reset_params_clicked(self) -> None:
         meta = self._agents_by_id.get(self._selected_agent_id)
         if meta is not None:

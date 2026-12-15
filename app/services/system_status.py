@@ -105,6 +105,10 @@ class SystemStatusSnapshot:
     agent_summary: dict[str, int | str] = field(default_factory=dict)
     recent_investigations: tuple[InvestigationSummaryItem, ...] = ()
     recent_incidents: tuple[IncidentSummaryItem, ...] = ()
+    incident_severity_distribution: dict[str, int] = field(default_factory=dict)
+    recent_detections: tuple[dict[str, Any], ...] = ()
+    recent_jobs: tuple[dict[str, Any], ...] = ()
+    local_ioc_count: int = 0
 
 
 MODULES: tuple[ModuleDescriptor, ...] = (
@@ -151,20 +155,21 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="threat_detection",
         title="Threat Detection",
         nav_label="Threat Detection",
-        subtitle="Real-time alert queue and signature matching workspace",
-        planned_phase="Phase 5 (Planned)",
-        implemented=False,
-        status_badge="PLANNED",
+        subtitle="ML flow predictions, score separation, feature drivers & triage handoff",
+        planned_phase="UI Milestone 2 (Active)",
+        implemented=True,
+        status_badge="ACTIVE",
         description=(
-            "Unified real-time alert triage console scheduled to integrate streaming telemetry, "
-            "ML model scoring, and orchestrated investigation handoff."
+            "Unified Threat Detection console inspecting validated ML FlowPrediction & "
+            "NetworkFlow records, strictly separating supervised probabilities from "
+            "IsolationForest anomaly scores, feature drivers, and incident escalation."
         ),
         planned_capabilities=(
-            "Real-time anomaly scoring with calibrated confidence thresholds",
-            "MITRE ATT&CK technique tagging and severity scoring",
-            "Alert deduplication and triage handoff to Investigation Lab",
+            "Searchable, filterable detection explorer with SHA-256 model integrity gate",
+            "Feature-driver breakdown comparing model importances with canonical flow metrics",
+            "One-click handoff to LangGraph Investigation Lab or Suspected Incident cases",
         ),
-        future_stack=("PyTorch", "Scikit-learn", "NumPy"),
+        future_stack=("Scikit-learn", "PyQtGraph", "SQLite"),
     ),
     ModuleDescriptor(
         key="investigation_lab",
@@ -190,20 +195,21 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="threat_intelligence",
         title="Threat Intelligence",
         nav_label="Threat Intelligence",
-        subtitle="IOC repository viewer and external STIX/TAXII feed synchronization",
-        planned_phase="Phase 5 (Planned)",
-        implemented=False,
-        status_badge="PLANNED",
+        subtitle="Offline JSON IOC catalog management & privacy-preserving enrichment",
+        planned_phase="UI Milestone 2 (Active)",
+        implemented=True,
+        status_badge="ACTIVE",
         description=(
-            "Dedicated IOC feed manager scheduled to expand the Threat Intelligence Agent's "
-            "offline JSON store with STIX/TAXII synchronization and reputation caching."
+            "Offline-first Threat Intelligence workbench managing curated local JSON IOCs "
+            "(IPv4, IPv6, CIDR, Domain, URL, Hash) and optional keyless external enrichment "
+            "with RFC1918 private-IP egress protection."
         ),
         planned_capabilities=(
-            "Local IOC cache and STIX/TAXII feed ingestion",
-            "Automated reputation and WHOIS/ASN enrichment",
-            "Cross-investigation indicator matching",
+            "Full CRUD local IOC catalog management with validated JSON/CSV import",
+            "Privacy-preserving IOC enrichment via ThreatIntelligenceAgent",
+            "Direct indicator handoff to AI Agents, Investigation Lab, and Incident Reports",
         ),
-        future_stack=("FastAPI", "SQLite", "Pydantic"),
+        future_stack=("Pydantic", "SQLite", "HTTP/JSON"),
     ),
     ModuleDescriptor(
         key="ai_agents",
@@ -534,9 +540,50 @@ class SystemStatusService:
             ),
         }
 
+        posture = (
+            self._database.get_dashboard_posture_details()
+            if db_ok
+            else {
+                "incident_severity_distribution": {},
+                "confirmed_incidents": 0,
+                "suspected_incidents": 0,
+                "recent_jobs": [],
+                "failed_jobs": 0,
+                "running_jobs": 0,
+                "recent_detections": [],
+            }
+        )
+        local_ioc_file = self._paths.threat_intel_dir / "local_indicators.json"
+        local_ioc_count = 0
+        if local_ioc_file.exists():
+            try:
+                ti_raw = json.loads(local_ioc_file.read_text(encoding="utf-8"))
+                entries = ti_raw.get("indicators") if isinstance(ti_raw, dict) else ti_raw
+                if isinstance(entries, (dict, list)):
+                    local_ioc_count = len(entries)
+            except (OSError, json.JSONDecodeError):
+                local_ioc_count = 0
+
+        recent_jobs_tuple = tuple(
+            {
+                "id": j.id,
+                "job_type": j.job_type,
+                "target_name": j.target_name,
+                "status": j.status,
+                "progress_pct": int(j.progress_pct or 0),
+                "started_at": (
+                    j.started_at.strftime("%Y-%m-%d %H:%M UTC") if j.started_at else "—"
+                ),
+            }
+            for j in posture.get("recent_jobs", ())
+        )
+        network_summary["failed_jobs"] = int(posture.get("failed_jobs", 0))
+        network_summary["running_jobs"] = int(posture.get("running_jobs", 0))
+        threat_summary["suspected_incidents"] = int(posture.get("suspected_incidents", 0))
+
         return SystemStatusSnapshot(
             generated_at_utc=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            app_state="ONLINE (PHASE 7)",
+            app_state="ONLINE (MILESTONE 2)",
             ai_engine_state="READY",
             database_connected=db_ok,
             database_path=str(self._paths.database_file),
@@ -555,6 +602,10 @@ class SystemStatusService:
             agent_summary=agent_summary,
             recent_investigations=recent_investigations,
             recent_incidents=recent_incidents,
+            incident_severity_distribution=posture.get("incident_severity_distribution", {}),
+            recent_detections=tuple(posture.get("recent_detections", ())),
+            recent_jobs=recent_jobs_tuple,
+            local_ioc_count=local_ioc_count,
         )
 
     @staticmethod

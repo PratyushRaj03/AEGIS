@@ -119,6 +119,7 @@ class CommandCenterPage(BasePage):
         self._build_metric_row()
         self._build_summary_bento_row()
         self._build_cases_row()
+        self._build_operations_row()
         self._build_activity_panel()
         self._main_layout.addStretch(1)
 
@@ -161,7 +162,10 @@ class CommandCenterPage(BasePage):
             ("model_status", "ML Model Runtime", "0 MODELS", "Registry ready", False),
         )
         for col, (key, label, value, detail, is_demo) in enumerate(defaults):
-            card = MetricCard(label, value, detail, state="planned", is_demo=is_demo)
+            card = MetricCard(
+                label, value, detail, state="planned", is_demo=is_demo, clickable=True
+            )
+            card.clicked.connect(lambda target=key: self._on_metric_clicked(target))
             self._metric_cards[key] = card
             grid.addWidget(card, 0, col)
             grid.setColumnStretch(col, 1)
@@ -283,6 +287,9 @@ class CommandCenterPage(BasePage):
         self._inv_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._inv_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._inv_table.setMinimumHeight(185)
+        self._inv_table.itemDoubleClicked.connect(
+            lambda _item: self.open_module_requested.emit("investigation_lab")
+        )
         inv_hdr = self._inv_table.horizontalHeader()
         for col in (0, 2, 3, 4):
             inv_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -322,6 +329,9 @@ class CommandCenterPage(BasePage):
         self._inc_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._inc_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._inc_table.setMinimumHeight(185)
+        self._inc_table.itemDoubleClicked.connect(
+            lambda _item: self.open_module_requested.emit("incident_reports")
+        )
         inc_hdr = self._inc_table.horizontalHeader()
         for col in (0, 2, 3, 4):
             inc_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -334,6 +344,90 @@ class CommandCenterPage(BasePage):
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         self._main_layout.addLayout(grid)
+
+    def _build_operations_row(self) -> None:
+        grid = QGridLayout()
+        grid.setSpacing(12)
+
+        # Left: Recent ML Detections + Local Threat Intel count
+        det_panel = SectionPanel(
+            "Recent Detections & Threat Intel",
+            badge_text="ML + IOC",
+            badge_variant="live",
+        )
+        self._ti_posture_lbl = QLabel("Local Offline IOCs: 0")
+        self._ti_posture_lbl.setObjectName("MonoText")
+        ti_btn = QPushButton("Threat Intel")
+        ti_btn.setObjectName("SecondaryButton")
+        ti_btn.clicked.connect(lambda: self.open_module_requested.emit("threat_intelligence"))
+        det_btn = QPushButton("Threat Detection")
+        det_btn.setObjectName("SecondaryButton")
+        det_btn.clicked.connect(lambda: self.open_module_requested.emit("threat_detection"))
+        det_panel.add_header_widget(ti_btn)
+        det_panel.add_header_widget(det_btn)
+        det_panel.body_layout.addWidget(self._ti_posture_lbl)
+
+        self._det_table = QTableWidget(0, 5)
+        self._det_table.setHorizontalHeaderLabels(
+            ["Flow ID", "Endpoints", "Protocol", "Class", "Model"]
+        )
+        self._det_table.verticalHeader().setVisible(False)
+        self._det_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._det_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._det_table.setMinimumHeight(160)
+        det_hdr = self._det_table.horizontalHeader()
+        for col in (0, 2, 3, 4):
+            det_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        det_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._det_table.itemDoubleClicked.connect(
+            lambda _item: self.open_module_requested.emit("threat_detection")
+        )
+        det_panel.body_layout.addWidget(self._det_table)
+        grid.addWidget(det_panel, 0, 0)
+
+        # Right: Incident Severity Distribution + Processing Jobs
+        jobs_panel = SectionPanel(
+            "Severity Breakdown & Processing Jobs",
+            badge_text="OPERATIONS",
+            badge_variant="info",
+        )
+        self._sev_summary_lbl = QLabel(
+            "Severity Distribution: Critical 0 · High 0 · Medium 0 · Low 0"
+        )
+        self._sev_summary_lbl.setObjectName("MonoText")
+        self._sev_summary_lbl.setWordWrap(True)
+        jobs_panel.body_layout.addWidget(self._sev_summary_lbl)
+
+        self._jobs_table = QTableWidget(0, 5)
+        self._jobs_table.setHorizontalHeaderLabels(
+            ["Job Type", "Target", "Status", "Progress", "Started"]
+        )
+        self._jobs_table.verticalHeader().setVisible(False)
+        self._jobs_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._jobs_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._jobs_table.setMinimumHeight(160)
+        job_hdr = self._jobs_table.horizontalHeader()
+        for col in (0, 2, 3, 4):
+            job_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        job_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        jobs_panel.body_layout.addWidget(self._jobs_table)
+        grid.addWidget(jobs_panel, 0, 1)
+
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        self._main_layout.addLayout(grid)
+
+    def _on_metric_clicked(self, key: str) -> None:
+        targets = {
+            "system_health": "system_logs",
+            "network_monitor": "network_monitor",
+            "threat_detection": "threat_detection",
+            "ai_agents": "ai_agents",
+            "model_status": "model_laboratory",
+        }
+        route = targets.get(key)
+        if route:
+            self.open_module_requested.emit(route)
 
     def _build_activity_panel(self) -> None:
         activity_panel = SectionPanel(
@@ -355,6 +449,9 @@ class CommandCenterPage(BasePage):
         self._activity_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._activity_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._activity_table.setMinimumHeight(200)
+        self._activity_table.itemDoubleClicked.connect(
+            lambda _item: self.open_module_requested.emit("system_logs")
+        )
         header = self._activity_table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -490,6 +587,59 @@ class CommandCenterPage(BasePage):
                 self._inc_table.setItem(row, 2, sev_item)
                 self._inc_table.setItem(row, 3, QTableWidgetItem(item.confirmation_state))
                 self._inc_table.setItem(row, 4, QTableWidgetItem(item.status))
+
+        # Populate Recent ML Detections & Threat Intel posture
+        self._ti_posture_lbl.setText(
+            f"Local Offline IOCs: {snapshot.local_ioc_count:,} · "
+            f"Recent Flagged Flows: {suspicious_n:,} of {int(threat.get('total_predictions', 0)):,}"
+        )
+        dets = snapshot.recent_detections
+        self._det_table.setRowCount(len(dets))
+        for row, d in enumerate(dets):
+            self._det_table.setItem(row, 0, QTableWidgetItem(str(d.get("flow_id", ""))))
+            self._det_table.setItem(
+                row, 1, QTableWidgetItem(f"{d.get('src_ip', '')} -> {d.get('dst_ip', '')}")
+            )
+            self._det_table.setItem(row, 2, QTableWidgetItem(str(d.get("protocol", ""))))
+            cls_txt = str(d.get("predicted_class", ""))
+            cls_item = QTableWidgetItem(cls_txt)
+            cls_item.setForeground(
+                QColor(
+                    COLORS["accent_emerald"]
+                    if cls_txt.upper() in ("BENIGN", "NORMAL")
+                    else COLORS["accent_red"]
+                )
+            )
+            self._det_table.setItem(row, 3, cls_item)
+            self._det_table.setItem(row, 4, QTableWidgetItem(str(d.get("model_name", ""))))
+
+        # Incident Severity Distribution & Processing Jobs
+        sev_dist = snapshot.incident_severity_distribution
+        self._sev_summary_lbl.setText(
+            "Severity: "
+            f"Critical {sev_dist.get('Critical', 0)} · "
+            f"High {sev_dist.get('High', 0)} · "
+            f"Medium {sev_dist.get('Medium', 0)} · "
+            f"Low {sev_dist.get('Low', 0)} · "
+            f"Info {sev_dist.get('Informational', 0)}"
+        )
+        jobs = snapshot.recent_jobs
+        self._jobs_table.setRowCount(len(jobs))
+        for row, j in enumerate(jobs):
+            self._jobs_table.setItem(row, 0, QTableWidgetItem(str(j.get("job_type", ""))))
+            self._jobs_table.setItem(row, 1, QTableWidgetItem(str(j.get("target_name", ""))))
+            st_txt = str(j.get("status", "")).upper()
+            st_item = QTableWidgetItem(st_txt)
+            st_item.setForeground(
+                QColor(
+                    COLORS["accent_emerald"]
+                    if st_txt == "COMPLETED"
+                    else COLORS["accent_red"] if st_txt == "FAILED" else COLORS["accent_amber"]
+                )
+            )
+            self._jobs_table.setItem(row, 2, st_item)
+            self._jobs_table.setItem(row, 3, QTableWidgetItem(f"{j.get('progress_pct', 0)}%"))
+            self._jobs_table.setItem(row, 4, QTableWidgetItem(str(j.get("started_at", ""))))
 
         # Activity timeline
         self._activity_table.setRowCount(len(snapshot.recent_activity))

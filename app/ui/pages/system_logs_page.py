@@ -104,6 +104,11 @@ class SystemLogsPage(BasePage):
         self._level_filter.currentTextChanged.connect(self._apply_filters)
         filter_controls.addWidget(self._level_filter)
 
+        clear_flt_btn = QPushButton("Clear Filters")
+        clear_flt_btn.setObjectName("ActionButton")
+        clear_flt_btn.clicked.connect(self._clear_log_filters)
+        filter_controls.addWidget(clear_flt_btn)
+
         panel.body_layout.addLayout(filter_controls)
 
         self._viewer = QPlainTextEdit()
@@ -125,6 +130,13 @@ class SystemLogsPage(BasePage):
             self._timestamp_input.setText(datetime.now().strftime("%Y-%m-%d"))
         else:
             self._timestamp_input.clear()
+
+    def _clear_log_filters(self) -> None:
+        self._search_input.clear()
+        self._timestamp_input.clear()
+        self._time_preset.setCurrentIndex(0)
+        self._level_filter.setCurrentIndex(0)
+        self._apply_filters()
 
     def clear_display(self) -> None:
         """Clear the viewer widget only; never alters or deletes the log file on disk."""

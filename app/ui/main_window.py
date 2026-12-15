@@ -28,6 +28,8 @@ from app.ui.pages.module_placeholder import ModulePlaceholderPage
 from app.ui.pages.network_monitor_page import NetworkMonitorPage
 from app.ui.pages.settings_page import SettingsPage
 from app.ui.pages.system_logs_page import SystemLogsPage
+from app.ui.pages.threat_detection_page import ThreatDetectionPage
+from app.ui.pages.threat_intelligence_page import ThreatIntelligencePage
 from app.ui.resources.icons import render_svg_icon
 from app.ui.themes.dark_theme import COLORS
 from app.workers.ingestion_workers import WorkerCoordinator
@@ -143,6 +145,29 @@ class MainWindow(QMainWindow):
             )
             page.telemetry_updated.connect(self.refresh_status)
             return page
+        if module.key == "threat_detection":
+            page = ThreatDetectionPage(
+                self._context.ml_service,
+                self._context.incident_service,
+                self.worker_coordinator,
+            )
+            page.detections_updated.connect(self.refresh_status)
+            page.investigate_detection_requested.connect(self._handoff_detection_to_lab)
+            page.incident_created_or_linked.connect(self._handoff_to_incident_page)
+            return page
+        if module.key == "threat_intelligence":
+            page = ThreatIntelligencePage(
+                self._context.threat_intel_service,
+                self._context.incident_service,
+                self.worker_coordinator,
+                default_external_enabled=self._context.settings.threat_intel_external_enabled,
+                default_external_url=self._context.settings.threat_intel_external_url,
+            )
+            page.intelligence_updated.connect(self.refresh_status)
+            page.send_to_agent_requested.connect(self._handoff_indicator_to_agent)
+            page.send_to_investigation_requested.connect(self._handoff_indicator_to_lab)
+            page.incident_linked.connect(self._handoff_to_incident_page)
+            return page
         if module.key == "investigation_lab":
             page = InvestigationLabPage(
                 self._context.orchestration_service,
@@ -255,3 +280,39 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dialog.exec()
+
+    def _handoff_detection_to_lab(self, spec: dict) -> None:
+        lab = self._pages.get("investigation_lab")
+        if isinstance(lab, InvestigationLabPage):
+            lab.prefill_investigation(
+                title=spec.get("title"),
+                request_type=spec.get("request_type", "ml_threat_audit"),
+                focus_indicator=spec.get("focus_indicator", ""),
+                model_id=spec.get("model_id"),
+            )
+        self.navigate_to("investigation_lab")
+
+    def _handoff_indicator_to_agent(self, indicator: str) -> None:
+        agents_page = self._pages.get("ai_agents")
+        if isinstance(agents_page, AIAgentsPage) and indicator:
+            agents_page.select_and_prefill_agent(
+                "threat_intelligence",
+                {"indicators": [indicator], "include_flow_endpoints": False},
+            )
+        self.navigate_to("ai_agents")
+
+    def _handoff_indicator_to_lab(self, indicator: str) -> None:
+        lab = self._pages.get("investigation_lab")
+        if isinstance(lab, InvestigationLabPage) and indicator:
+            lab.prefill_investigation(
+                title=f"IOC Investigation: {indicator}",
+                request_type="ioc_enrichment",
+                focus_indicator=indicator,
+            )
+        self.navigate_to("investigation_lab")
+
+    def _handoff_to_incident_page(self, incident_id: int) -> None:
+        inc_page = self._pages.get("incident_reports")
+        self.navigate_to("incident_reports")
+        if isinstance(inc_page, IncidentReportsPage):
+            inc_page.reload_incidents(focus_incident_id=incident_id)

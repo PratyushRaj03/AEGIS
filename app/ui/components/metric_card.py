@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout
 
 from app.ui.components.status_badge import StatusBadge
@@ -12,6 +13,8 @@ from app.ui.themes.dark_theme import COLORS, FONT_DISPLAY
 class MetricCard(QFrame):
     """Refined workstation KPI card with native specular glass edge and semantic state."""
 
+    clicked = Signal()
+
     def __init__(
         self,
         title: str,
@@ -20,9 +23,13 @@ class MetricCard(QFrame):
         *,
         state: str = "planned",
         is_demo: bool = False,
+        clickable: bool = False,
         parent=None,
     ) -> None:
         super().__init__(parent)
+        self._clickable = clickable
+        if clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setObjectName("MetricCard")
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.setMinimumWidth(0)
@@ -51,9 +58,11 @@ class MetricCard(QFrame):
         layout.addLayout(top_row)
 
         self._value_label = QLabel(value)
+        self._value_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._value_label.setMinimumWidth(0)
         self._value_label.setStyleSheet(
             f"font-family: {FONT_DISPLAY};"
-            f"font-size: 19px;"
+            f"font-size: 18px;"
             f"font-weight: 700;"
             f"letter-spacing: -0.3px;"
             f"color: {self._value_color(state)};"
@@ -62,6 +71,8 @@ class MetricCard(QFrame):
 
         self._detail_label = QLabel(detail)
         self._detail_label.setObjectName("MutedText")
+        self._detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._detail_label.setMinimumWidth(0)
         self._detail_label.setWordWrap(True)
         layout.addWidget(self._detail_label)
 
@@ -87,7 +98,19 @@ class MetricCard(QFrame):
         }
         return mapping.get(state, COLORS["text_primary"])
 
-    def update_data(self, value: str, detail: str, *, state: str, is_demo: bool) -> None:
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._clickable and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+    def update_data(
+        self,
+        value: str,
+        detail: str,
+        *,
+        state: str = "active",
+        is_demo: bool = False,
+    ) -> None:
         """Refresh displayed telemetry without reconstructing the widget."""
         self._value_label.setText(value)
         self._value_label.setStyleSheet(
