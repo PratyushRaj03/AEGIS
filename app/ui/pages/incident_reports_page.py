@@ -1,0 +1,891 @@
+"""Phase 7 Incident Reports desktop workspace for incident lifecycle & PDF/JSON export."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.config.logging_config import get_logger
+from app.incidents.schemas import (
+    EPISTEMIC_TIER_LABELS,
+    IncidentCreateRequest,
+    IncidentNoteRequest,
+    IncidentUpdateRequest,
+)
+from app.services.incident_service import IncidentService
+from app.services.orchestration_service import OrchestrationService
+from app.services.report_service import ReportService
+from app.services.system_status import SystemStatusSnapshot
+from app.ui.components.empty_state import EmptyStateWidget
+from app.ui.components.metric_card import MetricCard
+from app.ui.components.section_panel import SectionPanel
+from app.ui.components.status_badge import StatusBadge
+from app.ui.pages.base_page import BasePage
+from app.ui.resources.icons import render_svg_icon
+from app.ui.themes.dark_theme import COLORS
+from app.workers.incident_workers import ReportExportWorker
+from app.workers.ingestion_workers import WorkerCoordinator
+
+logger = get_logger("ui.incident_reports")
+
+
+class _ManualIncidentDialog(QDialog):
+    """Modal dialog for analyst-initiated manual incident documentation."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Create Manual Security Incident")
+        self.setMinimumWidth(460)
+        layout = QVBoxLayout(self)
+
+        form = QFormLayout()
+        self.title_edit = QLineEdit()
+        self.title_edit.setPlaceholderText("Concise incident title...")
+        self.category_edit = QLineEdit("Security Investigation")
+        self.severity_combo = QComboBox()
+        for sev in ("Critical", "High", "Medium", "Low", "Informational"):
+            self.severity_combo.addItem(sev, sev)
+        self.severity_combo.setCurrentText("Medium")
+
+        self.confirm_combo = QComboBox()
+        self.confirm_combo.addItem("Suspected (Unverified)", "Suspected")
+        self.confirm_combo.addItem("Confirmed (Analyst Attested)", "Confirmed")
+
+        self.analyst_edit = QLineEdit("Local Analyst")
+        self.desc_edit = QPlainTextEdit()
+        self.desc_edit.setPlaceholderText("Narrative description & initial observations...")
+        self.desc_edit.setMaximumHeight(110)
+
+        form.addRow("Title:", self.title_edit)
+        form.addRow("Category:", self.category_edit)
+        form.addRow("Severity:", self.severity_combo)
+        form.addRow("Confirmation:", self.confirm_combo)
+        form.addRow("Analyst:", self.analyst_edit)
+        form.addRow("Description:", self.desc_edit)
+        layout.addLayout(form)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
+class IncidentReportsPage(BasePage):
+    """Centralized incident management, evidence traceability, and PDF/JSON reporting."""
+
+    incidents_updated = Signal()
+
+    def __init__(
+        self,
+        incident_service: IncidentService,
+        report_service: ReportService,
+        orchestration_service: OrchestrationService,
+        worker_coordinator: WorkerCoordinator,
+        parent=None,
+    ) -> None:
+        super().__init__(parent)
+        self._incidents = incident_service
+        self._reports = report_service
+        self._orchestration = orchestration_service
+        self._workers = worker_coordinator
+
+        self._active_worker: ReportExportWorker | None = None
+        self._current_incident_id: int | None = None
+        self._current_bundle: dict[str, Any] | None = None
+        self._metric_cards: dict[str, MetricCard] = {}
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(scroll)
+
+        container = QWidget()
+        container.setMinimumWidth(0)
+        self._root_layout = QVBoxLayout(container)
+        self._root_layout.setContentsMargins(18, 16, 18, 18)
+        self._root_layout.setSpacing(12)
+        scroll.setWidget(container)
+
+        self._build_header_strip()
+        self._build_metric_row()
+        self._build_workspace_splitter()
+
+        self.reload_incidents(select_latest=True)
+
+    def _build_header_strip(self) -> None:
+        strip = QFrame()
+        strip.setObjectName("HeaderStrip")
+        layout = QHBoxLayout(strip)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(12)
+
+        layout.addWidget(StatusBadge("PHASE 7 · INCIDENT REPORTS", "live"))
+        note = QLabel(
+            "Manage Suspected vs Confirmed incident lifecycles, inspect SHA-256 verified evidence "
+            "separated from ML hypotheses, record notes, and export ReportLab PDF & JSON reports."
+        )
+        note.setObjectName("MutedText")
+        note.setWordWrap(True)
+        layout.addWidget(note, 1)
+
+        new_btn = QPushButton("New Manual Incident")
+        new_btn.setIcon(render_svg_icon("reports", COLORS["bg_window"], size=14))
+        new_btn.clicked.connect(self._on_new_manual_clicked)
+        layout.addWidget(new_btn)
+
+        refresh_btn = QPushButton("Refresh")
+        refresh_btn.setObjectName("SecondaryButton")
+        refresh_btn.clicked.connect(lambda: self.reload_incidents(select_latest=False))
+        layout.addWidget(refresh_btn)
+
+        self._root_layout.addWidget(strip)
+
+    def _build_metric_row(self) -> None:
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        defs = (
+            ("total_inc", "Total Incidents", "0", "SQLite incidents table"),
+            ("open_inc", "Open Cases", "0", "New / Investigating / Contained"),
+            ("confirmed_inc", "Confirmed", "0", "Analyst-verified incidents"),
+            ("evidence_cnt", "Case Evidence", "0", "Centralized SHA-256 records"),
+            ("reports_cnt", "Exported Reports", "0", "Completed PDF / JSON artifacts"),
+        )
+        for col, (key, label, val, detail) in enumerate(defs):
+            card = MetricCard(label, val, detail, state="standby", is_demo=False)
+            self._metric_cards[key] = card
+            grid.addWidget(card, 0, col)
+            grid.setColumnStretch(col, 1)
+        self._root_layout.addLayout(grid)
+
+    def _build_workspace_splitter(self) -> None:
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        self._root_layout.addWidget(splitter, 1)
+
+        # Top: Searchable / filterable incident queue
+        queue_panel = SectionPanel(
+            "Incident Queue & Filter Controls",
+            badge_text="CASE REGISTRY",
+            badge_variant="info",
+        )
+        flt_row = QHBoxLayout()
+        flt_row.setSpacing(8)
+        self._search_edit = QLineEdit()
+        self._search_edit.setPlaceholderText("Search by UID, title, category, or analyst...")
+        self._search_edit.textChanged.connect(lambda: self.reload_incidents(select_latest=False))
+
+        self._sev_filter = QComboBox()
+        for sev in ("ALL", "Critical", "High", "Medium", "Low", "Informational"):
+            self._sev_filter.addItem(f"Severity: {sev}", sev)
+        self._sev_filter.currentIndexChanged.connect(
+            lambda: self.reload_incidents(select_latest=False)
+        )
+
+        self._status_filter = QComboBox()
+        for st in ("ALL", "New", "Investigating", "Contained", "Resolved", "Closed"):
+            self._status_filter.addItem(f"Status: {st}", st)
+        self._status_filter.currentIndexChanged.connect(
+            lambda: self.reload_incidents(select_latest=False)
+        )
+
+        flt_row.addWidget(self._search_edit, 2)
+        flt_row.addWidget(self._sev_filter, 1)
+        flt_row.addWidget(self._status_filter, 1)
+        queue_panel.body_layout.addLayout(flt_row)
+
+        self._incident_table = QTableWidget(0, 8)
+        self._incident_table.setHorizontalHeaderLabels(
+            [
+                "ID",
+                "UID",
+                "Title",
+                "Severity",
+                "Verification",
+                "Status",
+                "Analyst",
+                "Updated UTC",
+            ]
+        )
+        self._incident_table.verticalHeader().setVisible(False)
+        self._incident_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._incident_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._incident_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._incident_table.setMinimumHeight(140)
+        hdr = self._incident_table.horizontalHeader()
+        for col in (0, 1, 3, 4, 5, 6, 7):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self._incident_table.itemSelectionChanged.connect(self._on_incident_selected)
+        queue_panel.body_layout.addWidget(self._incident_table, 1)
+        splitter.addWidget(queue_panel)
+
+        # Bottom: Detail workbench tabs
+        self._detail_tabs = QTabWidget()
+        self._detail_tabs.addTab(self._build_overview_tab(), "Overview & Lifecycle")
+        self._detail_tabs.addTab(self._build_evidence_tab(), "Centralized Evidence")
+        self._detail_tabs.addTab(self._build_timeline_tab(), "Investigation Timeline")
+        self._detail_tabs.addTab(self._build_notes_tab(), "Analyst Notes & Conclusions")
+        self._detail_tabs.addTab(self._build_reports_tab(), "Reports & Export History")
+        splitter.addWidget(self._detail_tabs)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 3)
+
+    def _build_overview_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 10, 8, 8)
+        layout.setSpacing(8)
+
+        self._empty_notice = EmptyStateWidget(
+            "No Incident Case Selected",
+            (
+                "Create a manual incident above or convert a completed investigation in "
+                "Investigation Lab to inspect evidence and export PDF/JSON reports."
+            ),
+            badge_text="READY",
+            badge_variant="info",
+        )
+        layout.addWidget(self._empty_notice)
+
+        ctrl_grid = QHBoxLayout()
+        ctrl_grid.setSpacing(8)
+
+        self._edit_sev = QComboBox()
+        for sev in ("Critical", "High", "Medium", "Low", "Informational"):
+            self._edit_sev.addItem(sev, sev)
+
+        self._edit_status = QComboBox()
+        for st in ("New", "Investigating", "Contained", "Resolved", "Closed"):
+            self._edit_status.addItem(st, st)
+
+        self._edit_confirm = QComboBox()
+        self._edit_confirm.addItem("Suspected (Unverified)", "Suspected")
+        self._edit_confirm.addItem("Confirmed (Analyst Attested)", "Confirmed")
+
+        self._edit_analyst = QLineEdit()
+        self._edit_analyst.setPlaceholderText("Assigned analyst...")
+        self._edit_reason = QLineEdit()
+        self._edit_reason.setPlaceholderText("Transition reason for audit log...")
+
+        self._save_lifecycle_btn = QPushButton("Save Lifecycle Update")
+        self._save_lifecycle_btn.clicked.connect(self._on_save_lifecycle_clicked)
+        self._lifecycle_badge = StatusBadge("IDLE", "standby")
+
+        ctrl_grid.addWidget(QLabel("Severity:"))
+        ctrl_grid.addWidget(self._edit_sev)
+        ctrl_grid.addWidget(QLabel("Status:"))
+        ctrl_grid.addWidget(self._edit_status)
+        ctrl_grid.addWidget(QLabel("State:"))
+        ctrl_grid.addWidget(self._edit_confirm)
+        ctrl_grid.addWidget(QLabel("Analyst:"))
+        ctrl_grid.addWidget(self._edit_analyst, 1)
+        ctrl_grid.addWidget(self._edit_reason, 1)
+        ctrl_grid.addWidget(self._save_lifecycle_btn)
+        ctrl_grid.addWidget(self._lifecycle_badge)
+        layout.addLayout(ctrl_grid)
+
+        self._overview_summary = QPlainTextEdit()
+        self._overview_summary.setReadOnly(True)
+        self._overview_summary.setMaximumHeight(110)
+        layout.addWidget(self._overview_summary)
+
+        layout.addWidget(QLabel("Immutable Incident Audit History:"))
+        self._history_table = QTableWidget(0, 6)
+        self._history_table.setHorizontalHeaderLabels(
+            ["Timestamp UTC", "Event", "Actor", "Previous", "New", "Detail"]
+        )
+        self._history_table.verticalHeader().setVisible(False)
+        self._history_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        hdr = self._history_table.horizontalHeader()
+        for col in (0, 1, 2, 3, 4):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self._history_table, 1)
+        return page
+
+    def _build_evidence_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 10, 8, 8)
+        layout.setSpacing(6)
+
+        top_row = QHBoxLayout()
+        top_row.setSpacing(8)
+        top_row.addWidget(QLabel("Epistemic Tier:"))
+        self._ev_tier_filter = QComboBox()
+        self._ev_tier_filter.addItem("All Epistemic Tiers", "ALL")
+        for key, label in EPISTEMIC_TIER_LABELS.items():
+            self._ev_tier_filter.addItem(label, key)
+        self._ev_tier_filter.currentIndexChanged.connect(self._render_evidence_table)
+
+        self._link_inv_combo = QComboBox()
+        self._link_inv_btn = QPushButton("Link Investigation")
+        self._link_inv_btn.setObjectName("SecondaryButton")
+        self._link_inv_btn.clicked.connect(self._on_link_investigation_clicked)
+
+        top_row.addWidget(self._ev_tier_filter, 2)
+        top_row.addWidget(QLabel("Link Investigation:"))
+        top_row.addWidget(self._link_inv_combo, 1)
+        top_row.addWidget(self._link_inv_btn)
+        layout.addLayout(top_row)
+
+        self._evidence_table = QTableWidget(0, 7)
+        self._evidence_table.setHorizontalHeaderLabels(
+            ["UID", "Type", "Epistemic Tier", "Source", "Origin Ref", "Analyst?", "SHA-256"]
+        )
+        self._evidence_table.verticalHeader().setVisible(False)
+        self._evidence_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._evidence_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        hdr = self._evidence_table.horizontalHeader()
+        for col in (0, 1, 2, 3, 5, 6):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self._evidence_table.itemSelectionChanged.connect(self._on_evidence_row_selected)
+
+        self._evidence_detail = QPlainTextEdit()
+        self._evidence_detail.setReadOnly(True)
+        self._evidence_detail.setMaximumHeight(115)
+
+        layout.addWidget(self._evidence_table, 2)
+        layout.addWidget(self._evidence_detail, 1)
+        return page
+
+    def _build_timeline_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 10, 8, 8)
+        self._timeline_table = QTableWidget(0, 4)
+        self._timeline_table.setHorizontalHeaderLabels(
+            ["Timestamp", "Source / Agent", "Origin Reference", "Summary"]
+        )
+        self._timeline_table.verticalHeader().setVisible(False)
+        self._timeline_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        hdr = self._timeline_table.horizontalHeader()
+        for col in (0, 1, 2):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self._timeline_table, 1)
+        return page
+
+    def _build_notes_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 10, 8, 8)
+        layout.setSpacing(6)
+
+        form_row = QHBoxLayout()
+        form_row.setSpacing(8)
+        self._note_type_combo = QComboBox()
+        self._note_type_combo.addItem("Analyst Note", "analyst_note")
+        self._note_type_combo.addItem("Analyst Conclusion", "conclusion")
+        self._note_type_combo.addItem("Triage Action Log", "action_log")
+
+        self._note_author_edit = QLineEdit("Local Analyst")
+        self._note_content_edit = QLineEdit()
+        self._note_content_edit.setPlaceholderText(
+            "Document investigation findings, verification steps, or conclusions..."
+        )
+        self._add_note_btn = QPushButton("Add Note")
+        self._add_note_btn.clicked.connect(self._on_add_note_clicked)
+
+        form_row.addWidget(self._note_type_combo)
+        form_row.addWidget(self._note_author_edit)
+        form_row.addWidget(self._note_content_edit, 2)
+        form_row.addWidget(self._add_note_btn)
+        layout.addLayout(form_row)
+
+        self._notes_table = QTableWidget(0, 5)
+        self._notes_table.setHorizontalHeaderLabels(
+            ["Created UTC", "UID", "Type", "Author", "Content"]
+        )
+        self._notes_table.verticalHeader().setVisible(False)
+        self._notes_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        hdr = self._notes_table.horizontalHeader()
+        for col in (0, 1, 2, 3):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self._notes_table, 1)
+        return page
+
+    def _build_reports_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 10, 8, 8)
+        layout.setSpacing(8)
+
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(8)
+        self._export_name_edit = QLineEdit()
+        self._export_name_edit.setPlaceholderText(
+            "Optional filename stem (no slashes/traversal; saved in data/reports/)..."
+        )
+        self._force_regen_cb = QCheckBox("Force Regenerate")
+        self._export_pdf_btn = QPushButton("Export PDF Report")
+        self._export_pdf_btn.clicked.connect(lambda: self._start_export("PDF"))
+        self._export_json_btn = QPushButton("Export JSON Report")
+        self._export_json_btn.setObjectName("SecondaryButton")
+        self._export_json_btn.clicked.connect(lambda: self._start_export("JSON"))
+        self._cancel_export_btn = QPushButton("Cancel")
+        self._cancel_export_btn.setObjectName("SecondaryButton")
+        self._cancel_export_btn.setEnabled(False)
+        self._cancel_export_btn.clicked.connect(self._on_cancel_export_clicked)
+
+        ctrl_row.addWidget(self._export_name_edit, 2)
+        ctrl_row.addWidget(self._force_regen_cb)
+        ctrl_row.addWidget(self._export_pdf_btn)
+        ctrl_row.addWidget(self._export_json_btn)
+        ctrl_row.addWidget(self._cancel_export_btn)
+        layout.addLayout(ctrl_row)
+
+        prog_row = QHBoxLayout()
+        self._export_progress = QProgressBar()
+        self._export_progress.setRange(0, 100)
+        self._export_progress.setValue(0)
+        self._export_status_lbl = QLabel("Ready — select an incident and export PDF or JSON.")
+        self._export_status_lbl.setObjectName("MutedText")
+        prog_row.addWidget(self._export_progress, 1)
+        prog_row.addWidget(self._export_status_lbl, 2)
+        layout.addLayout(prog_row)
+
+        self._reports_table = QTableWidget(0, 7)
+        self._reports_table.setHorizontalHeaderLabels(
+            ["ID", "Report UID", "Format", "Status", "File Name", "Size", "SHA-256"]
+        )
+        self._reports_table.verticalHeader().setVisible(False)
+        self._reports_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._reports_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        hdr = self._reports_table.horizontalHeader()
+        for col in (0, 1, 2, 3, 5, 6):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self._reports_table, 1)
+        return page
+
+    # ------------------------------------------------------------------
+    # Actions & Data Refresh
+    # ------------------------------------------------------------------
+
+    def _on_new_manual_clicked(self) -> None:
+        dlg = _ManualIncidentDialog(self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        try:
+            req = IncidentCreateRequest(
+                title=dlg.title_edit.text(),
+                description=dlg.desc_edit.toPlainText(),
+                category=dlg.category_edit.text(),
+                severity=dlg.severity_combo.currentData(),
+                confirmation_state=dlg.confirm_combo.currentData(),
+                assigned_analyst=dlg.analyst_edit.text(),
+            )
+            rec = self._incidents.create_manual_incident(req)
+        except Exception as exc:
+            self._lifecycle_badge.set_state("INVALID", "error")
+            self._overview_summary.setPlainText(f"Failed to create incident: {exc}")
+            return
+        self.reload_incidents(focus_incident_id=rec.id)
+        self.incidents_updated.emit()
+
+    def reload_incidents(
+        self,
+        *,
+        focus_incident_id: int | None = None,
+        select_latest: bool = False,
+    ) -> None:
+        all_inc = self._incidents.list_incidents(limit=200)
+        all_reports = self._incidents.list_reports(limit=200)
+        open_count = sum(1 for r in all_inc if r.status != "Closed")
+        conf_count = sum(1 for r in all_inc if r.confirmation_state == "Confirmed")
+        completed_reps = sum(1 for r in all_reports if r.status == "completed")
+
+        self._metric_cards["total_inc"].update_data(
+            str(len(all_inc)),
+            "Tracked cases",
+            state="active" if all_inc else "standby",
+            is_demo=False,
+        )
+        self._metric_cards["open_inc"].update_data(
+            str(open_count),
+            "Active triage queue",
+            state="active" if open_count else "standby",
+            is_demo=False,
+        )
+        self._metric_cards["confirmed_inc"].update_data(
+            str(conf_count),
+            "Analyst attested",
+            state="active" if conf_count else "standby",
+            is_demo=False,
+        )
+        self._metric_cards["reports_cnt"].update_data(
+            str(completed_reps),
+            "SHA-256 verified exports",
+            state="active" if completed_reps else "standby",
+            is_demo=False,
+        )
+
+        # Populate investigation linking dropdown
+        self._link_inv_combo.clear()
+        for inv in self._orchestration.list_investigations(limit=50):
+            self._link_inv_combo.addItem(
+                f"#{inv.id} · {inv.investigation_uid} ({inv.status})", inv.id
+            )
+
+        needle = self._search_edit.text().strip().lower()
+        sev_flt = self._sev_filter.currentData()
+        st_flt = self._status_filter.currentData()
+        filtered = [
+            inc
+            for inc in all_inc
+            if (sev_flt == "ALL" or inc.severity == sev_flt)
+            and (st_flt == "ALL" or inc.status == st_flt)
+            and (
+                not needle
+                or needle in inc.incident_uid.lower()
+                or needle in inc.title.lower()
+                or needle in inc.category.lower()
+                or needle in inc.assigned_analyst.lower()
+            )
+        ]
+
+        self._incident_table.setRowCount(len(filtered))
+        target_row = -1
+        desired_id = (
+            focus_incident_id if focus_incident_id is not None else self._current_incident_id
+        )
+        for idx, inc in enumerate(filtered):
+            ts = inc.updated_at.strftime("%Y-%m-%d %H:%M:%S") if inc.updated_at else "—"
+            vals = (
+                str(inc.id),
+                inc.incident_uid,
+                inc.title,
+                inc.severity,
+                inc.confirmation_state,
+                inc.status,
+                inc.assigned_analyst,
+                ts,
+            )
+            for col, val in enumerate(vals):
+                cell = QTableWidgetItem(val)
+                cell.setData(Qt.ItemDataRole.UserRole, inc.id)
+                self._incident_table.setItem(idx, col, cell)
+            if desired_id is not None and inc.id == desired_id:
+                target_row = idx
+
+        if target_row >= 0:
+            self._incident_table.selectRow(target_row)
+            self._load_incident_detail(int(desired_id))  # type: ignore[arg-type]
+        elif select_latest and filtered:
+            self._incident_table.selectRow(0)
+            self._load_incident_detail(filtered[0].id)
+        elif not filtered:
+            self._clear_detail()
+
+    def _on_incident_selected(self) -> None:
+        rows = self._incident_table.selectionModel().selectedRows()
+        if not rows:
+            return
+        cell = self._incident_table.item(rows[0].row(), 0)
+        inc_id = cell.data(Qt.ItemDataRole.UserRole) if cell else None
+        if inc_id is not None:
+            self._load_incident_detail(int(inc_id))
+
+    def _clear_detail(self) -> None:
+        self._current_incident_id = None
+        self._current_bundle = None
+        self._empty_notice.setVisible(True)
+        self._overview_summary.clear()
+        self._history_table.setRowCount(0)
+        self._evidence_table.setRowCount(0)
+        self._evidence_detail.setPlainText("No evidence selected.")
+        self._timeline_table.setRowCount(0)
+        self._notes_table.setRowCount(0)
+        self._reports_table.setRowCount(0)
+        self._metric_cards["evidence_cnt"].update_data(
+            "0", "No case selected", state="standby", is_demo=False
+        )
+
+    def _load_incident_detail(self, incident_id: int) -> None:
+        try:
+            bundle = self._incidents.get_incident_bundle(incident_id)
+        except Exception as exc:
+            self._clear_detail()
+            self._overview_summary.setPlainText(str(exc))
+            return
+
+        self._current_incident_id = incident_id
+        self._current_bundle = bundle
+        self._empty_notice.setVisible(False)
+        inc = bundle["incident"]
+        invs = bundle["investigations"]
+        ev_items = bundle["evidence_items"]
+        notes = bundle["notes"]
+        history = bundle["history"]
+        reports = bundle["reports"]
+
+        self._edit_sev.setCurrentText(inc.severity)
+        self._edit_status.setCurrentText(inc.status)
+        idx_c = self._edit_confirm.findData(inc.confirmation_state)
+        if idx_c >= 0:
+            self._edit_confirm.setCurrentIndex(idx_c)
+        self._edit_analyst.setText(inc.assigned_analyst)
+        self._lifecycle_badge.set_state(
+            f"{inc.status.upper()} · {inc.confirmation_state.upper()}",
+            "live" if inc.confirmation_state == "Confirmed" else "info",
+        )
+
+        self._metric_cards["evidence_cnt"].update_data(
+            str(len(ev_items)),
+            f"{len(invs)} linked investigation(s)",
+            state="active" if ev_items else "standby",
+            is_demo=False,
+        )
+
+        inv_uids = ", ".join(i.investigation_uid for i in invs) or "None (Manual Case)"
+        self._overview_summary.setPlainText(
+            f"UID: {inc.incident_uid} | Title: {inc.title} | Category: {inc.category}\n"
+            f"Linked Investigations: {inv_uids}\n"
+            f"Description: {inc.description or 'No description recorded.'}"
+        )
+
+        # History table
+        self._history_table.setRowCount(len(history))
+        for row_idx, h in enumerate(history):
+            ts = h.created_at.strftime("%Y-%m-%d %H:%M:%S") if h.created_at else "—"
+            for col, val in enumerate(
+                (ts, h.event_type, h.actor, h.previous_value or "—", h.new_value or "—", h.detail)
+            ):
+                self._history_table.setItem(row_idx, col, QTableWidgetItem(val))
+
+        self._render_evidence_table()
+
+        # Timeline table (combine timeline_event items or investigation timelines)
+        tl_items = [e for e in ev_items if e.evidence_type == "timeline_event"]
+        self._timeline_table.setRowCount(len(tl_items))
+        for row_idx, ev in enumerate(tl_items):
+            for col, val in enumerate(
+                (
+                    ev.timestamp_utc or "—",
+                    ev.source_agent_or_subsystem,
+                    ev.original_source_ref,
+                    ev.description,
+                )
+            ):
+                self._timeline_table.setItem(row_idx, col, QTableWidgetItem(val))
+
+        # Notes table
+        self._notes_table.setRowCount(len(notes))
+        for row_idx, n in enumerate(notes):
+            ts = n.created_at.strftime("%Y-%m-%d %H:%M:%S") if n.created_at else "—"
+            for col, val in enumerate((ts, n.note_uid, n.note_type, n.author, n.content)):
+                self._notes_table.setItem(row_idx, col, QTableWidgetItem(val))
+
+        # Reports table
+        self._reports_table.setRowCount(len(reports))
+        for row_idx, rep in enumerate(reports):
+            for col, val in enumerate(
+                (
+                    str(rep.id),
+                    rep.report_uid,
+                    rep.report_format,
+                    rep.status.upper(),
+                    rep.file_name or "—",
+                    f"{rep.file_size_bytes:,} B",
+                    (rep.sha256_hash[:18] + "...") if rep.sha256_hash else "—",
+                )
+            ):
+                self._reports_table.setItem(row_idx, col, QTableWidgetItem(val))
+
+    def _render_evidence_table(self) -> None:
+        if not self._current_bundle:
+            self._evidence_table.setRowCount(0)
+            return
+        tier = self._ev_tier_filter.currentData()
+        items = [
+            ev
+            for ev in self._current_bundle["evidence_items"]
+            if tier == "ALL" or ev.epistemic_tier == tier
+        ]
+        self._evidence_table.setRowCount(len(items))
+        for row_idx, ev in enumerate(items):
+            vals = (
+                ev.evidence_uid,
+                ev.evidence_type,
+                ev.epistemic_tier,
+                ev.source_agent_or_subsystem,
+                ev.original_source_ref,
+                "Yes" if ev.is_analyst_generated else "No",
+                ev.sha256_hash[:18] + "...",
+            )
+            for col, val in enumerate(vals):
+                cell = QTableWidgetItem(val)
+                cell.setData(Qt.ItemDataRole.UserRole, ev)
+                self._evidence_table.setItem(row_idx, col, cell)
+        if items:
+            self._evidence_table.selectRow(0)
+        else:
+            self._evidence_detail.setPlainText("0 evidence items in selected tier.")
+
+    def _on_evidence_row_selected(self) -> None:
+        sel = self._evidence_table.selectionModel().selectedRows()
+        if not sel:
+            return
+        cell = self._evidence_table.item(sel[0].row(), 0)
+        ev = cell.data(Qt.ItemDataRole.UserRole) if cell else None
+        if ev is not None:
+            try:
+                parsed = json.loads(ev.payload_json)
+            except json.JSONDecodeError:
+                parsed = ev.payload_json
+            self._evidence_detail.setPlainText(
+                f"Evidence UID: {ev.evidence_uid} | Type: {ev.evidence_type} | "
+                f"SHA-256: {ev.sha256_hash}\n"
+                f"Origin: {ev.source_agent_or_subsystem} ({ev.original_source_ref}) | "
+                f"Analyst Generated: {ev.is_analyst_generated}\n\n"
+                + json.dumps(parsed, indent=2, default=str)
+            )
+
+    def _on_save_lifecycle_clicked(self) -> None:
+        if self._current_incident_id is None:
+            return
+        try:
+            req = IncidentUpdateRequest(
+                severity=self._edit_sev.currentData(),
+                status=self._edit_status.currentData(),
+                confirmation_state=self._edit_confirm.currentData(),
+                assigned_analyst=self._edit_analyst.text(),
+                reason=self._edit_reason.text(),
+            )
+            self._incidents.update_incident(
+                self._current_incident_id, req, actor=self._edit_analyst.text() or "Local Analyst"
+            )
+            self._edit_reason.clear()
+        except Exception as exc:
+            self._lifecycle_badge.set_state("INVALID UPDATE", "error")
+            self._overview_summary.setPlainText(f"Update failed: {exc}")
+            return
+        self.reload_incidents(focus_incident_id=self._current_incident_id)
+        self.incidents_updated.emit()
+
+    def _on_link_investigation_clicked(self) -> None:
+        if self._current_incident_id is None:
+            return
+        inv_id = self._link_inv_combo.currentData()
+        if inv_id is None:
+            return
+        self._incidents.link_investigation(
+            self._current_incident_id,
+            int(inv_id),
+            actor=self._edit_analyst.text() or "Local Analyst",
+        )
+        self.reload_incidents(focus_incident_id=self._current_incident_id)
+        self.incidents_updated.emit()
+
+    def _on_add_note_clicked(self) -> None:
+        if self._current_incident_id is None:
+            return
+        try:
+            req = IncidentNoteRequest(
+                note_type=self._note_type_combo.currentData(),
+                author=self._note_author_edit.text(),
+                content=self._note_content_edit.text(),
+            )
+            self._incidents.add_note(self._current_incident_id, req)
+            self._note_content_edit.clear()
+        except Exception as exc:
+            self._export_status_lbl.setText(f"Note error: {exc}")
+            return
+        self.reload_incidents(focus_incident_id=self._current_incident_id)
+        self.incidents_updated.emit()
+
+    def _start_export(self, fmt: str) -> None:
+        if self._current_incident_id is None or self._active_worker is not None:
+            return
+        worker = ReportExportWorker(
+            self._reports,
+            incident_id=self._current_incident_id,
+            report_format=fmt,
+            custom_filename=self._export_name_edit.text().strip() or None,
+            force_regenerate=self._force_regen_cb.isChecked(),
+        )
+        self._active_worker = worker
+        self._export_pdf_btn.setEnabled(False)
+        self._export_json_btn.setEnabled(False)
+        self._cancel_export_btn.setEnabled(True)
+        self._export_progress.setValue(5)
+        self._export_status_lbl.setText(f"Exporting {fmt} report...")
+
+        worker.progress_changed.connect(self._on_export_progress)
+        worker.completed.connect(self._on_export_completed)
+        worker.cancelled.connect(self._on_export_cancelled)
+        worker.failed.connect(self._on_export_failed)
+        worker.finished.connect(self._on_export_finished)
+        self._workers.start_worker(worker)
+
+    def _on_cancel_export_clicked(self) -> None:
+        if self._active_worker is not None:
+            self._export_status_lbl.setText("Cancelling report export...")
+            self._active_worker.request_cancel()
+
+    def _on_export_progress(self, pct: int, msg: str) -> None:
+        self._export_progress.setValue(pct)
+        self._export_status_lbl.setText(msg)
+
+    def _on_export_completed(self, summary: dict) -> None:
+        self._export_progress.setValue(100)
+        reused = " (reused verified artifact)" if summary.get("duplicate_reused") else ""
+        sha_short = str(summary.get("sha256_hash", ""))[:16]
+        self._export_status_lbl.setText(
+            f"Exported {summary.get('file_name')} · SHA-256 {sha_short}...{reused}"
+        )
+        self.reload_incidents(focus_incident_id=self._current_incident_id)
+        self.incidents_updated.emit()
+
+    def _on_export_cancelled(self, msg: str) -> None:
+        self._export_progress.setValue(0)
+        self._export_status_lbl.setText(f"Cancelled: {msg}")
+        self.reload_incidents(focus_incident_id=self._current_incident_id)
+
+    def _on_export_failed(self, err: str) -> None:
+        self._export_progress.setValue(0)
+        self._export_status_lbl.setText(f"Export failed: {err}")
+        self.reload_incidents(focus_incident_id=self._current_incident_id)
+
+    def _on_export_finished(self) -> None:
+        self._active_worker = None
+        self._export_pdf_btn.setEnabled(True)
+        self._export_json_btn.setEnabled(True)
+        self._cancel_export_btn.setEnabled(False)
+
+    def refresh(self, snapshot: SystemStatusSnapshot) -> None:
+        del snapshot
+        self.reload_incidents(select_latest=False)
