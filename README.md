@@ -2,8 +2,8 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 6 Complete & Merged (`main` · `7fa2679`)** — ML & Multi-Agent Integration (source branch `feat/phase6-ml-agent-integration` preserved at `0d18e74`).
-> `Threat Detection`, `Threat Intelligence`, and automated `Incident Reports` pages remain planned future extensions.
+> **Current Status:** **Phase 7 Complete** (on branch `feat/phase7-incident-reporting`, awaiting review before merge; `main` holds Phase 6 via `7fa2679` / `c6049de`).
+> `Threat Detection` and `Threat Intelligence` dedicated views remain optional future extensions (with full detection and TI engines operating inside `Model Laboratory`, `AI Agents`, `Investigation Lab`, and `Incident Reports`).
 
 ---
 
@@ -28,13 +28,15 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | **Phase 4** | 6 independent defensive AI agents (`Network Monitoring`, `Threat Detection`, `Log Analysis`, `Threat Intelligence`, `Investigation`, `Incident Response`), offline Threat Intel store, optional local `Ollama` fallback, SQLite `agent_runs` tracking (`4.0.0-phase4`), and `AI Agents` desktop workbench | **Complete & Merged (`main` · `40de286`)** |
 | **Phase 5** | `LangGraph` `1.3.3` supervisor-led `StateGraph` orchestration (`app/orchestration/`), adaptive conditional routing with loop/timeout/cancel guards, SQLite `investigations` persistence (`5.0.0-phase5`), and functional `Investigation Lab` desktop workbench | **Complete & Merged (`main` · `72220d9`)** |
 | **Phase 6** | End-to-end ML + LangGraph integration (`ml_inference` node -> 6 agents -> `finalize`), `FlowPrediction` deduplication & `experiment_id`/`evaluation_uid` provenance, `ThreatDetectionAgent` explanations & multi-flow attribute clustering, 5-tier epistemic separation (`6.0.0-phase6`), and upgraded `Investigation Lab` model/explanation/fact-vs-prediction UI | **Complete & Merged (`main` · `7fa2679`)** |
+| **Phase 7** | Incident lifecycle & centralized SHA-256 evidence registry (`incidents`, `incident_evidence`, `incident_notes`, `incident_history`, `incident_reports`, schema `7.0.0-phase7`), Investigation Lab incident conversion/linking, 17-section ReportLab PDF & JSON reporting engine, and `Incident Reports` desktop workspace | **Complete (`feat/phase7-incident-reporting`, Ready for Review)** |
 
 ---
 
 ## Technology Stack
 
-### Installed (Phases 1–5)
+### Installed (Phases 1–7)
 - **Language:** Python 3.13.7 (compatible with Python 3.11+)
+- **Reporting & Exports:** ReportLab `5.1.3`, Pillow `13.0.0` (17-section PDF & JSON exports with SHA-256 verification)
 - **Multi-Agent Orchestration:** LangGraph `1.3.3`, LangChain-Core `1.9.4`, `langgraph-checkpoint` `4.3.2` (optional local Ollama via stdlib HTTP adapter)
 - **Desktop GUI & Charts:** PySide6 `6.12.1`, PyQtGraph `0.14.0`, NumPy `2.5.5`
 - **Machine Learning:** Scikit-learn `1.10.0`, SciPy `1.18.1`, Joblib `1.6.0`
@@ -140,7 +142,7 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 6 Complete & Merged (`v0.6.0`, schema `6.0.0-phase6`, `main` merge `7fa2679`; backup branch `feat/phase6-ml-agent-integration` preserved at `0d18e74`)
+- **Active Phase:** Phase 7 Complete (`v0.7.0`, schema `7.0.0-phase7`, branch `feat/phase7-incident-reporting`; `main` merged at Phase 6 `c6049de`)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
 - **Security & Architecture Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Next Step:** Phase 7 remains unstarted; await explicit authorization before beginning Phase 7.
+- **Next Step:** Review and authorize merge of `feat/phase7-incident-reporting` into `main` before starting Phase 8.

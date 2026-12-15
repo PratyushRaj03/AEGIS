@@ -4,6 +4,23 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 7: Incident Investigation & Reporting
+
+- **Status:** **COMPLETE** (on feature branch `feat/phase7-incident-reporting`, awaiting review before merge)
+- **Completion Date:** 2026-12-15
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS` (branch `feat/phase7-incident-reporting`, branched from `main` commit `c6049de187530138299aa751a0d1391709ec6979`)
+
+### Deliverables Completed
+- Pinned `reportlab==5.1.3` (`pillow==13.0.0`) in `requirements.txt` and created `app/incidents/` + `app/reports/` packages alongside `AppPaths.reports_dir` (`data/reports/`).
+- Upgraded SQLite schema safely to `SCHEMA_VERSION = "7.0.0-phase7"` adding `incidents`, `incident_evidence`, `incident_notes`, `incident_history`, and `incident_reports` plus interrupted report crash recovery (`recover_interrupted_runs()`).
+- Implemented `IncidentService` (manual creation, investigation-to-incident conversion strictly starting as `Suspected`, multi-investigation linking, deduplicated evidence association with SHA-256 hashes, `is_analyst_generated` origin flags, notes & conclusions) and `ReportService` (17-section ReportLab PDF & JSON exports, path traversal blocking, secret redaction, content-digest deduplication, SHA-256 file verification).
+- Connected `InvestigationLabPage` to incident conversion/linking and built `IncidentReportsPage` replacing the Phase 1–6 placeholder with searchable queue, lifecycle transitions, evidence/timeline/notes tabs, and background `ReportExportWorker` PDF/JSON generation.
+- Added `tests/test_phase7_incidents_reporting.py` (5 comprehensive tests; `81` total passing tests, `ruff check .` clean) and verified real CICIDS2017 (`5 BENIGN + 5 DDoS`) -> LangGraph -> Incident `inc_d198ee5c4c9c` (`79` evidence records) -> PDF (`13,860 B`) & JSON (`118,559 B`) export end-to-end.
+- **Architecture Decisions:** `ADR-022` (mandatory `Suspected` initial state on investigation conversion) and `ADR-023` (sandboxed `data/reports/` exports + canonical content-digest deduplication).
+- **Known Limitations:** Live Ollama synthesis and live packet capture remain optional/disabled offline; `Threat Detection` and `Threat Intelligence` dedicated navigation pages remain architectural placeholders; exported report opening relies on local OS file paths inside `data/reports/` rather than an embedded PDF viewer widget.
+
+---
+
 ## Phase 6: ML and Multi-Agent Integration
 
 - **Status:** **COMPLETE & MERGED TO `main`** (merge commit `7fa2679d0296a13b6de17879f45ebaf691bd8249`; feature branch `feat/phase6-ml-agent-integration` preserved at `0d18e74ffc7d9e00e27c977217d0c0ed15868eae`)

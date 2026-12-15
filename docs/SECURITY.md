@@ -65,3 +65,12 @@ AEGIS is designed as an offline-first, defensive cybersecurity desktop workstati
 - **No Unintended Duplicate Scoring or Cross-Model Shadowing:** `FlowPrediction` stores `experiment_id` + `evaluation_uid`, `get_predictions_for_model()` scopes lookups strictly by `model_id`, and `evaluate_network_flows()` reuses existing predictions unless `force_re_evaluate=True` is explicitly chosen.
 - **Strict Fact-vs-Prediction Separation:** Every ML finding and `epistemic_sections["ml_predictions"]` entry is flagged `is_verified_incident: False`; continuous `IsolationForest` outlier scores remain cleanly isolated from supervised class probabilities; and multi-flow `ml_attribute_cluster` findings state statistical co-occurrence without claiming causality.
 - **Safe Schema Upgrade (`6.0.0-phase6`):** `_ensure_table_columns()` checks `PRAGMA table_info(...)` before issuing additive `ALTER TABLE` statements, preserving existing Phase 1–5 data during upgrade.
+
+---
+
+## 8. Phase 7 Incident & Report Export Security Safeguards
+
+- **Export Path Containment & Traversal Blocking (`app/services/report_service.py`):** All PDF and JSON exports are strictly contained inside `AppPaths.reports_dir` (`data/reports/`) via `ensure_within_directory()` and explicit pre-check blocking path separators (`/`, `\`, `..`, `:`) in custom filenames, plus non-clobbering `{stem}_{report_uid}.{ext}` naming.
+- **Sensitive Information Redaction & Report Integrity (`app/reports/report_builder.py`, `json_renderer.py`, `pdf_renderer.py`):** `build_incident_report_payload()` runs recursive `redact_nested_value()` across all 17 sections (incident narrative, evidence payloads, analyst notes, and metadata) before PDF/JSON serialization, records canonical SHA-256 digests per evidence item and exported file, and excludes credentials/tokens/passwords from artifacts.
+- **Human-Attested Confirmation & Zero Auto-Execution:** Investigations convert strictly as `confirmation_state="Suspected"`, and exported defensive recommendations preserve `ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED` (`auto_executed=False`).
+- **Concurrency & Crash Recovery (`app/database/database.py`):** `ReportService` guards concurrent same-target `(incident_id, format)` exports via `_active_lock`, reuses verified identical artifacts by `content_digest`, cleans partial artifacts on `WorkerCancelledError`, and marks orphaned `"running"` `incident_reports` as `"failed"` on startup.
