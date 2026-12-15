@@ -2,7 +2,11 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
-## [0.7.0] - 2026-12-15 — Phase 7: Incident Investigation & Reporting (`feat/phase7-incident-reporting`)
+## [0.7.0] - 2026-12-15 — Phase 7: Incident Investigation & Reporting (Merged to `main`)
+
+### Merged & Verified
+- Merged `feat/phase7-incident-reporting` (`62acfd8702d2effaf3181f0c33753da5013fe490`) into `main` via `--no-ff` merge commit `1f51b0a3b6449a8e770572d3bd6b5dc1a4f4f691` with zero conflicts; feature branch preserved on local and `origin`.
+- Post-merge verification on `main`: `81 passed` (`pytest`), `All checks passed!` (`ruff check .`), SQLite schema `7.0.0-phase7` + lossless migration verified on `data/aegis.db` copy, `5/5` SHA-256 validated ML models, `6/6` agents loaded, `10/10` UI pages mounted, and real CICIDS2017 incident conversion + ReportLab PDF (`13,860 B`) & JSON (`118,559 B`) export verified cleanly.
 
 ### Added
 - **Incident Lifecycle & Centralized Evidence Management (`app/database/models/incident.py`, `app/incidents/schemas.py`, `app/services/incident_service.py`):**

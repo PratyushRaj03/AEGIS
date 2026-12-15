@@ -2,7 +2,7 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 7 Complete** (on branch `feat/phase7-incident-reporting`, awaiting review before merge; `main` holds Phase 6 via `7fa2679` / `c6049de`).
+> **Current Status:** **Phase 7 Complete & Merged (`main` · `1f51b0a`)** — Incident Investigation & Reporting (source branch `feat/phase7-incident-reporting` preserved at `62acfd8`).
 > `Threat Detection` and `Threat Intelligence` dedicated views remain optional future extensions (with full detection and TI engines operating inside `Model Laboratory`, `AI Agents`, `Investigation Lab`, and `Incident Reports`).
 
 ---
@@ -28,7 +28,7 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | **Phase 4** | 6 independent defensive AI agents (`Network Monitoring`, `Threat Detection`, `Log Analysis`, `Threat Intelligence`, `Investigation`, `Incident Response`), offline Threat Intel store, optional local `Ollama` fallback, SQLite `agent_runs` tracking (`4.0.0-phase4`), and `AI Agents` desktop workbench | **Complete & Merged (`main` · `40de286`)** |
 | **Phase 5** | `LangGraph` `1.3.3` supervisor-led `StateGraph` orchestration (`app/orchestration/`), adaptive conditional routing with loop/timeout/cancel guards, SQLite `investigations` persistence (`5.0.0-phase5`), and functional `Investigation Lab` desktop workbench | **Complete & Merged (`main` · `72220d9`)** |
 | **Phase 6** | End-to-end ML + LangGraph integration (`ml_inference` node -> 6 agents -> `finalize`), `FlowPrediction` deduplication & `experiment_id`/`evaluation_uid` provenance, `ThreatDetectionAgent` explanations & multi-flow attribute clustering, 5-tier epistemic separation (`6.0.0-phase6`), and upgraded `Investigation Lab` model/explanation/fact-vs-prediction UI | **Complete & Merged (`main` · `7fa2679`)** |
-| **Phase 7** | Incident lifecycle & centralized SHA-256 evidence registry (`incidents`, `incident_evidence`, `incident_notes`, `incident_history`, `incident_reports`, schema `7.0.0-phase7`), Investigation Lab incident conversion/linking, 17-section ReportLab PDF & JSON reporting engine, and `Incident Reports` desktop workspace | **Complete (`feat/phase7-incident-reporting`, Ready for Review)** |
+| **Phase 7** | Incident lifecycle & centralized SHA-256 evidence registry (`incidents`, `incident_evidence`, `incident_notes`, `incident_history`, `incident_reports`, schema `7.0.0-phase7`), Investigation Lab incident conversion/linking, 17-section ReportLab PDF & JSON reporting engine, and `Incident Reports` desktop workspace | **Complete & Merged (`main` · `1f51b0a`)** |
 
 ---
 
@@ -142,7 +142,7 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 7 Complete (`v0.7.0`, schema `7.0.0-phase7`, branch `feat/phase7-incident-reporting`; `main` merged at Phase 6 `c6049de`)
+- **Active Phase:** Phase 7 Complete & Merged (`v0.7.0`, schema `7.0.0-phase7`, `main` merge `1f51b0a`; backup branch `feat/phase7-incident-reporting` preserved at `62acfd8`)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
 - **Security & Architecture Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Next Step:** Review and authorize merge of `feat/phase7-incident-reporting` into `main` before starting Phase 8.
+- **Next Step:** Phase 8 remains unstarted; await explicit authorization before beginning Phase 8.
