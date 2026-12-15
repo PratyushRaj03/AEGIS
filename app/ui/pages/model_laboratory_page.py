@@ -527,7 +527,9 @@ class ModelLaboratoryPage(BasePage):
         )
         form.addRow("Experiment Title:", self._cross_exp_name_input)
 
-        lbl_map = QLabel("BENIGN -> BENIGN  |  Bot -> ATTACK  |  DDoS -> ATTACK (audit-isolated)")
+        lbl_map = QLabel(
+            "BENIGN -> BENIGN  |  CICIDS2017 / UNSW-NB15 Attacks -> ATTACK (audit-isolated)"
+        )
         lbl_map.setObjectName("MutedText")
         form.addRow("Label Mapping:", lbl_map)
 
