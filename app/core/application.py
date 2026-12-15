@@ -18,6 +18,7 @@ from app.services.orchestration_service import OrchestrationService
 from app.services.report_service import ReportService
 from app.services.system_status import SystemStatusService
 from app.services.telemetry_service import TelemetryService
+from app.services.threat_intel_service import ThreatIntelService
 
 
 @dataclass(slots=True)
@@ -35,6 +36,7 @@ class ApplicationContext:
     orchestration_service: OrchestrationService
     incident_service: IncidentService
     report_service: ReportService
+    threat_intel_service: ThreatIntelService
     log_file: Path
 
 
@@ -128,6 +130,11 @@ def bootstrap_application(
         database=database,
         incident_service=incident_service,
     )
+    threat_intel_service = ThreatIntelService(
+        database=database,
+        paths=paths,
+        agent_service=agent_service,
+    )
     logger.info("AEGIS core services ready")
 
     return ApplicationContext(
@@ -142,6 +149,7 @@ def bootstrap_application(
         orchestration_service=orchestration_service,
         incident_service=incident_service,
         report_service=report_service,
+        threat_intel_service=threat_intel_service,
         log_file=log_file,
     )
 

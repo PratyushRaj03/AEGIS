@@ -1831,6 +1831,341 @@ class DatabaseManager:
         with self.session_scope() as session:
             return session.get(IncidentReportRecord, report_id)
 
+    def query_flow_predictions(
+        self,
+        *,
+        search_text: str = "",
+        predicted_class: str = "ALL",
+        model_id: int | None = None,
+        protocol: str = "ALL",
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+        suspicious_only: bool = False,
+        limit: int = 250,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Search and filter persisted FlowPrediction + NetworkFlow rows with aggregates."""
+        safe_limit = max(1, min(500, int(limit)))
+        safe_offset = max(0, int(offset))
+        with self.session_scope() as session:
+            base_stmt = select(FlowPrediction, NetworkFlow).join(
+                NetworkFlow, FlowPrediction.flow_id == NetworkFlow.id
+            )
+            filters: list[Any] = []
+            if model_id is not None:
+                filters.append(FlowPrediction.model_id == int(model_id))
+            if predicted_class and predicted_class != "ALL":
+                filters.append(FlowPrediction.predicted_class == predicted_class)
+            if suspicious_only:
+                filters.append(
+                    func.upper(FlowPrediction.predicted_class).notin_(("BENIGN", "NORMAL"))
+                )
+            if protocol and protocol != "ALL":
+                filters.append(NetworkFlow.protocol == protocol)
+            if date_from is not None:
+                filters.append(FlowPrediction.predicted_at >= date_from)
+            if date_to is not None:
+                filters.append(FlowPrediction.predicted_at <= date_to)
+            term = search_text.strip()
+            if term:
+                needle = f"%{term}%"
+                search_clause = (
+                    NetworkFlow.src_ip.ilike(needle)
+                    | NetworkFlow.dst_ip.ilike(needle)
+                    | FlowPrediction.predicted_class.ilike(needle)
+                    | FlowPrediction.model_name.ilike(needle)
+                )
+                if term.isdigit():
+                    search_clause = search_clause | (NetworkFlow.id == int(term))
+                filters.append(search_clause)
+
+            filtered_count_stmt = (
+                select(func.count(FlowPrediction.id))
+                .join(NetworkFlow, FlowPrediction.flow_id == NetworkFlow.id)
+                .where(*filters)
+            )
+            total_matching = int(session.scalar(filtered_count_stmt) or 0)
+
+            summary_stmt = (
+                select(
+                    FlowPrediction.predicted_class,
+                    func.count(FlowPrediction.id),
+                )
+                .join(NetworkFlow, FlowPrediction.flow_id == NetworkFlow.id)
+                .where(*filters)
+                .group_by(FlowPrediction.predicted_class)
+            )
+            class_dist: dict[str, int] = {}
+            suspicious_matching = 0
+            benign_matching = 0
+            for cls_name, cnt in session.execute(summary_stmt).all():
+                c_int = int(cnt or 0)
+                class_dist[str(cls_name)] = c_int
+                if str(cls_name).upper() in ("BENIGN", "NORMAL"):
+                    benign_matching += c_int
+                else:
+                    suspicious_matching += c_int
+
+            distinct_classes = [
+                str(r)
+                for r in session.scalars(
+                    select(FlowPrediction.predicted_class)
+                    .distinct()
+                    .order_by(FlowPrediction.predicted_class.asc())
+                ).all()
+                if r
+            ]
+            distinct_protocols = [
+                str(r)
+                for r in session.scalars(
+                    select(NetworkFlow.protocol).distinct().order_by(NetworkFlow.protocol.asc())
+                ).all()
+                if r
+            ]
+
+            rows_stmt = (
+                base_stmt.where(*filters)
+                .order_by(FlowPrediction.predicted_at.desc(), FlowPrediction.id.desc())
+                .offset(safe_offset)
+                .limit(safe_limit)
+            )
+            rows_payload: list[dict[str, Any]] = []
+            for pred, flow in session.execute(rows_stmt).all():
+                rows_payload.append(
+                    {
+                        "prediction_id": pred.id,
+                        "prediction_uid": pred.prediction_uid,
+                        "flow_id": flow.id,
+                        "flow_uid": flow.flow_uid,
+                        "capture_id": flow.capture_id,
+                        "src_ip": flow.src_ip,
+                        "dst_ip": flow.dst_ip,
+                        "src_port": flow.src_port,
+                        "dst_port": flow.dst_port,
+                        "protocol": flow.protocol,
+                        "duration_sec": flow.duration_sec,
+                        "total_packets": flow.total_packets,
+                        "total_bytes": flow.total_bytes,
+                        "model_id": pred.model_id,
+                        "experiment_id": pred.experiment_id,
+                        "evaluation_uid": pred.evaluation_uid,
+                        "model_name": pred.model_name,
+                        "model_version": pred.model_version,
+                        "model_type": pred.model_type,
+                        "predicted_class": pred.predicted_class,
+                        "anomaly_score": pred.anomaly_score,
+                        "confidence_or_probability": pred.confidence_or_probability,
+                        "decision_threshold": pred.decision_threshold,
+                        "schema_compatibility_ok": pred.schema_compatibility_ok,
+                        "predicted_at": (
+                            pred.predicted_at.isoformat(timespec="seconds")
+                            if pred.predicted_at
+                            else ""
+                        ),
+                    }
+                )
+
+            timeline_stmt = (
+                select(FlowPrediction.predicted_at, FlowPrediction.predicted_class)
+                .join(NetworkFlow, FlowPrediction.flow_id == NetworkFlow.id)
+                .where(*filters)
+                .order_by(FlowPrediction.predicted_at.desc())
+                .limit(1000)
+            )
+            bucket_counts: dict[str, dict[str, int]] = {}
+            for ts, cls_name in session.execute(timeline_stmt).all():
+                if ts is None:
+                    continue
+                key = ts.strftime("%Y-%m-%d %H:%M")
+                entry = bucket_counts.setdefault(key, {"benign": 0, "suspicious": 0})
+                if str(cls_name).upper() in ("BENIGN", "NORMAL"):
+                    entry["benign"] += 1
+                else:
+                    entry["suspicious"] += 1
+            timeline = [
+                {"bucket": k, **v} for k, v in sorted(bucket_counts.items())[-40:]
+            ]
+
+            return {
+                "rows": rows_payload,
+                "total_matching": total_matching,
+                "suspicious_matching": suspicious_matching,
+                "benign_matching": benign_matching,
+                "class_distribution": class_dist,
+                "distinct_classes": distinct_classes,
+                "distinct_protocols": distinct_protocols,
+                "timeline": timeline,
+            }
+
+    def get_detection_detail_bundle(self, prediction_id: int) -> dict[str, Any] | None:
+        """Fetch FlowPrediction, NetworkFlow, FlowFeature, model/experiment, and links."""
+        with self.session_scope() as session:
+            pred = session.get(FlowPrediction, int(prediction_id))
+            if pred is None:
+                return None
+            flow = session.get(NetworkFlow, pred.flow_id)
+            feature = session.scalar(
+                select(FlowFeature).where(FlowFeature.flow_id == pred.flow_id).limit(1)
+            )
+            model = session.get(TrainedModel, pred.model_id)
+            experiment = (
+                session.get(MLExperiment, pred.experiment_id)
+                if pred.experiment_id is not None
+                else None
+            )
+
+            flow_id_str = str(pred.flow_id)
+            src_ip = flow.src_ip if flow is not None else ""
+            dst_ip = flow.dst_ip if flow is not None else ""
+
+            ev_stmt = select(IncidentEvidenceRecord).order_by(IncidentEvidenceRecord.id.desc())
+            all_ev = list(session.scalars(ev_stmt.limit(300)).all())
+            related_evidence = [
+                ev
+                for ev in all_ev
+                if pred.prediction_uid in (ev.original_source_ref or "")
+                or pred.prediction_uid in (ev.payload_json or "")
+                or f"flow:{flow_id_str}" in (ev.original_source_ref or "")
+                or (
+                    src_ip
+                    and (src_ip in (ev.description or "") or src_ip in (ev.payload_json or ""))
+                )
+                or (
+                    dst_ip
+                    and (dst_ip in (ev.description or "") or dst_ip in (ev.payload_json or ""))
+                )
+            ][:30]
+
+            related_inc_ids = {ev.incident_id for ev in related_evidence}
+            related_incidents: list[IncidentRecord] = []
+            if related_inc_ids:
+                related_incidents = list(
+                    session.scalars(
+                        select(IncidentRecord)
+                        .where(IncidentRecord.id.in_(related_inc_ids))
+                        .order_by(IncidentRecord.id.desc())
+                    ).all()
+                )
+
+            inv_candidates = list(
+                session.scalars(
+                    select(InvestigationRecord).order_by(InvestigationRecord.id.desc()).limit(50)
+                ).all()
+            )
+            related_investigations = [
+                inv
+                for inv in inv_candidates
+                if inv.model_id == pred.model_id
+                or pred.prediction_uid in (inv.evidence_refs_json or "")
+                or (src_ip and src_ip in (inv.correlated_entities_json or ""))
+                or (dst_ip and dst_ip in (inv.correlated_entities_json or ""))
+            ][:15]
+
+            agent_candidates = list(
+                session.scalars(
+                    select(AgentRunRecord)
+                    .where(AgentRunRecord.agent_id.in_(("threat_detection", "network_monitoring")))
+                    .order_by(AgentRunRecord.id.desc())
+                    .limit(20)
+                ).all()
+            )
+            related_agent_runs: list[AgentRunRecord] = []
+            for run in agent_candidates:
+                blob = f"{run.summary} {run.findings_json} {run.evidence_json}"
+                if (
+                    pred.prediction_uid in blob
+                    or (flow is not None and str(flow.id) in blob)
+                    or (src_ip and src_ip in blob)
+                ):
+                    related_agent_runs.append(run)
+                if len(related_agent_runs) >= 10:
+                    break
+
+            return {
+                "prediction": pred,
+                "flow": flow,
+                "flow_feature": feature,
+                "model": model,
+                "experiment": experiment,
+                "related_evidence": related_evidence,
+                "related_incidents": related_incidents,
+                "related_investigations": related_investigations,
+                "related_agent_runs": related_agent_runs,
+            }
+
+    def get_dashboard_posture_details(self) -> dict[str, Any]:
+        """Aggregate real operational posture details for Command Center drill-downs."""
+        with self.session_scope() as session:
+            sev_rows = session.execute(
+                select(IncidentRecord.severity, func.count(IncidentRecord.id)).group_by(
+                    IncidentRecord.severity
+                )
+            ).all()
+            severity_dist = {str(s): int(c or 0) for s, c in sev_rows}
+            confirmed_inc = int(
+                session.scalar(
+                    select(func.count(IncidentRecord.id)).where(
+                        IncidentRecord.confirmation_state == "Confirmed"
+                    )
+                )
+                or 0
+            )
+            suspected_inc = int(
+                session.scalar(
+                    select(func.count(IncidentRecord.id)).where(
+                        IncidentRecord.confirmation_state == "Suspected"
+                    )
+                )
+                or 0
+            )
+            jobs = list(
+                session.scalars(
+                    select(ProcessingJob).order_by(ProcessingJob.id.desc()).limit(10)
+                ).all()
+            )
+            failed_jobs = int(
+                session.scalar(
+                    select(func.count(ProcessingJob.id)).where(ProcessingJob.status == "failed")
+                )
+                or 0
+            )
+            running_jobs = int(
+                session.scalar(
+                    select(func.count(ProcessingJob.id)).where(ProcessingJob.status == "running")
+                )
+                or 0
+            )
+            recent_preds = session.execute(
+                select(FlowPrediction, NetworkFlow)
+                .join(NetworkFlow, FlowPrediction.flow_id == NetworkFlow.id)
+                .order_by(FlowPrediction.predicted_at.desc(), FlowPrediction.id.desc())
+                .limit(8)
+            ).all()
+            recent_detections = [
+                {
+                    "prediction_id": p.id,
+                    "flow_id": f.id,
+                    "src_ip": f.src_ip,
+                    "dst_ip": f.dst_ip,
+                    "protocol": f.protocol,
+                    "predicted_class": p.predicted_class,
+                    "model_name": p.model_name,
+                    "predicted_at": (
+                        p.predicted_at.strftime("%Y-%m-%d %H:%M:%S") if p.predicted_at else ""
+                    ),
+                }
+                for p, f in recent_preds
+            ]
+            return {
+                "incident_severity_distribution": severity_dist,
+                "confirmed_incidents": confirmed_inc,
+                "suspected_incidents": suspected_inc,
+                "recent_jobs": jobs,
+                "failed_jobs": failed_jobs,
+                "running_jobs": running_jobs,
+                "recent_detections": recent_detections,
+            }
+
     def dispose(self) -> None:
         """Release all pooled database connections."""
         self._engine.dispose()

@@ -8,6 +8,7 @@ from app.agents.schemas import AgentInput
 from app.config.logging_config import get_logger
 from app.core.exceptions import WorkerCancelledError
 from app.services.agent_service import AgentService
+from app.services.threat_intel_service import ThreatIntelService
 from app.workers.ingestion_workers import BaseIngestionWorker
 
 logger = get_logger("workers.agent")
@@ -40,6 +41,47 @@ class AgentExecutionWorker(BaseIngestionWorker):
             self.cancelled.emit(str(exc))
         except Exception as exc:
             logger.error("AgentExecutionWorker failed (%s): %s", self._agent_input.agent_id, exc)
+            self.failed.emit(str(exc))
+        finally:
+            self.finished.emit()
+
+
+class ThreatIntelEnrichmentWorker(BaseIngestionWorker):
+    """Runs Threat Intelligence IOC enrichment off the GUI thread cleanly."""
+
+    def __init__(
+        self,
+        intel_service: ThreatIntelService,
+        indicators: list[str],
+        *,
+        enable_external: bool = False,
+        external_url: str = "",
+        feed_file: str = "local_indicators.json",
+    ) -> None:
+        super().__init__()
+        self._intel_service = intel_service
+        self._indicators = indicators
+        self._enable_external = enable_external
+        self._external_url = external_url
+        self._feed_file = feed_file
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            payload = self._intel_service.enrich_indicators(
+                self._indicators,
+                enable_external=self._enable_external,
+                external_url=self._external_url,
+                feed_file=self._feed_file,
+                progress_callback=self.progress_changed.emit,
+                cancel_event=self.cancel_event,
+            )
+            self.completed.emit(payload)
+        except WorkerCancelledError as exc:
+            logger.info("ThreatIntelEnrichmentWorker cancelled: %s", exc)
+            self.cancelled.emit(str(exc))
+        except Exception as exc:
+            logger.error("ThreatIntelEnrichmentWorker failed: %s", exc)
             self.failed.emit(str(exc))
         finally:
             self.finished.emit()
