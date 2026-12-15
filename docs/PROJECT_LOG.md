@@ -4,6 +4,19 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-15 — Phase 7: Incident Investigation & Reporting (`feat/phase7-incident-reporting`)
+
+### Features Implemented
+1. **Incident Lifecycle, Evidence Registry & SQLite Schema `7.0.0-phase7` (`app/database/models/incident.py`, `app/incidents/schemas.py`, `app/services/incident_service.py`)**
+   - Implemented `IncidentRecord`, `IncidentEvidenceRecord`, `IncidentNoteRecord`, `IncidentHistoryRecord`, and `IncidentReportRecord` with duplicate evidence origin guards, SHA-256 canonical evidence hashing, and crash recovery for interrupted report exports.
+   - Built `IncidentService` enforcing `Suspected` initialization on automated investigation conversions, supporting manual case entry, multi-investigation linking, analyst notes/conclusions (`is_analyst_generated=True`), and full audit transitions.
+2. **17-Section ReportLab PDF & JSON Reporting Engine (`app/reports/`, `app/services/report_service.py`, `app/workers/incident_workers.py`)**
+   - Pinned `reportlab==5.1.3` (`pillow==13.0.0`), implemented paginated ReportLab PDF (`_NumberedCanvas` page numbers) and canonical UTF-8 JSON exports with all 17 structured sections, recursive secret redaction, `data/reports/` path containment, overwrite safety, content-digest deduplication, and `ReportExportWorker`.
+3. **Desktop UI & Test Verification (`incident_reports_page.py`, `investigation_lab_page.py`, `main_window.py`, `tests/test_phase7_incidents_reporting.py`)**
+   - Connected `InvestigationLabPage` incident handoff controls and replaced `Incident Reports` placeholder with `IncidentReportsPage`; added 5 comprehensive tests (`81` total passing tests, `ruff check .` clean, real CICIDS2017 PDF/JSON E2E verified).
+
+---
+
 ## 2026-12-13 — Phase 6: ML and Multi-Agent Integration (`feat/phase6-ml-agent-integration`)
 
 ### Features Implemented

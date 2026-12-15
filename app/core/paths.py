@@ -28,6 +28,7 @@ class AppPaths:
     models_dir: Path
     experiments_dir: Path
     threat_intel_dir: Path
+    reports_dir: Path
     logs_dir: Path
     assets_dir: Path
     database_file: Path
@@ -54,6 +55,7 @@ class AppPaths:
             models_dir=data_dir / "models",
             experiments_dir=data_dir / "experiments",
             threat_intel_dir=data_dir / "threat_intel",
+            reports_dir=data_dir / "reports",
             logs_dir=resolved_root / "logs",
             assets_dir=resolved_root / "assets",
             database_file=db_candidate,
@@ -68,6 +70,7 @@ class AppPaths:
         self.models_dir.mkdir(parents=True, exist_ok=True)
         self.experiments_dir.mkdir(parents=True, exist_ok=True)
         self.threat_intel_dir.mkdir(parents=True, exist_ok=True)
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.database_file.parent.mkdir(parents=True, exist_ok=True)
 

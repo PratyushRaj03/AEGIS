@@ -21,6 +21,7 @@ from app.ui.dialogs.about_dialog import AboutDialog
 from app.ui.pages.ai_agents_page import AIAgentsPage
 from app.ui.pages.base_page import BasePage
 from app.ui.pages.command_center import CommandCenterPage
+from app.ui.pages.incident_reports_page import IncidentReportsPage
 from app.ui.pages.investigation_lab_page import InvestigationLabPage
 from app.ui.pages.model_laboratory_page import ModelLaboratoryPage
 from app.ui.pages.module_placeholder import ModulePlaceholderPage
@@ -116,8 +117,10 @@ class MainWindow(QMainWindow):
                 self._context.orchestration_service,
                 self.worker_coordinator,
                 ml_service=self._context.ml_service,
+                incident_service=self._context.incident_service,
             )
             page.investigation_updated.connect(self.refresh_status)
+            page.incident_created.connect(self.refresh_status)
             return page
         if module.key == "ai_agents":
             page = AIAgentsPage(
@@ -125,6 +128,15 @@ class MainWindow(QMainWindow):
                 self.worker_coordinator,
             )
             page.agents_updated.connect(self.refresh_status)
+            return page
+        if module.key == "incident_reports":
+            page = IncidentReportsPage(
+                self._context.incident_service,
+                self._context.report_service,
+                self._context.orchestration_service,
+                self.worker_coordinator,
+            )
+            page.incidents_updated.connect(self.refresh_status)
             return page
         if module.key == "model_laboratory":
             page = ModelLaboratoryPage(

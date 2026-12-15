@@ -18,6 +18,13 @@ from app.core.exceptions import DatabaseError
 from app.database.models.agent import AgentRunRecord
 from app.database.models.base import Base
 from app.database.models.dataset import DatasetImport, DatasetMetadata
+from app.database.models.incident import (
+    IncidentEvidenceRecord,
+    IncidentHistoryRecord,
+    IncidentNoteRecord,
+    IncidentRecord,
+    IncidentReportRecord,
+)
 from app.database.models.investigation import InvestigationRecord
 from app.database.models.metadata import AppMetadata, SystemEventRecord
 from app.database.models.ml import (
@@ -42,7 +49,7 @@ logger = get_logger("database")
 class DatabaseManager:
     """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
-    SCHEMA_VERSION = "6.0.0-phase6"
+    SCHEMA_VERSION = "7.0.0-phase7"
     BATCH_SIZE = 500
 
     def __init__(self, database_path: Path) -> None:
@@ -96,7 +103,7 @@ class DatabaseManager:
         workspace_name: str,
         app_version: str,
         *,
-        active_phase: str = "Phase 6 — ML & Multi-Agent Integration",
+        active_phase: str = "Phase 7 — Incident Investigation & Reporting",
     ) -> None:
         """Create/upgrade tables, seed catalog metadata, and update runtime metadata."""
         try:
@@ -1112,6 +1119,7 @@ class DatabaseManager:
             "cross_dataset_evaluations": 0,
             "agent_runs": 0,
             "investigations": 0,
+            "incident_reports": 0,
         }
         with self.session_scope() as session:
             for job in session.scalars(
@@ -1149,6 +1157,13 @@ class DatabaseManager:
                 inv.error_message = reason
                 inv.completed_at = now
                 counts["investigations"] += 1
+            for rep in session.scalars(
+                select(IncidentReportRecord).where(IncidentReportRecord.status == "running")
+            ).all():
+                rep.status = "failed"
+                rep.error_message = reason
+                rep.completed_at = now
+                counts["incident_reports"] += 1
         return counts
 
     # ------------------------------------------------------------------
@@ -1362,6 +1377,441 @@ class DatabaseManager:
         """Fetch an individual InvestigationRecord by primary key."""
         with self.session_scope() as session:
             return session.get(InvestigationRecord, investigation_id)
+
+    # ------------------------------------------------------------------
+    # Phase 7: Incident Lifecycle, Evidence, Notes, History & Reports
+    # ------------------------------------------------------------------
+
+    def create_incident(
+        self,
+        *,
+        title: str,
+        description: str,
+        category: str,
+        severity: str,
+        status: str,
+        confirmation_state: str,
+        assigned_analyst: str,
+        primary_investigation_id: int | None = None,
+        linked_investigation_ids: list[int] | None = None,
+        first_detected_at: datetime | None = None,
+        actor: str = "Local Analyst",
+        creation_detail: str = "Incident created.",
+    ) -> IncidentRecord:
+        """Create and persist a new IncidentRecord along with its creation history entry."""
+        now = datetime.now(UTC)
+        linked = list(dict.fromkeys(linked_investigation_ids or []))
+        if primary_investigation_id is not None and primary_investigation_id not in linked:
+            linked.insert(0, primary_investigation_id)
+
+        with self.session_scope() as session:
+            record = IncidentRecord(
+                title=title,
+                description=description,
+                category=category,
+                severity=severity,
+                status=status,
+                confirmation_state=confirmation_state,
+                assigned_analyst=assigned_analyst,
+                primary_investigation_id=primary_investigation_id,
+                linked_investigation_ids_json=json.dumps(linked),
+                first_detected_at=first_detected_at or now,
+                created_at=now,
+                updated_at=now,
+                closed_at=now if status == "Closed" else None,
+            )
+            session.add(record)
+            session.flush()
+            session.add(
+                IncidentHistoryRecord(
+                    incident_id=record.id,
+                    event_type="incident_created",
+                    actor=actor,
+                    previous_value=None,
+                    new_value=f"{status} | {severity} | {confirmation_state}",
+                    detail=creation_detail,
+                    created_at=now,
+                )
+            )
+            session.flush()
+            session.refresh(record)
+            return record
+
+    def get_incident(self, incident_id: int) -> IncidentRecord | None:
+        """Fetch an IncidentRecord by primary key."""
+        with self.session_scope() as session:
+            return session.get(IncidentRecord, incident_id)
+
+    def get_incident_by_uid(self, incident_uid: str) -> IncidentRecord | None:
+        """Fetch an IncidentRecord by its unique incident_uid."""
+        with self.session_scope() as session:
+            return session.scalar(
+                select(IncidentRecord).where(IncidentRecord.incident_uid == incident_uid)
+            )
+
+    def list_incidents(
+        self,
+        *,
+        status: str | None = None,
+        severity: str | None = None,
+        limit: int = 100,
+    ) -> list[IncidentRecord]:
+        """Return IncidentRecord rows ordered by most recently updated first."""
+        with self.session_scope() as session:
+            stmt = select(IncidentRecord)
+            if status and status != "ALL":
+                stmt = stmt.where(IncidentRecord.status == status)
+            if severity and severity != "ALL":
+                stmt = stmt.where(IncidentRecord.severity == severity)
+            stmt = stmt.order_by(IncidentRecord.updated_at.desc(), IncidentRecord.id.desc()).limit(
+                limit
+            )
+            return list(session.scalars(stmt).all())
+
+    def update_incident(
+        self,
+        incident_id: int,
+        *,
+        title: str | None = None,
+        description: str | None = None,
+        category: str | None = None,
+        severity: str | None = None,
+        status: str | None = None,
+        confirmation_state: str | None = None,
+        assigned_analyst: str | None = None,
+        actor: str = "Local Analyst",
+        reason: str = "",
+    ) -> IncidentRecord | None:
+        """Update incident lifecycle fields and append immutable history transitions."""
+        now = datetime.now(UTC)
+        with self.session_scope() as session:
+            record = session.get(IncidentRecord, incident_id)
+            if record is None:
+                return None
+
+            changes: list[tuple[str, str | None, str | None]] = []
+            if title is not None and title != record.title:
+                changes.append(("title_changed", record.title, title))
+                record.title = title
+            if description is not None and description != record.description:
+                changes.append(("description_updated", None, None))
+                record.description = description
+            if category is not None and category != record.category:
+                changes.append(("category_changed", record.category, category))
+                record.category = category
+            if severity is not None and severity != record.severity:
+                changes.append(("severity_changed", record.severity, severity))
+                record.severity = severity
+            if status is not None and status != record.status:
+                changes.append(("status_changed", record.status, status))
+                record.status = status
+                record.closed_at = now if status == "Closed" else None
+            if confirmation_state is not None and confirmation_state != record.confirmation_state:
+                changes.append(
+                    ("confirmation_changed", record.confirmation_state, confirmation_state)
+                )
+                record.confirmation_state = confirmation_state
+            if assigned_analyst is not None and assigned_analyst != record.assigned_analyst:
+                changes.append(("analyst_assigned", record.assigned_analyst, assigned_analyst))
+                record.assigned_analyst = assigned_analyst
+
+            if changes:
+                record.updated_at = now
+                for ev_type, prev_v, new_v in changes:
+                    session.add(
+                        IncidentHistoryRecord(
+                            incident_id=record.id,
+                            event_type=ev_type,
+                            actor=actor,
+                            previous_value=prev_v,
+                            new_value=new_v,
+                            detail=reason or f"Updated {ev_type.replace('_', ' ')}.",
+                            created_at=now,
+                        )
+                    )
+            session.flush()
+            session.refresh(record)
+            return record
+
+    def link_investigation_to_incident(
+        self,
+        incident_id: int,
+        investigation_id: int,
+        *,
+        actor: str = "Local Analyst",
+    ) -> tuple[IncidentRecord | None, bool]:
+        """Associate an additional InvestigationRecord ID to an incident idempotently."""
+        now = datetime.now(UTC)
+        with self.session_scope() as session:
+            record = session.get(IncidentRecord, incident_id)
+            if record is None:
+                return None, False
+            try:
+                linked = json.loads(record.linked_investigation_ids_json or "[]")
+            except json.JSONDecodeError:
+                linked = []
+            if not isinstance(linked, list):
+                linked = []
+            added = investigation_id not in linked
+            if added:
+                linked.append(investigation_id)
+                if record.primary_investigation_id is None:
+                    record.primary_investigation_id = investigation_id
+                record.linked_investigation_ids_json = json.dumps(linked)
+                record.updated_at = now
+                session.add(
+                    IncidentHistoryRecord(
+                        incident_id=record.id,
+                        event_type="investigation_linked",
+                        actor=actor,
+                        previous_value=None,
+                        new_value=f"investigation#{investigation_id}",
+                        detail=f"Linked investigation #{investigation_id} to incident.",
+                        created_at=now,
+                    )
+                )
+            session.flush()
+            session.refresh(record)
+            return record, added
+
+    def add_incident_evidence_batch(
+        self,
+        incident_id: int,
+        items: list[dict[str, Any]],
+    ) -> int:
+        """Persist traceable evidence records for an incident without duplicating origins."""
+        if not items:
+            return 0
+        with self.session_scope() as session:
+            existing_rows = session.execute(
+                select(
+                    IncidentEvidenceRecord.source_agent_or_subsystem,
+                    IncidentEvidenceRecord.original_source_ref,
+                    IncidentEvidenceRecord.evidence_type,
+                ).where(IncidentEvidenceRecord.incident_id == incident_id)
+            ).all()
+            seen = {(r[0], r[1], r[2]) for r in existing_rows}
+
+            created = 0
+            for item in items:
+                key = (
+                    str(item["source_agent_or_subsystem"]),
+                    str(item["original_source_ref"]),
+                    str(item["evidence_type"]),
+                )
+                if key in seen:
+                    continue
+                seen.add(key)
+                session.add(
+                    IncidentEvidenceRecord(
+                        incident_id=incident_id,
+                        investigation_id=item.get("investigation_id"),
+                        evidence_type=key[2],
+                        epistemic_tier=str(item["epistemic_tier"]),
+                        source_agent_or_subsystem=key[0],
+                        original_source_ref=key[1],
+                        timestamp_utc=item.get("timestamp_utc"),
+                        description=str(item.get("description", "")),
+                        payload_json=json.dumps(item.get("payload") or {}, default=str),
+                        sha256_hash=str(item["sha256_hash"]),
+                        is_analyst_generated=bool(item.get("is_analyst_generated", False)),
+                    )
+                )
+                created += 1
+            return created
+
+    def list_incident_evidence(
+        self,
+        incident_id: int,
+        *,
+        epistemic_tier: str | None = None,
+    ) -> list[IncidentEvidenceRecord]:
+        """Return centralized evidence items associated with one incident."""
+        with self.session_scope() as session:
+            stmt = select(IncidentEvidenceRecord).where(
+                IncidentEvidenceRecord.incident_id == incident_id
+            )
+            if epistemic_tier and epistemic_tier != "ALL":
+                stmt = stmt.where(IncidentEvidenceRecord.epistemic_tier == epistemic_tier)
+            stmt = stmt.order_by(IncidentEvidenceRecord.id.asc())
+            return list(session.scalars(stmt).all())
+
+    def add_incident_note(
+        self,
+        *,
+        incident_id: int,
+        note_type: str,
+        author: str,
+        content: str,
+        referenced_evidence_uids: list[str] | None = None,
+    ) -> IncidentNoteRecord:
+        """Persist an analyst note or conclusion and record it in incident history."""
+        now = datetime.now(UTC)
+        with self.session_scope() as session:
+            record = IncidentNoteRecord(
+                incident_id=incident_id,
+                note_type=note_type,
+                author=author,
+                content=content,
+                referenced_evidence_uids_json=json.dumps(referenced_evidence_uids or []),
+                created_at=now,
+            )
+            session.add(record)
+            inc = session.get(IncidentRecord, incident_id)
+            if inc is not None:
+                inc.updated_at = now
+            session.flush()
+            session.add(
+                IncidentHistoryRecord(
+                    incident_id=incident_id,
+                    event_type="analyst_note_added",
+                    actor=author,
+                    previous_value=None,
+                    new_value=note_type,
+                    detail=content[:200],
+                    created_at=now,
+                )
+            )
+            session.flush()
+            session.refresh(record)
+            return record
+
+    def list_incident_notes(self, incident_id: int) -> list[IncidentNoteRecord]:
+        """Return analyst notes & conclusions ordered newest first."""
+        with self.session_scope() as session:
+            stmt = (
+                select(IncidentNoteRecord)
+                .where(IncidentNoteRecord.incident_id == incident_id)
+                .order_by(IncidentNoteRecord.id.desc())
+            )
+            return list(session.scalars(stmt).all())
+
+    def add_incident_history(
+        self,
+        *,
+        incident_id: int,
+        event_type: str,
+        actor: str,
+        previous_value: str | None = None,
+        new_value: str | None = None,
+        detail: str = "",
+    ) -> IncidentHistoryRecord:
+        """Append an explicit audit event to IncidentHistoryRecord."""
+        with self.session_scope() as session:
+            entry = IncidentHistoryRecord(
+                incident_id=incident_id,
+                event_type=event_type,
+                actor=actor,
+                previous_value=previous_value,
+                new_value=new_value,
+                detail=detail,
+            )
+            session.add(entry)
+            session.flush()
+            session.refresh(entry)
+            return entry
+
+    def list_incident_history(self, incident_id: int) -> list[IncidentHistoryRecord]:
+        """Return audit history entries for an incident ordered newest first."""
+        with self.session_scope() as session:
+            stmt = (
+                select(IncidentHistoryRecord)
+                .where(IncidentHistoryRecord.incident_id == incident_id)
+                .order_by(IncidentHistoryRecord.id.desc())
+            )
+            return list(session.scalars(stmt).all())
+
+    def find_matching_report(
+        self,
+        *,
+        incident_id: int,
+        report_format: str,
+        content_digest: str,
+    ) -> IncidentReportRecord | None:
+        """Return a completed identical report if one already exists for this digest."""
+        with self.session_scope() as session:
+            stmt = (
+                select(IncidentReportRecord)
+                .where(
+                    IncidentReportRecord.incident_id == incident_id,
+                    IncidentReportRecord.report_format == report_format,
+                    IncidentReportRecord.content_digest == content_digest,
+                    IncidentReportRecord.status == "completed",
+                )
+                .order_by(IncidentReportRecord.id.desc())
+                .limit(1)
+            )
+            return session.scalar(stmt)
+
+    def create_incident_report(
+        self,
+        *,
+        incident_id: int,
+        job_id: int | None,
+        report_format: str,
+        content_digest: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> IncidentReportRecord:
+        """Create a running IncidentReportRecord tracking PDF or JSON generation."""
+        with self.session_scope() as session:
+            rec = IncidentReportRecord(
+                incident_id=incident_id,
+                job_id=job_id,
+                report_format=report_format,
+                status="running",
+                content_digest=content_digest,
+                metadata_json=json.dumps(metadata or {}, default=str),
+            )
+            session.add(rec)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def complete_incident_report(
+        self,
+        report_id: int,
+        *,
+        status: str,
+        file_path: str = "",
+        file_name: str = "",
+        file_size_bytes: int = 0,
+        sha256_hash: str = "",
+        metadata: dict[str, Any] | None = None,
+        error_message: str | None = None,
+    ) -> IncidentReportRecord | None:
+        """Finalize an IncidentReportRecord with file location and SHA-256 integrity."""
+        with self.session_scope() as session:
+            rec = session.get(IncidentReportRecord, report_id)
+            if rec is None:
+                return None
+            rec.status = status
+            rec.file_path = file_path
+            rec.file_name = file_name
+            rec.file_size_bytes = file_size_bytes
+            rec.sha256_hash = sha256_hash
+            if metadata is not None:
+                rec.metadata_json = json.dumps(metadata, default=str)
+            rec.error_message = error_message
+            rec.completed_at = datetime.now(UTC)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def list_incident_reports(
+        self, *, incident_id: int | None = None, limit: int = 100
+    ) -> list[IncidentReportRecord]:
+        """Return generated IncidentReportRecord entries ordered newest first."""
+        with self.session_scope() as session:
+            stmt = select(IncidentReportRecord)
+            if incident_id is not None:
+                stmt = stmt.where(IncidentReportRecord.incident_id == incident_id)
+            stmt = stmt.order_by(IncidentReportRecord.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
+    def get_incident_report(self, report_id: int) -> IncidentReportRecord | None:
+        """Fetch an IncidentReportRecord by primary key."""
+        with self.session_scope() as session:
+            return session.get(IncidentReportRecord, report_id)
 
     def dispose(self) -> None:
         """Release all pooled database connections."""

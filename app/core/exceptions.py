@@ -67,3 +67,11 @@ class InvestigationTimeoutError(OrchestrationError):
 
 class InvestigationLoopError(OrchestrationError):
     """Raised when orchestration approaches or hits a routing-loop/step safeguard."""
+
+
+class IncidentError(AegisError):
+    """Raised when incident lifecycle validation or evidence association fails."""
+
+
+class ReportGenerationError(AegisError):
+    """Raised when report assembly or PDF/JSON export fails validation or rendering."""

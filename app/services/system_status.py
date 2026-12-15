@@ -198,20 +198,20 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="incident_reports",
         title="Incident Reports",
         nav_label="Incident Reports",
-        subtitle="Structured incident documentation, executive summaries, and evidence export",
-        planned_phase="Phase 5 (Planned)",
-        implemented=False,
-        status_badge="PLANNED",
+        subtitle="Incident case lifecycle, centralized evidence registry, and PDF/JSON reporting",
+        planned_phase="Phase 7 (Active)",
+        implemented=True,
+        status_badge="ACTIVE",
         description=(
-            "Automated and analyst-reviewed incident reporting workspace producing "
-            "auditable Markdown, PDF, and JSON case bundles."
+            "Incident management and reporting workbench linking investigations, traceable "
+            "evidence with SHA-256 hashes, analyst notes, and ReportLab PDF / JSON exports."
         ),
         planned_capabilities=(
-            "Structured root-cause and impact summaries",
-            "Evidence attachment and remediation checklists",
-            "Offline export to Markdown/PDF case archives",
+            "Suspected-to-confirmed incident lifecycle tracking with immutable history",
+            "Centralized evidence registry preserving ML vs agent vs verified fact tiers",
+            "17-section ReportLab PDF and structured JSON case report exports",
         ),
-        future_stack=("LangChain", "Pydantic", "SQLite"),
+        future_stack=("ReportLab", "Pydantic", "SQLite"),
     ),
     ModuleDescriptor(
         key="model_laboratory",
@@ -311,6 +311,8 @@ class SystemStatusService:
         completed_agent_runs = [r for r in agent_runs if r.status == "completed"]
         investigations = self._database.list_investigations(limit=50) if db_ok else []
         completed_inv = [inv for inv in investigations if inv.status == "completed"]
+        incidents = self._database.list_incidents(limit=100) if db_ok else []
+        open_inc = [inc for inc in incidents if inc.status != "Closed"]
 
         log_size_kb = 0.0
         if self._log_file.exists():
@@ -370,8 +372,8 @@ class SystemStatusService:
                 value=f"6 AGENTS · {len(completed_inv)} INV",
                 state="active" if db_ok else "error",
                 detail=(
-                    f"Phase 5 LangGraph coordinator ready ({len(completed_agent_runs)} solo runs, "
-                    f"{len(completed_inv)} orchestrated)"
+                    f"LangGraph coordinator ready ({len(completed_agent_runs)} solo runs, "
+                    f"{len(completed_inv)} orchestrated, {len(open_inc)} open incidents)"
                 ),
                 is_demo=False,
             ),
@@ -399,8 +401,8 @@ class SystemStatusService:
 
         return SystemStatusSnapshot(
             generated_at_utc=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            app_state="ONLINE (PHASE 5)",
-            ai_engine_state="LANGGRAPH READY · PHASE 5",
+            app_state="ONLINE (PHASE 7)",
+            ai_engine_state="INTEGRATED ML + REPORTING",
             database_connected=db_ok,
             database_path=str(self._paths.database_file),
             log_file_path=str(self._log_file),

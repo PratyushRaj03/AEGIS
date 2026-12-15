@@ -12,8 +12,10 @@ from app.core.paths import AppPaths
 from app.database.database import DatabaseManager
 from app.services.agent_service import AgentService
 from app.services.dataset_service import DatasetService
+from app.services.incident_service import IncidentService
 from app.services.ml_service import MLService
 from app.services.orchestration_service import OrchestrationService
+from app.services.report_service import ReportService
 from app.services.system_status import SystemStatusService
 from app.services.telemetry_service import TelemetryService
 
@@ -31,6 +33,8 @@ class ApplicationContext:
     ml_service: MLService
     agent_service: AgentService
     orchestration_service: OrchestrationService
+    incident_service: IncidentService
+    report_service: ReportService
     log_file: Path
 
 
@@ -74,7 +78,8 @@ def bootstrap_application(
                     f"experiments={recovered['ml_experiments']}, "
                     f"cross_evals={recovered['cross_dataset_evaluations']}, "
                     f"agent_runs={recovered['agent_runs']}, "
-                    f"investigations={recovered['investigations']}."
+                    f"investigations={recovered['investigations']}, "
+                    f"incident_reports={recovered['incident_reports']}."
                 ),
                 is_demo=False,
             )
@@ -116,6 +121,13 @@ def bootstrap_application(
         ml_service=ml_service,
         log_file=log_file,
     )
+    incident_service = IncidentService(database=database)
+    report_service = ReportService(
+        settings=settings,
+        paths=paths,
+        database=database,
+        incident_service=incident_service,
+    )
     logger.info("AEGIS core services ready")
 
     return ApplicationContext(
@@ -128,6 +140,8 @@ def bootstrap_application(
         ml_service=ml_service,
         agent_service=agent_service,
         orchestration_service=orchestration_service,
+        incident_service=incident_service,
+        report_service=report_service,
         log_file=log_file,
     )
 

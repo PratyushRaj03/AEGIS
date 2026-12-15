@@ -2,6 +2,21 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.7.0] - 2026-12-15 — Phase 7: Incident Investigation & Reporting (`feat/phase7-incident-reporting`)
+
+### Added
+- **Incident Lifecycle & Centralized Evidence Management (`app/database/models/incident.py`, `app/incidents/schemas.py`, `app/services/incident_service.py`):**
+  - Implemented `IncidentRecord` (`incidents`), `IncidentEvidenceRecord` (`incident_evidence`), `IncidentNoteRecord` (`incident_notes`), `IncidentHistoryRecord` (`incident_history`), and `IncidentReportRecord` (`incident_reports`) on SQLite schema `7.0.0-phase7`.
+  - Added `IncidentService` supporting manual incident creation, investigation-to-incident conversion (strictly initialized as `Suspected`, never auto-confirmed by ML predictions alone), linking multiple investigations per case with duplicate evidence prevention, SHA-256 evidence digests, analyst notes/conclusions (`is_analyst_generated=True`), and immutable audit history.
+- **17-Section ReportLab PDF & JSON Reporting Engine (`app/reports/`, `app/services/report_service.py`, `app/workers/incident_workers.py`):**
+  - Pinned `reportlab==5.1.3` (`pillow==13.0.0`) in `requirements.txt` and added `data/reports/` (`AppPaths.reports_dir`).
+  - Built canonical 17-section report assembly (`report_builder.py`) keeping ML predictions, agent interpretations, TI matches, verified facts, analyst conclusions, and defensive recommendations explicitly separated, and redacting sensitive tokens prior to PDF/JSON rendering.
+  - Enforced `ReportService` export containment inside `data/reports/`, path traversal rejection, content-digest duplicate reuse (`force_regenerate=False`), overwrite prevention, SHA-256 output hashing, cooperative `ReportExportWorker` cancellation, and interrupted report crash recovery.
+- **Investigation Lab Handoff & Incident Reports Desktop UI (`app/ui/pages/incident_reports_page.py`, `investigation_lab_page.py`, `main_window.py`, `system_status.py`):**
+  - Connected `InvestigationLabPage` directly to incident creation and linking controls.
+  - Replaced placeholder `Incident Reports` with functional `IncidentReportsPage` featuring searchable/filterable incident queue, severity/status/confirmation controls, centralized evidence viewer by epistemic tier, timeline viewer, analyst notes tab, and asynchronous PDF/JSON export + history.
+- **Comprehensive Tests (`tests/test_phase7_incidents_reporting.py`):** Added 5 Phase 7 unit, security, migration, PDF/JSON export, cancellation/recovery, and Qt UI integration tests (`81` passing tests, `ruff check .` clean, real CICIDS2017 E2E export verified).
+
 ## [0.6.0] - 2026-12-13 — Phase 6: ML and Multi-Agent Integration (Merged to `main`)
 
 ### Merged & Verified

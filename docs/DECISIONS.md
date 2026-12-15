@@ -87,3 +87,15 @@ This document records major technical choices made during AEGIS development and 
 ## ADR-021: Five-Bucket Epistemic Separation in Coordinated Investigation Results
 - **Decision:** Partition `ConsolidatedInvestigationResult` (`epistemic_sections`) into `verified_facts`, `ml_predictions` (`is_verified_incident=False`), `agent_interpretations`, `threat_intelligence_matches`, and `analyst_recommendations` (`ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED`).
 - **Reasoning:** Ensures analysts never confuse probabilistic classifier outputs or continuous `IsolationForest` anomaly outliers with verified security logs, checksum checks, or IOC hits, preserving scientific rigor alongside Phase 3.5 cross-domain caveats.
+
+---
+
+## Phase 7 Decisions
+
+## ADR-022: Mandatory `Suspected` Initialization on Investigation-to-Incident Conversion
+- **Decision:** Every incident created automatically from an automated `InvestigationRecord` via `IncidentService.create_from_investigation()` initializes with `confirmation_state="Suspected"`, regardless of ML probabilities or heuristic severities. Transitioning to `Confirmed` requires explicit analyst action recorded in `IncidentHistoryRecord`.
+- **Reasoning:** Prevents ML misclassifications or single-capture domain-shift false positives from automatically elevating into confirmed incident records without human verification.
+
+## ADR-023: Sandboxed `data/reports/` Exports with Digest-Based Deduplication (ReportLab + JSON)
+- **Decision:** Use ReportLab (`5.1.3`) native flowables and canonical UTF-8 JSON written strictly inside `paths.reports_dir` (`data/reports/`), keyed by canonical SHA-256 `content_digest` (excluding volatile `report_exported` audit timestamps) and non-clobbering `{stem}_{report_uid}.{ext}` filenames.
+- **Reasoning:** Prevents path traversal/overwrites, keeps exported reports reproducible and tamper-evident via file SHA-256 digests, and avoids duplicate export bloat across identical unchanged incident bundles unless `force_regenerate=True`.

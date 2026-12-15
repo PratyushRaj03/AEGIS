@@ -30,7 +30,9 @@ from PySide6.QtWidgets import (
 )
 
 from app.config.logging_config import get_logger
+from app.incidents.schemas import IncidentFromInvestigationRequest
 from app.orchestration.schemas import InvestigationRequest
+from app.services.incident_service import IncidentService
 from app.services.ml_service import MLService
 from app.services.orchestration_service import OrchestrationService
 from app.services.system_status import SystemStatusSnapshot
@@ -60,19 +62,23 @@ class InvestigationLabPage(BasePage):
     """Coordinated LangGraph investigation control plane and evidence explorer."""
 
     investigation_updated = Signal()
+    incident_created = Signal()
 
     def __init__(
         self,
         orchestration_service: OrchestrationService,
         worker_coordinator: WorkerCoordinator,
         ml_service: MLService | None = None,
+        incident_service: IncidentService | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._service = orchestration_service
         self._ml_service = ml_service
+        self._incident_service = incident_service
         self._workers = worker_coordinator
         self._active_worker: OrchestrationWorker | None = None
+        self._selected_investigation_id: int | None = None
         self._metric_cards: dict[str, MetricCard] = {}
         self._current_findings: list[dict[str, Any]] = []
         self._current_evidence: list[dict[str, Any]] = []
@@ -274,6 +280,39 @@ class InvestigationLabPage(BasePage):
         t_hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         tl_panel.body_layout.addWidget(self._timeline_table, 1)
         splitter.addWidget(tl_panel)
+
+        # Middle compact incident conversion / linking bar
+        inc_bar = QFrame()
+        inc_bar.setObjectName("HeaderStrip")
+        inc_lay = QHBoxLayout(inc_bar)
+        inc_lay.setContentsMargins(10, 6, 10, 6)
+        inc_lay.setSpacing(8)
+        inc_lay.addWidget(StatusBadge("PHASE 7 · INCIDENT HANDOFF", "info"))
+
+        self._inc_sev_combo = QComboBox()
+        self._inc_sev_combo.addItem("Severity: Auto", None)
+        for sev in ("Critical", "High", "Medium", "Low", "Informational"):
+            self._inc_sev_combo.addItem(f"Severity: {sev}", sev)
+
+        self._create_incident_btn = QPushButton("Create Suspected Incident")
+        self._create_incident_btn.clicked.connect(self._on_create_incident_clicked)
+
+        self._existing_incident_combo = QComboBox()
+        self._link_incident_btn = QPushButton("Link to Incident")
+        self._link_incident_btn.setObjectName("SecondaryButton")
+        self._link_incident_btn.clicked.connect(self._on_link_to_incident_clicked)
+
+        self._incident_handoff_lbl = QLabel(
+            "Select a completed investigation to open or link an incident."
+        )
+        self._incident_handoff_lbl.setObjectName("MutedText")
+
+        inc_lay.addWidget(self._inc_sev_combo)
+        inc_lay.addWidget(self._create_incident_btn)
+        inc_lay.addWidget(self._existing_incident_combo, 1)
+        inc_lay.addWidget(self._link_incident_btn)
+        inc_lay.addWidget(self._incident_handoff_lbl, 1)
+        layout.insertWidget(0, inc_bar)
 
         # Bottom: Findings, ML Explanations, Epistemic Separation, Provenance, Recommendations
         self._detail_tabs = QTabWidget()
@@ -706,7 +745,9 @@ class InvestigationLabPage(BasePage):
         self._rec_detail.setPlainText("No recommendations generated yet.")
 
     def _display_investigation(self, rec: Any) -> None:
+        self._selected_investigation_id = rec.id
         self._empty_notice.setVisible(False)
+        self._refresh_incident_handoff_controls()
         sequence = _safe_json(rec.execution_sequence_json, [])
         decisions = _safe_json(rec.supervisor_decisions_json, [])
         self._current_findings = _safe_json(rec.correlated_findings_json, [])
@@ -1008,3 +1049,58 @@ class InvestigationLabPage(BasePage):
         del snapshot
         self._refresh_context_banner()
         self._reload_history(load_latest=False)
+        self._refresh_incident_handoff_controls()
+
+    def _refresh_incident_handoff_controls(self) -> None:
+        self._existing_incident_combo.clear()
+        if self._incident_service is None:
+            self._create_incident_btn.setEnabled(False)
+            self._link_incident_btn.setEnabled(False)
+            return
+        has_sel = self._selected_investigation_id is not None
+        self._create_incident_btn.setEnabled(has_sel)
+        incidents = self._incident_service.list_incidents(limit=50)
+        for inc in incidents:
+            self._existing_incident_combo.addItem(
+                f"#{inc.id} · {inc.incident_uid} ({inc.status} · {inc.severity})",
+                inc.id,
+            )
+        self._link_incident_btn.setEnabled(has_sel and bool(incidents))
+
+    def _on_create_incident_clicked(self) -> None:
+        if self._incident_service is None or self._selected_investigation_id is None:
+            return
+        try:
+            out = self._incident_service.create_from_investigation(
+                IncidentFromInvestigationRequest(
+                    investigation_id=self._selected_investigation_id,
+                    severity=self._inc_sev_combo.currentData(),
+                )
+            )
+            inc = out["incident"]
+            self._incident_handoff_lbl.setText(
+                f"Created {inc.incident_uid} ({inc.confirmation_state}, "
+                f"{out['evidence_added']} evidence items)"
+            )
+            self._refresh_incident_handoff_controls()
+            self.incident_created.emit()
+        except Exception as exc:
+            self._incident_handoff_lbl.setText(f"Incident error: {exc}")
+
+    def _on_link_to_incident_clicked(self) -> None:
+        if self._incident_service is None or self._selected_investigation_id is None:
+            return
+        inc_id = self._existing_incident_combo.currentData()
+        if inc_id is None:
+            return
+        try:
+            out = self._incident_service.link_investigation(
+                int(inc_id), self._selected_investigation_id
+            )
+            inc = out["incident"]
+            self._incident_handoff_lbl.setText(
+                f"Linked to {inc.incident_uid} (+{out['evidence_added']} evidence items)"
+            )
+            self.incident_created.emit()
+        except Exception as exc:
+            self._incident_handoff_lbl.setText(f"Link error: {exc}")
