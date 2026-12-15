@@ -3,6 +3,13 @@
 from app.database.models.agent import AgentRunRecord
 from app.database.models.base import Base
 from app.database.models.dataset import DatasetImport, DatasetMetadata
+from app.database.models.incident import (
+    IncidentEvidenceRecord,
+    IncidentHistoryRecord,
+    IncidentNoteRecord,
+    IncidentRecord,
+    IncidentReportRecord,
+)
 from app.database.models.investigation import InvestigationRecord
 from app.database.models.metadata import AppMetadata, SystemEventRecord
 from app.database.models.ml import (
@@ -30,6 +37,11 @@ __all__ = [
     "FlowFeature",
     "FlowPrediction",
     "GeneralizationReportRecord",
+    "IncidentEvidenceRecord",
+    "IncidentHistoryRecord",
+    "IncidentNoteRecord",
+    "IncidentRecord",
+    "IncidentReportRecord",
     "InvestigationRecord",
     "MLExperiment",
     "NetworkCapture",
