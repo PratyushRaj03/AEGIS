@@ -4,6 +4,19 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-16 — UI Milestone 2: SOC Operations Center Upgrade (`feat/ios-inspired-ui-redesign`)
+
+### Features, Security Hardening & Verification
+1. **Threat Detection & Threat Intelligence Workstations (`threat_detection_page.py`, `threat_intel_service.py`, `threat_intelligence_page.py`, `database.py`, `ml_service.py`)**
+   - Activated `Threat Detection` with real `FlowPrediction` + `NetworkFlow` exploration, PyQtGraph analytics, strict probability-vs-outlier score separation, canonical feature driver breakdown, safe CSV/JSON export, SHA-256 verification, and Investigation/Incident handoffs.
+   - Activated `Threat Intelligence` with validated local IOC catalog CRUD/import, RFC1918 private-IP egress suppression before external HTTP requests, background `ThreatIntelEnrichmentWorker` lookups, and direct Agent/Investigation/Incident handoffs.
+2. **Workstation Operational Upgrades (`investigation_lab_page.py`, `incident_reports_page.py`, `command_center.py`, `system_status.py`, `metric_card.py`)**
+   - Completed all 6 LangGraph presets (adding `"custom"`), individual evidence inspection modals, side-by-side investigation comparison, confirmation/date filters and `Defensive Actions` tab on `IncidentReportsPage`, clickable KPI/table drill-downs and processing jobs telemetry on `CommandCenterPage`, and responsive narrow-viewport container sizing (`1280x720`–`1920x1080`).
+3. **Real-Data & Automated Testing (`tests/test_soc_operations_upgrade.py`, `tests/test_application.py`)**
+   - Added 4 end-to-end UI/security tests (`89` total passing tests, Ruff clean) and executed real CICIDS2017 training, cross-dataset evaluation (`Bot -> Wednesday DoS`, `Wednesday -> PortScan`), flow scoring, IOC enrichment, LangGraph investigation, `Confirmed` incident lifecycle, PDF/JSON export, and restart persistence.
+
+---
+
 ## 2026-12-16 — UI Phase 1: Apple-Inspired Desktop UI Redesign (`feat/ios-inspired-ui-redesign`)
 
 ### Features & Visual Architecture Implemented

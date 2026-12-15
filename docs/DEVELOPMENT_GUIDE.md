@@ -64,8 +64,12 @@ On startup, AEGIS creates `data/aegis.db` (SQLite schema `5.0.0-phase5`), `data/
 
 ### Running Coordinated LangGraph Investigations (`Investigation Lab`)
 1. Open **Investigation Lab** from the left sidebar to inspect live local context readiness (flows, validated ML models, logs, local IOCs).
-2. Enter an investigation title, workflow preset (`Full Investigation`, `Network Triage`, `ML Threat Audit`, `Log Security Audit`, or `IOC Enrichment`), optional focus indicators, max graph steps (`3`–`25`), and timeout (`5`–`600` seconds), then click **Launch Investigation**.
-3. Track the `StateGraph` supervisor's routing rationale and agent steps in **Agent Execution Timeline**, inspect traceable findings/evidence/recommendations, and revisit past cases in **Investigation History**.
+2. Enter an investigation title, workflow preset (`Full Investigation`, `Network Triage`, `ML Threat Audit`, `Log Security Audit`, `IOC Enrichment`, or `Custom Investigation`), optional focus indicators, max graph steps (`3`–`25`), and timeout (`5`–`600` seconds), then click **Launch Investigation**.
+3. Track the `StateGraph` supervisor's routing rationale and agent steps in **Agent Execution Timeline**, inspect traceable findings/evidence/recommendations (double-click evidence rows for `_EvidenceItemDialog`), compare two stored investigations in **Compare Investigations**, and revisit past cases in **Investigation History**.
+
+### Threat Detection & Threat Intelligence Workstations
+1. **Threat Detection:** Select a validated model, click **Verify Integrity** or **Score Persisted Flows**, filter predictions by IP, flow ID, class, model, protocol, or date range, inspect score separation (`Probability` vs `IsolationForest Outlier Score`) and canonical feature drivers, and export CSV/JSON or launch Investigations / `Suspected` Incidents.
+2. **Threat Intelligence:** Manage `data/threat_intel/local_indicators.json` (IPv4, IPv6, CIDR, Domain, URL, Hash), import `.json`/`.csv` indicator files, run offline/opt-in public IOC enrichment (private IPs stay local), and pass indicators directly to **AI Agents**, **Investigation Lab**, or **Incident Reports**.
 
 ---
 

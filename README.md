@@ -2,8 +2,8 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 7 Complete & Merged (`main` · `1f51b0a`)** + **UI Phase 1 & Full System Audit active on `feat/ios-inspired-ui-redesign`**.
-> `Threat Detection` and `Threat Intelligence` dedicated views remain optional future extensions (with full detection and TI engines operating inside `Model Laboratory`, `AI Agents`, `Investigation Lab`, and `Incident Reports`).
+> **Current Status:** **Phase 7 Complete & Merged (`main` · `1f51b0a`)** + **UI Phase 1 & UI Milestone 2 (SOC Operations Center Upgrade) active on `feat/ios-inspired-ui-redesign`**.
+> All **10/10 desktop navigation modules** are now live interactive workspaces backed by real local SQLite, Scapy telemetry, Scikit-learn models, Threat Intel JSON/adapters, LangGraph orchestration, and ReportLab reporting.
 
 ---
 

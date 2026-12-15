@@ -2,6 +2,24 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.7.2-ui2] - 2026-12-16 — UI Milestone 2: SOC Operations Center Upgrade (`feat/ios-inspired-ui-redesign`)
+
+### Added & Changed
+- **Full Threat Detection Workspace (`app/ui/pages/threat_detection_page.py`, `app/database/database.py`, `app/services/ml_service.py`):**
+  - Replaced placeholder with an operational ML Detection Console backed by `DatabaseManager.query_flow_predictions()` and `get_detection_detail_bundle()` joining `FlowPrediction` and `NetworkFlow` records without altering SQLite schema `7.0.0-phase7`.
+  - Implemented live detection KPIs, PyQtGraph class-distribution and evaluation-timeline charts, bounded paginated Explorer with IP/ID search, prediction class, model, protocol, suspicious-only, and date-range filters, formula-neutralized CSV/JSON export (`MLService.export_detections()`), score separation between supervised probabilities and `IsolationForest` outlier scores, canonical feature-driver comparison, flow metadata modal, background `MLInferenceWorker` scoring, SHA-256 integrity verification, Investigation Lab handoff, and `Suspected` incident creation/linking.
+- **Full Threat Intelligence Workspace (`app/services/threat_intel_service.py`, `app/ui/pages/threat_intelligence_page.py`, `app/workers/agent_workers.py`):**
+  - Built `ThreatIntelService` orchestrating validated IOC parsing (`ipv4`, `ipv6`, `cidr`, `domain`, `url`, `hash`), offline `local_indicators.json` CRUD and `.json`/`.csv` import, real `AgentRunRecord` activity tracking, and `ThreatIntelEnrichmentWorker` background enrichment reusing `ThreatIntelligenceAgent`.
+  - Hardened `app/agents/threat_intel_agent.py` to check `_is_private_or_reserved_ip()` before optional HTTP external requests, sanitize external responses via `redact_sensitive_text()`, and block path separators/traversal in `_resolve_feed_path()`.
+  - Added direct handoffs from Threat Intelligence to AI Agents, Investigation Lab, and Incident Reports.
+- **Upgraded Investigation Lab, Incident Management & Command Center (`app/ui/pages/`, `app/services/system_status.py`, `app/ui/components/`):**
+  - Enabled all 6 LangGraph presets (adding `"Custom Investigation"` with node checklist), individual `_EvidenceItemDialog` inspection, live step outcome counts, history search/status filters, side-by-side Investigation Comparison, and external prefill hooks in `InvestigationLabPage`.
+  - Added `Critical Severity` KPI card, confirmation-state/date-range/clear filters, table sorting, and dedicated `Defensive Actions` tab in `IncidentReportsPage`.
+  - Added clickable KPI drill-downs (`MetricCard.clicked`), `Recent Detections & Threat Intel` and `Severity Breakdown & Processing Jobs` operational panels, double-click case navigation in `CommandCenterPage`, and `Clear Filters` controls across `NetworkMonitorPage` and `SystemLogsPage`.
+- **Verification & Bug Fixes:**
+  - Resolved `AgentRunRecord` field mapping (`metrics_json`/`findings_json`/`evidence_json`), `IncidentEvidenceRecord` attribute alignment (`original_source_ref`/`payload_json`/`description`), `validate_registered_model()` `algorithm`/`sha256` keys, `evaluate_network_flows()` summary keys (`anomaly_detection` model type, `evaluated_count`), and `WorkerCoordinator.start_worker()`/`.request_cancel()` worker calls.
+  - Verified full suite (`89 passed`, `ruff check .` clean, `python -m compileall` clean, `pip check` clean), real CICIDS2017 end-to-end workflows, restart persistence, and multi-resolution UI renders (`1920x1080`, `1440x900`, `1366x768`, `1280x720`).
+
 ## [0.7.1-ui1] - 2026-12-16 — UI Phase 1: Apple-Inspired Desktop UI Redesign (`feat/ios-inspired-ui-redesign`)
 
 ### Added & Changed

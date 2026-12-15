@@ -4,6 +4,20 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## UI Milestone 2: SOC Operations Center Upgrade (`feat/ios-inspired-ui-redesign`)
+
+- **Status:** **COMPLETE ON FEATURE BRANCH** (`feat/ios-inspired-ui-redesign`, awaiting developer review before merging into `main` or starting Phase 8)
+- **Completion Date:** 2026-12-16
+- **Repository:** `https://github.com/PratyushRaj03/AEGIS`
+
+### Deliverables Completed
+- Replaced remaining placeholders with full operational **Threat Detection** (`app/ui/pages/threat_detection_page.py`, `MLService.query_detections`/`export_detections`) and **Threat Intelligence** (`app/services/threat_intel_service.py`, `app/ui/pages/threat_intelligence_page.py`, `ThreatIntelEnrichmentWorker`) consoles covering all `10/10` navigation routes.
+- Upgraded **Investigation Lab** (Custom Investigation preset + per-node selection, `_EvidenceItemDialog` inspector, live step outcomes, history search/status filters, side-by-side Investigation Comparison), **Incident Reports** (`Critical Severity` KPI, confirmation/date/clear filters, sorting, `Defensive Actions` tab), **Command Center** (clickable KPI drill-downs, Recent Detections & Threat Intel table, Severity Breakdown & Processing Jobs table), and `Clear Filters` across Network Monitor / System Logs.
+- Verified with `tests/test_soc_operations_upgrade.py`, `89 passed` full `pytest` run, `ruff check .` clean, real CICIDS2017 12-stage end-to-end workflows (`RSS=411.0 MB`, `Peak=460.7 MB`), restart persistence, and readable desktop captures across `1920x1080`, `1440x900`, `1366x768`, and `1280x720`.
+- **Pending Future Work:** Phase 8 remains unstarted pending explicit approval; live interface packet capture still requires an installed WinPcap/Npcap provider and Ollama remains optional.
+
+---
+
 ## UI Phase 1: Apple-Inspired Desktop UI Redesign (`feat/ios-inspired-ui-redesign`)
 
 - **Status:** **COMPLETE ON FEATURE BRANCH** (`feat/ios-inspired-ui-redesign`, awaiting user review before merging or beginning Phase 8)

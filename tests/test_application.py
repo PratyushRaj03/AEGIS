@@ -13,6 +13,8 @@ from app.ui.pages.module_placeholder import ModulePlaceholderPage
 from app.ui.pages.network_monitor_page import NetworkMonitorPage
 from app.ui.pages.settings_page import SettingsPage
 from app.ui.pages.system_logs_page import SystemLogsPage
+from app.ui.pages.threat_detection_page import ThreatDetectionPage
+from app.ui.pages.threat_intelligence_page import ThreatIntelligencePage
 
 EXPECTED_MODULES = (
     "command_center",
@@ -60,8 +62,12 @@ def test_main_window_navigation_all_ten_modules(
                 assert isinstance(current_widget, CommandCenterPage)
             elif key == "network_monitor":
                 assert isinstance(current_widget, NetworkMonitorPage)
+            elif key == "threat_detection":
+                assert isinstance(current_widget, ThreatDetectionPage)
             elif key == "investigation_lab":
                 assert isinstance(current_widget, InvestigationLabPage)
+            elif key == "threat_intelligence":
+                assert isinstance(current_widget, ThreatIntelligencePage)
             elif key == "ai_agents":
                 assert isinstance(current_widget, AIAgentsPage)
             elif key == "incident_reports":
