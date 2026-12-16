@@ -27,10 +27,14 @@ _PCAP_MAGICS: set[bytes] = {
 }
 _PCAPNG_MAGIC = b"\x0a\x0d\x0d\x0a"
 _SUPPORTED_EXTENSIONS = {".pcap", ".pcapng"}
+_DEFAULT_MAX_PCAP_BYTES = 2 * 1024 * 1024 * 1024
+_DEFAULT_MAX_PACKETS = 5_000_000
 
 
-def validate_capture_file(file_path: Path) -> tuple[str, int]:
-    """Validate extension, readability, non-zero size, and PCAP/PCAPNG magic header."""
+def validate_capture_file(
+    file_path: Path, *, max_file_bytes: int = _DEFAULT_MAX_PCAP_BYTES
+) -> tuple[str, int]:
+    """Validate extension, size limit, readability, and PCAP/PCAPNG magic header."""
     resolved = file_path.expanduser().resolve()
     if not resolved.exists() or not resolved.is_file():
         raise TelemetryError(f"Capture file not found: {resolved}")
@@ -44,6 +48,10 @@ def validate_capture_file(file_path: Path) -> tuple[str, int]:
     size_bytes = resolved.stat().st_size
     if size_bytes < 24:
         raise TelemetryError("Capture file is empty or truncated (smaller than 24-byte header).")
+    if max_file_bytes > 0 and size_bytes > max_file_bytes:
+        raise TelemetryError(
+            f"Capture file '{resolved.name}' exceeds {max_file_bytes} byte safety limit."
+        )
 
     with resolved.open("rb") as handle:
         magic = handle.read(4)
@@ -145,11 +153,17 @@ class PcapIngestor:
         idle_timeout_sec: float = 60.0,
         active_timeout_sec: float = 300.0,
         max_active_flows: int = 50_000,
+        max_completed_flows: int = 250_000,
+        max_file_bytes: int = _DEFAULT_MAX_PCAP_BYTES,
+        max_packets: int = _DEFAULT_MAX_PACKETS,
         bucket_width_sec: float = 1.0,
     ) -> None:
         self.idle_timeout_sec = idle_timeout_sec
         self.active_timeout_sec = active_timeout_sec
         self.max_active_flows = max_active_flows
+        self.max_completed_flows = max_completed_flows
+        self.max_file_bytes = max_file_bytes
+        self.max_packets = max_packets
         self.bucket_width_sec = bucket_width_sec
 
     def ingest_file(
@@ -165,13 +179,16 @@ class PcapIngestor:
             raise TelemetryError(decision.reason)
 
         resolved = Path(file_path).expanduser().resolve()
-        file_format, size_bytes = validate_capture_file(resolved)
+        file_format, size_bytes = validate_capture_file(
+            resolved, max_file_bytes=self.max_file_bytes
+        )
         sha256_hash = compute_file_sha256(resolved)
 
         extractor = BidirectionalFlowExtractor(
             idle_timeout_sec=self.idle_timeout_sec,
             active_timeout_sec=self.active_timeout_sec,
             max_active_flows=self.max_active_flows,
+            max_completed_flows=self.max_completed_flows,
             bucket_width_sec=self.bucket_width_sec,
         )
 
@@ -188,6 +205,11 @@ class PcapIngestor:
                         raise WorkerCancelledError("PCAP ingestion cancelled by user.")
 
                     packets_total += 1
+                    if self.max_packets > 0 and packets_total > self.max_packets:
+                        raise TelemetryError(
+                            f"Capture '{resolved.name}' exceeded "
+                            f"{self.max_packets} packet safety limit."
+                        )
                     try:
                         meta = _extract_packet_metadata(packet)
                         if meta is None:

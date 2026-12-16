@@ -689,10 +689,13 @@ class ThreatIntelligencePage(BasePage):
         )
         if ans != QMessageBox.StandardButton.Yes:
             return
-        if self._intel.delete_indicator(self._selected_indicator):
-            self._set_selected_indicator("", enrichment=None)
-            self.reload_all()
-            self.intelligence_updated.emit()
+        try:
+            if self._intel.delete_indicator(self._selected_indicator):
+                self._set_selected_indicator("", enrichment=None)
+                self.reload_all()
+                self.intelligence_updated.emit()
+        except Exception as exc:
+            QMessageBox.warning(self, "IOC Deletion Error", str(exc))
 
     def _import_ioc_file(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(

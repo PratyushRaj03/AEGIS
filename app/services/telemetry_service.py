@@ -7,8 +7,9 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
-from app.config.logging_config import get_logger
+from app.config.logging_config import get_logger, redact_sensitive_text
 from app.core.exceptions import TelemetryError, WorkerCancelledError
+from app.core.security import run_best_effort
 from app.database.database import DatabaseManager
 from app.schemas.flow_schema import map_pcap_flow_to_standard
 from app.telemetry.pcap_ingestor import PcapIngestor
@@ -129,38 +130,52 @@ class TelemetryService:
             }
 
         except WorkerCancelledError as exc:
-            self._database.update_processing_job(
+            safe_err = redact_sensitive_text(str(exc))
+            run_best_effort(
+                logger,
+                "update_processing_job(cancelled)",
+                self._database.update_processing_job,
                 job.id,
                 status="cancelled",
-                error_message=str(exc),
+                error_message=safe_err,
                 completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(pcap_cancelled)",
+                self._database.record_system_event,
                 level="WARNING",
                 source="services.telemetry",
                 title=f"PCAP Import Cancelled: {resolved.name}",
-                detail=str(exc),
+                detail=safe_err,
                 is_demo=False,
             )
             raise
         except Exception as exc:
-            self._database.update_processing_job(
+            safe_err = redact_sensitive_text(str(exc))
+            run_best_effort(
+                logger,
+                "update_processing_job(failed)",
+                self._database.update_processing_job,
                 job.id,
                 status="failed",
-                error_message=str(exc),
+                error_message=safe_err,
                 completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(pcap_failed)",
+                self._database.record_system_event,
                 level="ERROR",
                 source="services.telemetry",
                 title=f"PCAP Import Failed: {resolved.name}",
-                detail=str(exc),
+                detail=safe_err,
                 is_demo=False,
             )
-            logger.error("PCAP import failed for %s: %s", resolved.name, exc)
+            logger.error("PCAP import failed for %s: %s", resolved.name, safe_err)
             if isinstance(exc, TelemetryError):
                 raise
-            raise TelemetryError(str(exc)) from exc
+            raise TelemetryError(safe_err) from exc
 
     def get_overview(self) -> dict[str, Any]:
         """Return aggregated traffic overview metrics."""

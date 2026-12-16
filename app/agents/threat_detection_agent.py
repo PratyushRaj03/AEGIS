@@ -10,8 +10,11 @@ from typing import TYPE_CHECKING, Any
 from app.agents.base import AgentDraftOutput, BaseSecurityAgent, ProgressCallback
 from app.agents.llm_client import OllamaClient
 from app.agents.schemas import AgentFinding, AgentInput, AgentMetadata, EvidenceItem
+from app.config.logging_config import get_logger
 from app.core.exceptions import AgentError, MLError, ModelCompatibilityError
 from app.database.database import DatabaseManager
+
+logger = get_logger("agents.threat_detection")
 
 if TYPE_CHECKING:
     from app.services.ml_service import MLService
@@ -119,8 +122,8 @@ class ThreatDetectionAgent(BaseSecurityAgent):
         req_capture_id = (
             int(params["capture_id"]) if params.get("capture_id") is not None else None
         )
-        run_if_missing = bool(params.get("run_inference_if_missing", True))
-        force_re_evaluate = bool(params.get("force_re_evaluate", False))
+        run_if_missing = self._parse_bool_param(params, "run_inference_if_missing", True)
+        force_re_evaluate = self._parse_bool_param(params, "force_re_evaluate", False)
         flow_limit = int(params.get("flow_limit", 200))
         min_conf = float(params.get("min_confidence", 0.5))
 
@@ -222,8 +225,12 @@ class ThreatDetectionAgent(BaseSecurityAgent):
                             top_importances.append(
                                 (str(item["feature"]), float(item.get("importance", 0.0)))
                             )
-            except json.JSONDecodeError:
-                pass
+            except json.JSONDecodeError as exc:
+                logger.warning(
+                    "Corrupt feature_importance_json on experiment #%s: %s",
+                    exp.id,
+                    exc,
+                )
 
         flows_by_id = {f.id: f for f in flows}
         findings: list[AgentFinding] = []

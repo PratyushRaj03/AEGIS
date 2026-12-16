@@ -16,10 +16,11 @@ from app.agents.network_monitoring_agent import NetworkMonitoringAgent
 from app.agents.schemas import AgentInput, AgentMetadata, AgentResult
 from app.agents.threat_detection_agent import ThreatDetectionAgent
 from app.agents.threat_intel_agent import ThreatIntelligenceAgent
-from app.config.logging_config import get_logger, redact_sensitive_text
+from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.config.settings import AppSettings
 from app.core.exceptions import AgentError, WorkerCancelledError
 from app.core.paths import AppPaths
+from app.core.security import run_best_effort
 from app.database.database import DatabaseManager
 from app.database.models.agent import AgentRunRecord
 from app.services.ml_service import MLService
@@ -56,13 +57,7 @@ class AgentService:
 
     @classmethod
     def _redact_payload(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            return redact_sensitive_text(value)
-        if isinstance(value, list):
-            return [cls._redact_payload(item) for item in value]
-        if isinstance(value, dict):
-            return {str(k): cls._redact_payload(v) for k, v in value.items()}
-        return value
+        return redact_nested_value(value)
 
     def _build_agents(self) -> dict[str, BaseSecurityAgent]:
         agents: list[BaseSecurityAgent] = [
@@ -237,41 +232,67 @@ class AgentService:
                 "result": result.model_dump(),
             }
         except WorkerCancelledError as exc:
-            self._database.complete_agent_run(
+            safe_err = redact_sensitive_text(str(exc))
+            run_best_effort(
+                logger,
+                "complete_agent_run(cancelled)",
+                self._database.complete_agent_run,
                 run_record.id,
                 status="cancelled",
                 summary="Execution cancelled by analyst.",
-                error_message=str(exc),
+                error_message=safe_err,
             )
-            self._database.update_processing_job(
-                job.id, status="cancelled", error_message=str(exc), completed=True
+            run_best_effort(
+                logger,
+                "update_processing_job(cancelled)",
+                self._database.update_processing_job,
+                job.id,
+                status="cancelled",
+                error_message=safe_err,
+                completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(agent_cancelled)",
+                self._database.record_system_event,
                 level="WARNING",
                 source="services.agent",
                 title=f"Agent Cancelled: {meta.name} (#{run_record.id})",
-                detail=str(exc),
+                detail=safe_err,
                 is_demo=False,
             )
             raise
         except Exception as exc:
-            self._database.complete_agent_run(
+            safe_err = redact_sensitive_text(str(exc))
+            run_best_effort(
+                logger,
+                "complete_agent_run(failed)",
+                self._database.complete_agent_run,
                 run_record.id,
                 status="failed",
                 summary=f"{meta.name} failed during execution.",
-                error_message=str(exc),
+                error_message=safe_err,
             )
-            self._database.update_processing_job(
-                job.id, status="failed", error_message=str(exc), completed=True
+            run_best_effort(
+                logger,
+                "update_processing_job(failed)",
+                self._database.update_processing_job,
+                job.id,
+                status="failed",
+                error_message=safe_err,
+                completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(agent_failed)",
+                self._database.record_system_event,
                 level="ERROR",
                 source="services.agent",
                 title=f"Agent Failed: {meta.name} (#{run_record.id})",
-                detail=str(exc),
+                detail=safe_err,
                 is_demo=False,
             )
-            logger.error("Agent execution failed (%s): %s", meta.agent_id, exc)
+            logger.error("Agent execution failed (%s): %s", meta.agent_id, safe_err)
             if isinstance(exc, AgentError):
                 raise
-            raise AgentError(str(exc)) from exc
+            raise AgentError(safe_err) from exc

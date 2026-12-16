@@ -9,9 +9,10 @@ from threading import Event
 from typing import Any
 from uuid import uuid4
 
-from app.config.logging_config import get_logger
+from app.config.logging_config import get_logger, redact_sensitive_text
 from app.core.exceptions import DatasetError, WorkerCancelledError
 from app.core.paths import AppPaths, ensure_within_directory, sanitize_filename_stem
+from app.core.security import run_best_effort
 from app.database.database import DatabaseManager
 from app.datasets.inspector import DatasetInspector
 from app.datasets.normalizer import DatasetNormalizer
@@ -162,38 +163,52 @@ class DatasetService:
             }
 
         except WorkerCancelledError as exc:
-            self._database.update_processing_job(
+            safe_err = redact_sensitive_text(str(exc))
+            run_best_effort(
+                logger,
+                "update_processing_job(cancelled)",
+                self._database.update_processing_job,
                 job.id,
                 status="cancelled",
-                error_message=str(exc),
+                error_message=safe_err,
                 completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(dataset_cancelled)",
+                self._database.record_system_event,
                 level="WARNING",
                 source="services.dataset",
                 title=f"Dataset Import Cancelled: {resolved.name}",
-                detail=str(exc),
+                detail=safe_err,
                 is_demo=False,
             )
             raise
         except Exception as exc:
-            self._database.update_processing_job(
+            safe_err = redact_sensitive_text(str(exc))
+            run_best_effort(
+                logger,
+                "update_processing_job(failed)",
+                self._database.update_processing_job,
                 job.id,
                 status="failed",
-                error_message=str(exc),
+                error_message=safe_err,
                 completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(dataset_failed)",
+                self._database.record_system_event,
                 level="ERROR",
                 source="services.dataset",
                 title=f"Dataset Import Failed: {resolved.name}",
-                detail=str(exc),
+                detail=safe_err,
                 is_demo=False,
             )
-            logger.error("CSV dataset import failed for %s: %s", resolved.name, exc)
+            logger.error("CSV dataset import failed for %s: %s", resolved.name, safe_err)
             if isinstance(exc, DatasetError):
                 raise
-            raise DatasetError(str(exc)) from exc
+            raise DatasetError(safe_err) from exc
 
     def list_catalog(self):
         """Return metadata for supported datasets (CICIDS2017, UNSW-NB15, custom)."""

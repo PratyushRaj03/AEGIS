@@ -8,10 +8,11 @@ from pathlib import Path
 from threading import Event, Lock
 from typing import Any
 
-from app.config.logging_config import get_logger
+from app.config.logging_config import get_logger, redact_sensitive_text
 from app.config.settings import AppSettings
 from app.core.exceptions import ReportGenerationError, WorkerCancelledError
 from app.core.paths import AppPaths, ensure_within_directory, sanitize_filename_stem
+from app.core.security import run_best_effort
 from app.database.database import DatabaseManager
 from app.reports.json_renderer import render_json_report
 from app.reports.pdf_renderer import render_pdf_report
@@ -79,13 +80,28 @@ class ReportService:
         return resolved
 
     @staticmethod
-    def verify_report_file_sha256(file_path: str | Path, expected_sha256: str) -> bool:
-        """Verify on-disk report artifact still matches persisted SHA-256 checksum."""
-        path = Path(file_path)
+    def verify_report_file_sha256(
+        file_path: str | Path,
+        expected_sha256: str,
+        *,
+        allowed_dir: Path | None = None,
+    ) -> bool:
+        """Verify on-disk report artifact containment and streaming SHA-256 checksum."""
+        try:
+            path = (
+                ensure_within_directory(file_path, allowed_dir, label="report verification")
+                if allowed_dir is not None
+                else Path(file_path).expanduser().resolve()
+            )
+        except ValueError:
+            return False
         if not path.exists() or not path.is_file() or not expected_sha256:
             return False
-        actual = hashlib.sha256(path.read_bytes()).hexdigest()
-        return actual == expected_sha256
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            while chunk := handle.read(65_536):
+                digest.update(chunk)
+        return digest.hexdigest() == expected_sha256.strip().lower()
 
     def export_report(
         self,
@@ -260,34 +276,58 @@ class ReportService:
                 "duplicate_reused": False,
             }
         except WorkerCancelledError as exc:
+            safe_err = redact_sensitive_text(str(exc))
             if dest_path is not None and dest_path.exists():
                 dest_path.unlink(missing_ok=True)
             if report_rec_id is not None:
-                self._database.complete_incident_report(
-                    report_rec_id, status="cancelled", error_message=str(exc)
+                run_best_effort(
+                    logger,
+                    "complete_incident_report(cancelled)",
+                    self._database.complete_incident_report,
+                    report_rec_id,
+                    status="cancelled",
+                    error_message=safe_err,
                 )
             if job_id is not None:
-                self._database.update_processing_job(
-                    job_id, status="cancelled", error_message=str(exc), completed=True
+                run_best_effort(
+                    logger,
+                    "update_processing_job(cancelled)",
+                    self._database.update_processing_job,
+                    job_id,
+                    status="cancelled",
+                    error_message=safe_err,
+                    completed=True,
                 )
             raise
         except Exception as exc:
+            safe_err = redact_sensitive_text(str(exc))
             if dest_path is not None and dest_path.exists():
                 dest_path.unlink(missing_ok=True)
             if report_rec_id is not None:
-                self._database.complete_incident_report(
-                    report_rec_id, status="failed", error_message=str(exc)
+                run_best_effort(
+                    logger,
+                    "complete_incident_report(failed)",
+                    self._database.complete_incident_report,
+                    report_rec_id,
+                    status="failed",
+                    error_message=safe_err,
                 )
             if job_id is not None:
-                self._database.update_processing_job(
-                    job_id, status="failed", error_message=str(exc), completed=True
+                run_best_effort(
+                    logger,
+                    "update_processing_job(failed)",
+                    self._database.update_processing_job,
+                    job.id,
+                    status="failed",
+                    error_message=safe_err,
+                    completed=True,
                 )
             logger.error(
-                "Report generation failed for incident #%s (%s): %s", incident_id, fmt, exc
+                "Report generation failed for incident #%s (%s): %s", incident_id, fmt, safe_err
             )
             if isinstance(exc, ReportGenerationError):
                 raise
-            raise ReportGenerationError(str(exc)) from exc
+            raise ReportGenerationError(safe_err) from exc
         finally:
             with self._active_lock:
                 self._active_exports.discard(key)

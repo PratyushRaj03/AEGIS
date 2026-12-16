@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import heapq
 import math
 from dataclasses import dataclass, field
 
+from app.core.exceptions import TelemetryError
 from app.telemetry.models import FlowRecord, PacketMetadata, TimeBucketMetric
 
 _TCP_FLAG_BITS: tuple[tuple[int, str], ...] = (
@@ -152,14 +154,19 @@ class BidirectionalFlowExtractor:
         idle_timeout_sec: float = 60.0,
         active_timeout_sec: float = 300.0,
         max_active_flows: int = 50_000,
+        max_completed_flows: int = 250_000,
+        max_buckets: int = 100_000,
         bucket_width_sec: float = 1.0,
     ) -> None:
         self.idle_timeout_sec = idle_timeout_sec
         self.active_timeout_sec = active_timeout_sec
-        self.max_active_flows = max_active_flows
+        self.max_active_flows = max(1, int(max_active_flows))
+        self.max_completed_flows = max(1, int(max_completed_flows))
+        self.max_buckets = max(1, int(max_buckets))
         self.bucket_width_sec = max(0.1, bucket_width_sec)
 
         self._active_flows: dict[FlowKey, _ActiveFlow] = {}
+        self._expiry_heap: list[tuple[float, FlowKey]] = []
         self._completed_flows: list[FlowRecord] = []
         self._buckets: dict[float, TimeBucketMetric] = {}
         self._packets_since_sweep = 0
@@ -205,6 +212,12 @@ class BidirectionalFlowExtractor:
             is_new_flow = True
 
         existing.add_packet(pkt)
+        heapq.heappush(self._expiry_heap, (existing.last_seen, key))
+        if len(self._expiry_heap) > 4 * max(16, len(self._active_flows)):
+            self._expiry_heap = [
+                (flow.last_seen, k) for k, flow in self._active_flows.items()
+            ]
+            heapq.heapify(self._expiry_heap)
         self._record_bucket(pkt, is_new_flow=is_new_flow)
 
         self._packets_since_sweep += 1
@@ -213,6 +226,11 @@ class BidirectionalFlowExtractor:
             emitted.extend(self.expire_flows(pkt.timestamp))
 
         if emitted:
+            if len(self._completed_flows) + len(emitted) > self.max_completed_flows:
+                raise TelemetryError(
+                    f"Completed flow limit ({self.max_completed_flows}) exceeded; "
+                    "capture exceeds memory safety bound."
+                )
             self._completed_flows.extend(emitted)
         return emitted
 
@@ -221,6 +239,11 @@ class BidirectionalFlowExtractor:
         bucket_epoch = math.floor(pkt.timestamp / width) * width
         bucket = self._buckets.get(bucket_epoch)
         if bucket is None:
+            if len(self._buckets) >= self.max_buckets:
+                raise TelemetryError(
+                    f"Time bucket limit ({self.max_buckets}) exceeded; "
+                    "timestamps span an unsafe range."
+                )
             bucket = TimeBucketMetric(bucket_epoch=bucket_epoch, bucket_width_sec=width)
             self._buckets[bucket_epoch] = bucket
         bucket.packet_count += 1
@@ -235,6 +258,12 @@ class BidirectionalFlowExtractor:
             bucket.other_count += 1
 
     def _evict_oldest_flow(self) -> list[FlowRecord]:
+        while self._expiry_heap:
+            ts, key = heapq.heappop(self._expiry_heap)
+            flow = self._active_flows.get(key)
+            if flow is not None and flow.last_seen == ts:
+                self._active_flows.pop(key)
+                return [flow.to_record()]
         if not self._active_flows:
             return []
         oldest_key = min(
@@ -262,7 +291,12 @@ class BidirectionalFlowExtractor:
         """Finalize all remaining active flows at end of capture and return full flow list."""
         for key in list(self._active_flows.keys()):
             flow = self._active_flows.pop(key)
+            if len(self._completed_flows) >= self.max_completed_flows:
+                raise TelemetryError(
+                    f"Completed flow limit ({self.max_completed_flows}) exceeded during flush."
+                )
             self._completed_flows.append(flow.to_record())
+        self._expiry_heap.clear()
         return list(self._completed_flows)
 
     def get_telemetry_buckets(self) -> list[TimeBucketMetric]:

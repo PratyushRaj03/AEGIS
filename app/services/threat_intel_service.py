@@ -18,9 +18,10 @@ from app.agents.threat_intel_agent import (
     LocalJsonThreatIntelAdapter,
     _is_private_or_reserved_ip,
 )
-from app.config.logging_config import get_logger, redact_sensitive_text
+from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.core.exceptions import AgentError
 from app.core.paths import AppPaths, ensure_within_directory
+from app.core.security import redact_url_for_display
 from app.database.database import DatabaseManager
 from app.services.agent_service import AgentService
 
@@ -195,7 +196,7 @@ class ThreatIntelService:
                         else []
                     ),
                     "private_scope": _is_private_or_reserved_ip(canonical),
-                    "raw_metadata": meta_dict,
+                    "raw_metadata": redact_nested_value(meta_dict),
                 }
             )
 
@@ -222,6 +223,39 @@ class ThreatIntelService:
             "items": filtered,
         }
 
+    @staticmethod
+    def _build_indicator_entry(
+        *,
+        ind_type: str,
+        severity: str,
+        threat_type: str,
+        source: str,
+        confidence: float,
+        description: str,
+        first_seen: str,
+        last_seen: str,
+        tags: list[str] | None,
+        prev: dict[str, Any] | None,
+        now_iso: str,
+    ) -> dict[str, Any]:
+        sev = severity.strip().lower()
+        if sev not in _VALID_SEVERITIES:
+            raise ValueError(f"Severity must be one of {_VALID_SEVERITIES}.")
+        conf = max(0.0, min(1.0, float(confidence)))
+        prev_map = prev if isinstance(prev, dict) else {}
+        return {
+            "indicator_type": ind_type,
+            "severity": sev,
+            "threat_type": redact_sensitive_text(threat_type.strip() or "ioc"),
+            "source": redact_sensitive_text(source.strip() or "analyst_curated"),
+            "confidence": conf,
+            "description": redact_sensitive_text(description.strip()),
+            "first_seen": first_seen.strip() or str(prev_map.get("first_seen") or now_iso),
+            "last_seen": last_seen.strip() or now_iso,
+            "tags": [redact_sensitive_text(str(t).strip()) for t in (tags or []) if str(t).strip()],
+            "updated_at": now_iso,
+        }
+
     def upsert_indicator(
         self,
         *,
@@ -239,11 +273,6 @@ class ThreatIntelService:
     ) -> dict[str, Any]:
         """Validate and add or update a local JSON indicator entry."""
         canonical, ind_type = validate_and_classify_indicator(indicator)
-        sev = severity.strip().lower()
-        if sev not in _VALID_SEVERITIES:
-            raise ValueError(f"Severity must be one of {_VALID_SEVERITIES}.")
-        conf = max(0.0, min(1.0, float(confidence)))
-
         feed_path = self._resolve_feed_path(feed_file)
         doc = self._read_raw_catalog(feed_path)
         indicators: dict[str, Any] = doc["indicators"]
@@ -252,19 +281,19 @@ class ThreatIntelService:
         if original_indicator and original_indicator.strip().lower() != canonical:
             indicators.pop(original_indicator.strip().lower(), None)
 
-        prev = indicators.get(canonical) if isinstance(indicators.get(canonical), dict) else {}
-        entry = {
-            "indicator_type": ind_type,
-            "severity": sev,
-            "threat_type": redact_sensitive_text(threat_type.strip() or "ioc"),
-            "source": redact_sensitive_text(source.strip() or "analyst_curated"),
-            "confidence": conf,
-            "description": redact_sensitive_text(description.strip()),
-            "first_seen": first_seen.strip() or str(prev.get("first_seen") or now_iso),
-            "last_seen": last_seen.strip() or now_iso,
-            "tags": [redact_sensitive_text(str(t).strip()) for t in (tags or []) if str(t).strip()],
-            "updated_at": now_iso,
-        }
+        entry = self._build_indicator_entry(
+            ind_type=ind_type,
+            severity=severity,
+            threat_type=threat_type,
+            source=source,
+            confidence=confidence,
+            description=description,
+            first_seen=first_seen,
+            last_seen=last_seen,
+            tags=tags,
+            prev=indicators.get(canonical),
+            now_iso=now_iso,
+        )
         indicators[canonical] = entry
         self._write_raw_catalog(feed_path, doc)
 
@@ -272,7 +301,7 @@ class ThreatIntelService:
             level="INFO",
             source="services.threat_intel",
             title=f"Local IOC Saved: {canonical}",
-            detail=f"type={ind_type} | severity={sev} | source={entry['source']}",
+            detail=f"type={ind_type} | severity={entry['severity']} | source={entry['source']}",
             is_demo=False,
         )
         return {"indicator": canonical, **entry}
@@ -329,16 +358,21 @@ class ThreatIntelService:
             else:
                 raise AgentError("Imported JSON must contain a list or 'indicators' mapping.")
         else:
-            with src.open("r", encoding="utf-8-sig", newline="") as handle:
-                reader = csv.DictReader(handle)
-                if not reader.fieldnames:
-                    raise AgentError("CSV IOC file has no header columns.")
-                for row in reader:
-                    rows_to_import.append(dict(row))
+            try:
+                with src.open("r", encoding="utf-8-sig", newline="") as handle:
+                    reader = csv.DictReader(handle)
+                    if not reader.fieldnames:
+                        raise AgentError("CSV IOC file has no header columns.")
+                    for row in reader:
+                        rows_to_import.append(dict(row))
+            except (UnicodeDecodeError, csv.Error, OSError) as exc:
+                raise AgentError(f"Invalid CSV IOC file '{src.name}': {exc}") from exc
 
         feed_path = self._resolve_feed_path(feed_file)
         doc = self._read_raw_catalog(feed_path)
-        existing_keys = set(doc["indicators"].keys())
+        indicators_map: dict[str, Any] = doc["indicators"]
+        existing_keys = set(indicators_map.keys())
+        now_iso = datetime.now(UTC).isoformat(timespec="seconds")
 
         imported = 0
         updated = 0
@@ -352,10 +386,10 @@ class ThreatIntelService:
                 skipped += 1
                 continue
             try:
-                canonical, _ = validate_and_classify_indicator(raw_ind)
+                canonical, ind_type = validate_and_classify_indicator(raw_ind)
                 was_present = canonical in existing_keys
-                self.upsert_indicator(
-                    indicator=canonical,
+                entry = self._build_indicator_entry(
+                    ind_type=ind_type,
                     severity=str(row.get("severity") or "high"),
                     threat_type=str(row.get("threat_type") or row.get("category") or "ioc"),
                     source=str(row.get("source") or f"import:{src.name}"),
@@ -363,8 +397,11 @@ class ThreatIntelService:
                     description=str(row.get("description") or row.get("summary") or ""),
                     first_seen=str(row.get("first_seen") or ""),
                     last_seen=str(row.get("last_seen") or ""),
-                    feed_file=feed_file,
+                    tags=None,
+                    prev=indicators_map.get(canonical),
+                    now_iso=now_iso,
                 )
+                indicators_map[canonical] = entry
                 if was_present:
                     updated += 1
                 else:
@@ -374,6 +411,16 @@ class ThreatIntelService:
                 skipped += 1
                 if len(errors) < 10:
                     errors.append(f"Row {idx}: {exc}")
+
+        if imported or updated:
+            self._write_raw_catalog(feed_path, doc)
+            self._database.record_system_event(
+                level="INFO",
+                source="services.threat_intel",
+                title=f"Local IOC Import Completed: {src.name}",
+                detail=f"imported={imported} | updated={updated} | skipped={skipped}",
+                is_demo=False,
+            )
 
         return {
             "source_file": src.name,
@@ -420,7 +467,7 @@ class ThreatIntelService:
                 else "Provide at least one valid indicator to enrich."
             )
 
-        feed_name = Path(feed_file.strip() or "local_indicators.json").name
+        feed_name = self._resolve_feed_path(feed_file).name
         agent_res = self._agent_service.run_agent(
             AgentInput(
                 agent_id="threat_intelligence",
@@ -496,7 +543,11 @@ class ThreatIntelService:
                     {
                         "indicator": ind,
                         "indicator_type": type_map[ind],
-                        "source": str(d.get("source") or external_url or "external_http"),
+                        "source": str(
+                            d.get("source")
+                            or (redact_url_for_display(external_url) if external_url else "")
+                            or "external_http"
+                        ),
                         "match_status": "matched_external",
                         "confidence": float(d.get("confidence", 0.8)),
                         "classification": str(

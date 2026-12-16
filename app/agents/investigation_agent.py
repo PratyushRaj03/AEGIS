@@ -10,7 +10,10 @@ from typing import Any
 from app.agents.base import AgentDraftOutput, BaseSecurityAgent, ProgressCallback
 from app.agents.llm_client import OllamaClient
 from app.agents.schemas import AgentFinding, AgentInput, AgentMetadata, EvidenceItem
+from app.config.logging_config import get_logger
 from app.database.database import DatabaseManager
+
+logger = get_logger("agents.investigation")
 
 
 class InvestigationAgent(BaseSecurityAgent):
@@ -85,7 +88,12 @@ class InvestigationAgent(BaseSecurityAgent):
                 try:
                     findings = json.loads(row.findings_json or "[]")
                     evidences = json.loads(row.evidence_json or "[]")
-                except json.JSONDecodeError:
+                except json.JSONDecodeError as exc:
+                    logger.warning(
+                        "Skipping corrupt JSON payload on upstream agent_run#%s: %s",
+                        row.id,
+                        exc,
+                    )
                     findings, evidences = [], []
                 collected.append(
                     {

@@ -103,6 +103,7 @@ class WorkerCoordinator(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._active: list[tuple[QThread, BaseIngestionWorker]] = []
+        self._orphaned: list[tuple[QThread, BaseIngestionWorker]] = []
 
     def start_worker(self, worker: BaseIngestionWorker) -> QThread:
         """Move worker to a new QThread, wire cleanup on the main thread, and start."""
@@ -114,6 +115,8 @@ class WorkerCoordinator(QObject):
         def _on_thread_finished() -> None:
             if pair in self._active:
                 self._active.remove(pair)
+            if pair in self._orphaned:
+                self._orphaned.remove(pair)
             worker.deleteLater()
             thread.deleteLater()
 
@@ -132,12 +135,22 @@ class WorkerCoordinator(QObject):
         """Return count of currently active worker threads."""
         return len(self._active)
 
-    def shutdown(self, timeout_ms: int = 5000) -> None:
-        """Cancel active jobs and wait for threads to exit cleanly before app close."""
+    def shutdown(self, timeout_ms: int = 5000) -> bool:
+        """Cancel active jobs and wait cleanly; detach timed-out threads to prevent Qt abort."""
         self.cancel_all()
-        for thread, _worker in list(self._active):
+        all_stopped = True
+        for thread, worker in list(self._active):
             if thread.isRunning():
                 thread.quit()
-                thread.wait(timeout_ms)
+                if not thread.wait(timeout_ms):
+                    all_stopped = False
+                    logger.warning(
+                        "Background worker %s did not exit within %dms on shutdown; detaching.",
+                        type(worker).__name__,
+                        timeout_ms,
+                    )
+                    thread.setParent(None)
+                    self._orphaned.append((thread, worker))
         self._active.clear()
         QCoreApplication.processEvents()
+        return all_stopped

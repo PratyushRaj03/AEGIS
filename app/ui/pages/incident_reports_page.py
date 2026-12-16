@@ -934,11 +934,15 @@ class IncidentReportsPage(BasePage):
         inv_id = self._link_inv_combo.currentData()
         if inv_id is None:
             return
-        self._incidents.link_investigation(
-            self._current_incident_id,
-            int(inv_id),
-            actor=self._edit_analyst.text() or "Local Analyst",
-        )
+        try:
+            self._incidents.link_investigation(
+                self._current_incident_id,
+                int(inv_id),
+                actor=self._edit_analyst.text() or "Local Analyst",
+            )
+        except Exception as exc:
+            self._export_status_lbl.setText(f"Link investigation failed: {exc}")
+            return
         self.reload_incidents(focus_incident_id=self._current_incident_id)
         self.incidents_updated.emit()
 
