@@ -6,31 +6,96 @@ import logging
 import re
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Any
 
 from app.config.settings import AppSettings
 
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
+_SENSITIVE_KEY_WORDS = (
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "api_key",
+    "api-key",
+    "apikey",
+    "access_token",
+    "auth_token",
+    "client_secret",
+    "private_key",
+    "authorization",
+    "token",
+)
+_SENSITIVE_KEY_RE = re.compile(
+    r"(?i)^(.*?(?:password|passwd|pwd|secret|api[_-]?key|apikey|access[_-]?token|"
+    r"auth[_-]?token|client[_-]?secret|private[_-]?key|authorization|bearer[_-]?token|"
+    r"session[_-]?token|refresh[_-]?token)|token)$"
+)
+
 _SENSITIVE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(?i)\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|token)\b"
-        r"(\s*[:=]\s*)([^\s,;]+)"
+        r"(?i)\b(password|passwd|pwd|secret|api[_-]?key|apikey|access[_-]?token|"
+        r"auth[_-]?token|client[_-]?secret|private[_-]?key|x-api-key|token)\b"
+        r"(\s*[:=]\s*)([^\s,;\"'&]+)"
     ),
-    re.compile(r"(?i)\b(Bearer\s+)([A-Za-z0-9._\-]+)"),
+    re.compile(
+        r"(?i)([\"'](?:password|passwd|pwd|secret|api[_-]?key|apikey|access[_-]?token|"
+        r"auth[_-]?token|client[_-]?secret|private[_-]?key|authorization|token)[\"']\s*[:=]\s*)"
+        r"([\"'])([^\"'\r\n]+)\2"
+    ),
+    re.compile(r"(?i)\b((?:Bearer|Basic)\s+)([A-Za-z0-9._\-+/=]+)"),
+    re.compile(r"(?i)(https?://)([^/@\s]+:[^/@\s]+)@"),
     re.compile(r"\b(gh[pousr]_[A-Za-z0-9]{10,})\b"),
-    re.compile(r"\b(sk-[A-Za-z0-9]{10,})\b"),
+    re.compile(r"\b(sk-[A-Za-z0-9_\-]{10,})\b"),
 )
 
 
 def redact_sensitive_text(text: str) -> str:
-    """Mask potential credentials, tokens, and API keys before emitting log lines."""
+    """Mask potential credentials, tokens, URL userinfo, and API keys before storage/logs."""
     masked = text
+    masked = _SENSITIVE_PATTERNS[3].sub(r"\1[REDACTED]@", masked)
+    masked = _SENSITIVE_PATTERNS[1].sub(r"\1\2[REDACTED]\2", masked)
     masked = _SENSITIVE_PATTERNS[0].sub(r"\1\2[REDACTED]", masked)
-    masked = _SENSITIVE_PATTERNS[1].sub(r"\1[REDACTED]", masked)
-    masked = _SENSITIVE_PATTERNS[2].sub("[REDACTED_GITHUB_TOKEN]", masked)
-    masked = _SENSITIVE_PATTERNS[3].sub("[REDACTED_API_KEY]", masked)
+    masked = _SENSITIVE_PATTERNS[2].sub(r"\1[REDACTED]", masked)
+    masked = _SENSITIVE_PATTERNS[4].sub("[REDACTED_GITHUB_TOKEN]", masked)
+    masked = _SENSITIVE_PATTERNS[5].sub("[REDACTED_API_KEY]", masked)
     return masked
+
+
+def is_sensitive_key(key: str) -> bool:
+    """Return True if a dictionary key name represents credentials, tokens, or secrets."""
+    normalized = str(key).strip().lower()
+    if not normalized:
+        return False
+    return bool(_SENSITIVE_KEY_RE.match(normalized)) or any(
+        normalized == kw or normalized.endswith(f"_{kw}") or normalized.endswith(f"-{kw}")
+        for kw in _SENSITIVE_KEY_WORDS
+    )
+
+
+def redact_nested_value(value: Any) -> Any:
+    """Recursively redact sensitive keys, tokens, URL credentials, and passwords."""
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
+    if isinstance(value, list):
+        return [redact_nested_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [redact_nested_value(item) for item in value]
+    if isinstance(value, dict):
+        redacted: dict[str, Any] = {}
+        for k, v in value.items():
+            key_str = str(k)
+            is_secret_scalar = (isinstance(v, str) and bool(v.strip())) or (
+                isinstance(v, (int, float)) and not isinstance(v, bool)
+            )
+            if is_sensitive_key(key_str) and is_secret_scalar:
+                redacted[key_str] = "[REDACTED]"
+            else:
+                redacted[key_str] = redact_nested_value(v)
+        return redacted
+    return value
 
 
 class SensitiveDataFilter(logging.Filter):
