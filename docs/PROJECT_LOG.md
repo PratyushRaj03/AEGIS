@@ -4,6 +4,22 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-16 — Phase 8.1: Security Audit & Production Hardening (`feat/phase8-security-hardening`)
+
+### Audit & Hardening Implemented
+1. **Deserialization, Path Containment & ML Export Safety (`app/core/security.py`, `app/ml/registry.py`, `app/services/ml_service.py`):**
+   - Eliminated SHA-256 TOCTOU window via single-read `<= 512 MB` in-memory hashing prior to deserialization, restricted pickle globals via `RestrictedModelUnpickler` (`sklearn.*`, `numpy.*`, `scipy.sparse.*`, `NumpyArrayWrapper`, safe builtins only), validated estimator/preprocessor types, and cross-checked SQLite `TrainedModel` identity.
+   - Blocked protected directories and unintended overwrites in `MLService.export_detections()`, extended `_neutralize_csv_formulas()` to CSV headers, bare `\t`/`\r`, non-finite `-inf`/`-nan`, and numeric-named string columns, and enforced directory containment in `ReportService.verify_report_file_sha256()`.
+2. **SSRF, Prompt Framing, Secret Redaction & Agent Bounds (`app/config/logging_config.py`, `settings.py`, `app/agents/`, `app/orchestration/`):**
+   - Blocked SSRF (`localhost`, `.local`/`.internal`, RFC1918/loopback/metadata `169.254.169.254`), HTTP 3xx redirects (`NoRedirectHandler`), embedded credentials, and `.format()` crashes across `OptionalHttpThreatIntelAdapter` and `AppSettings`.
+   - Expanded secret redaction to JSON key/value pairs, URL userinfo, Base64 `Bearer`/`Basic`, `apikey`/`client_secret`, SQLite `ProcessingJob`/`AgentRunRecord`/`InvestigationRecord`/`SystemEventRecord`, and `SettingsPage`.
+   - Added 3-failure external TI circuit breaker, batched $O(1)$ `import_local_file` disk writes, finite float / strict `"false"` bool parsing, `AgentInput` size limits, `<untrusted_telemetry_evidence>` LLM framing, and corrected `system_log_line` vs `external_threat_intel` epistemic classification.
+3. **Database, Telemetry Bounds & Worker Resilience (`app/database/database.py`, `app/telemetry/`, `app/datasets/inspector.py`, `app/workers/ingestion_workers.py`):**
+   - Replaced $O(N)$ active-flow eviction with $O(\log N)$ min-heap eviction and enforced completed-flow/bucket/PCAP/CSV safety limits plus binary NUL-byte CSV rejection.
+   - Added SQLite `PRAGMA busy_timeout=15000`, `verify_integrity()` (`PRAGMA quick_check`), forward-only schema downgrade rejection, protected cleanup calls via `run_best_effort()`, and clean orphan thread detachment in `WorkerCoordinator.shutdown()`.
+
+---
+
 ## 2026-12-16 — Liquid Glass Desktop UI Audit & Redesign (`feat/liquid-glass-ui-redesign`)
 
 ### Features & Improvements Implemented

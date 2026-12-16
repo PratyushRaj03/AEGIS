@@ -2,6 +2,29 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.8.1-hardening] - 2026-12-16 — Phase 8.1: Security Audit & Production Hardening (`feat/phase8-security-hardening`)
+
+### Security Hardening & Fixes
+- **Shared Security Guardrails (`app/core/security.py`):**
+  - Added `validate_http_url()`, `is_ssrf_blocked_host()`, `NoRedirectHandler`, `open_http_no_redirect()`, `redact_url_for_display()`, and `build_indicator_lookup_url()` to block SSRF (`localhost`, `.local`/`.internal`, RFC1918/loopback/link-local `169.254.169.254`/IPv4-mapped IPv6, DNS private resolutions), HTTP 3xx redirect bypasses, embedded URL credentials, and `{other}` format-string crashes.
+  - Added `RestrictedModelUnpickler` (`joblib.numpy_pickle.NumpyUnpickler` subclass restricting globals to vetted `sklearn.*`, `numpy.*`, `scipy.sparse.*`, `joblib.numpy_pickle.NumpyArrayWrapper`, and safe builtins) plus `validate_loaded_bundle_types()` to verify `ColumnTransformer`, allowed estimator types, non-empty `target_classes`, and finite thresholds.
+- **Model Registry & ML Exports (`app/ml/registry.py`, `app/services/ml_service.py`, `app/ui/pages/threat_detection_page.py`):**
+  - Eliminated SHA-256 TOCTOU window via single bounded in-memory read (`<= 512 MB`) verified prior to deserialization; sanitized `model_version` filenames; added SQLite-vs-bundle metadata cross-checking (`_load_validated_bundle_for_record`); guarded `src_imp.raw_file_path` via `_resolve_safe_dataset_path`.
+  - Restricted `MLService.export_detections()` against overwriting existing files by default (`allow_overwrite=True` only on UI-confirmed Save As) and against exporting inside `app/`, `models_dir`, `threat_intel_dir`, `raw_datasets_dir`, or `data/aegis.db`; verified numeric CSV dtype before skipping formula neutralization.
+- **Input Bounds & CSV Formula Protection (`app/telemetry/flow_extractor.py`, `pcap_ingestor.py`, `app/datasets/inspector.py`, `normalizer.py`):**
+  - Replaced $O(N)$ active-flow linear eviction with amortized $O(\log N)$ lazy-deletion min-heap (`heapq`) and enforced `max_completed_flows` (`250,000`), `max_buckets` (`100,000`), `max_file_bytes` (`2 GB` PCAP / `1 GB` CSV), and `max_packets` (`5,000,000`) bounds.
+  - Rejected binary NUL bytes before CSV decoding (removing unsafe catch-all `latin-1` fallback) and extended `_neutralize_csv_formulas()` to CSV column headers, bare whitespace prefixes (`\t`, `\r`), non-finite `-inf`/`-nan` strings, and object columns named like numbers.
+- **Secrets Redaction & Endpoint Configuration (`app/config/logging_config.py`, `settings.py`, `app/ui/pages/settings_page.py`):**
+  - Expanded `redact_sensitive_text()` and added key-aware `redact_nested_value()` covering JSON key/value secrets, URL `user:pass@` userinfo, Base64 `Bearer`/`Basic` tokens, `apikey`/`client_secret`/`private_key`, and hyphenated `sk-*` keys across logs, SQLite persistence, Threat Intel metadata, and `SettingsPage`.
+  - Enforced URL validation at settings load time (`ConfigurationError` on invalid `ollama_base_url`, `ai_service_url`, or unsafe `threat_intel_external_url`).
+- **Agents, Orchestration, SQLite & Worker Reliability:**
+  - Enforced `AgentInput` size caps (`64 KB` parameters, `2 MB` context), strict `_parse_bool_param()` / finite `_parse_float_param()`, external TI confidence coercion, 3-failure HTTP circuit breaker, private-CIDR/`.local` egress blocking, bounded `enrich_indicators` feed paths, batched $O(1)$ catalog rewrites in `import_local_file`, and `<untrusted_telemetry_evidence>` delimiters in `OllamaClient.synthesize_analysis()`.
+  - Corrected epistemic tier handling (`system_log_line` -> `verified_facts`, unauthenticated `external_threat_intel` excluded from `verified_facts`), added per-node timeout/cancel checks in `InvestigationOrchestrator`, guarded cleanup DB writes via `run_best_effort()`, added `PRAGMA busy_timeout=15000` / `verify_integrity()` (`PRAGMA quick_check`) / schema downgrade protection in `DatabaseManager`, detached timed-out worker threads safely in `WorkerCoordinator.shutdown()`, and added `try/except` guards to UI action handlers (`incident_reports_page.py`, `threat_intelligence_page.py`).
+
+### Added Tests & Documentation
+- Added `tests/test_phase8_security_hardening.py` (6 regression suites covering path/symlink/export containment, pickle gadget rejection, CSV formula & binary CSV/PCAP bounds, SSRF/redirect/circuit-breaker/prompt framing, secret redaction & epistemic separation, DB integrity/downgrade/cleanup & worker shutdown).
+- Updated `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/DEVELOPMENT_GUIDE.md`, `docs/PHASE_LOG.md`, `docs/PROJECT_LOG.md`, and `README.md`.
+
 ## [0.7.0-liquid-glass] - 2026-12-16 — Liquid Glass UI Audit & Desktop Redesign (Merged to `main`)
 
 ### Merged & Verified

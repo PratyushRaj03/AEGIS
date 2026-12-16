@@ -2,7 +2,7 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 7 + Liquid Glass UI Merged to `main` (`2bc4fe9`)** — Native PySide6 translucent workstation chrome (`Glass*` design system), all 10 live functional modules (`Command Center`, `Network Monitor`, `Threat Detection`, `Investigation Lab`, `Threat Intelligence`, `AI Agents`, `Incident Reports`, `Model Laboratory`, `System Logs`, `Settings`), SQLite schema `7.0.0-phase7`, and 93 passing automated tests (`feat/liquid-glass-ui-redesign` preserved at `d2751b2`).
+> **Current Status:** **Phase 8.1 Complete on `feat/phase8-security-hardening` (`main` at `3c3a7b7`)** — Security Audit & Production Hardening across filesystem paths, TOCTOU-free `RestrictedModelUnpickler` model loading, SSRF/redirect guards, CSV header/cell formula neutralization, SQLite integrity & busy-timeout guards, secret redaction, worker shutdown safety, and `99` automated tests (`93` baseline + `6` security regression tests).
 
 ---
 
@@ -29,6 +29,7 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | **Phase 6** | End-to-end ML + LangGraph integration (`ml_inference` node -> 6 agents -> `finalize`), `FlowPrediction` deduplication & `experiment_id`/`evaluation_uid` provenance, `ThreatDetectionAgent` explanations & multi-flow attribute clustering, 5-tier epistemic separation (`6.0.0-phase6`), and upgraded `Investigation Lab` model/explanation/fact-vs-prediction UI | **Complete & Merged (`main` · `7fa2679`)** |
 | **Phase 7** | Incident lifecycle & centralized SHA-256 evidence registry (`incidents`, `incident_evidence`, `incident_notes`, `incident_history`, `incident_reports`, schema `7.0.0-phase7`), Investigation Lab incident conversion/linking, 17-section ReportLab PDF & JSON reporting engine, and `Incident Reports` desktop workspace | **Complete & Merged (`main` · `1f51b0a`)** |
 | **UI Milestone** | Liquid Glass desktop design system (`Glass*` components, Windows 11 dark frame, reduced-motion accessibility, `AnimatedPageStack`), full 10-page integration including `Threat Detection` & `Threat Intelligence`, and CICIDS2017/UNSW-NB15 label taxonomy expansion | **Complete & Merged (`main` · `2bc4fe9`)** |
+| **Phase 8.1** | Comprehensive security audit & production hardening (`app/core/security.py`, `RestrictedModelUnpickler`, SSRF/redirect filtering, bounded PCAP/CSV/TI pipelines, SQLite integrity & redaction, `WorkerCoordinator` detach guard, `tests/test_phase8_security_hardening.py`) | **Complete (`feat/phase8-security-hardening`, Pending Review)** |
 
 ---
 
