@@ -21,11 +21,11 @@ class TopHeader(QFrame):
     def __init__(self, workspace_name: str, operator_name: str, parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("TopHeader")
-        self.setFixedHeight(64)
+        self.setMinimumHeight(64)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(18, 8, 18, 8)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setSpacing(8)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(1)
@@ -33,6 +33,7 @@ class TopHeader(QFrame):
         self._page_title.setObjectName("PageTitle")
         self._page_subtitle = QLabel("Workstation overview and local telemetry")
         self._page_subtitle.setObjectName("PageSubtitle")
+        self._page_subtitle.setWordWrap(True)
         self._page_subtitle.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )

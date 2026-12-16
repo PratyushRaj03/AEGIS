@@ -339,13 +339,14 @@ def build_dark_stylesheet() -> str:
     }}
 
     /* Translucent Liquid Glass Buttons */
-    QPushButton, QPushButton#ActionButton, QPushButton#SecondaryButton, QPushButton#GlassButton {{
+    QPushButton, QPushButton#ActionButton, QPushButton#SecondaryButton,
+    QPushButton#GlassButton, QDialogButtonBox QPushButton {{
         background-color: qlineargradient(
             x1: 0, y1: 0, x2: 0, y2: 1,
-            stop: 0 rgba(255, 255, 255, 0.09),
-            stop: 1 rgba(255, 255, 255, 0.04)
+            stop: 0 rgba(255, 255, 255, 0.12),
+            stop: 1 rgba(255, 255, 255, 0.05)
         );
-        border: 1px solid rgba(255, 255, 255, 0.13);
+        border: 1px solid rgba(255, 255, 255, 0.16);
         border-radius: {r['button']}px;
         padding: 7px 14px;
         color: {c['text_primary']};
@@ -401,6 +402,11 @@ def build_dark_stylesheet() -> str:
         border: 1px solid rgba(186, 230, 253, 0.65);
     }}
 
+    QPushButton#PrimaryButton:pressed {{
+        background-color: rgba(10, 110, 215, 0.92);
+        border: 1px solid {c['accent_cyan']};
+    }}
+
     QPushButton#PrimaryButton:disabled {{
         background-color: rgba(10, 132, 255, 0.25);
         border: 1px solid rgba(56, 189, 248, 0.15);
@@ -420,6 +426,11 @@ def build_dark_stylesheet() -> str:
         background-color: rgba(251, 113, 133, 0.24);
         border: 1px solid #FB7185;
         color: #FFFFFF;
+    }}
+
+    QPushButton#DangerButton:pressed {{
+        background-color: rgba(225, 29, 72, 0.30);
+        border: 1px solid #FDA4AF;
     }}
 
     QPushButton#HeaderIconButton, QPushButton#GlassIconButton {{

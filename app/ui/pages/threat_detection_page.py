@@ -552,13 +552,13 @@ class ThreatDetectionPage(BasePage):
         self._overview_view = QPlainTextEdit()
         self._overview_view.setReadOnly(True)
         self._overview_view.setPlainText("Select a detection row to inspect scores and metadata.")
-        self._detail_tabs.addTab(self._overview_view, "Scores · Provenance")
+        self._detail_tabs.addTab(self._overview_view, "Scores")
 
         self._features_table = GlassTable(
             0, 3, headers=["Canonical Feature", "Flow Value", "Model Importance"]
         )
         self._features_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self._detail_tabs.addTab(self._features_table, "Feature Drivers")
+        self._detail_tabs.addTab(self._features_table, "Drivers")
 
         self._links_view = QPlainTextEdit()
         self._links_view.setReadOnly(True)

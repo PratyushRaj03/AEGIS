@@ -286,6 +286,11 @@ class MainWindow(QMainWindow):
         self._current_key = module_key
 
         snapshot = self._context.status_service.build_snapshot()
+        self.top_header.update_status(
+            db_connected=snapshot.database_connected,
+            ai_state=snapshot.ai_engine_state,
+            open_incidents=int(snapshot.threat_summary.get("open_incidents", 0)),
+        )
         page.refresh(snapshot)
         logger.debug("Navigated to module '%s'", module_key)
         return True

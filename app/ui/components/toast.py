@@ -84,7 +84,7 @@ class GlassNotification(QFrame):
 
         if not prefers_reduced_motion():
             self._fade_anim.stop()
-            self._fade_anim.setStartValue(0.0)
+            self._fade_anim.setStartValue(0.25)
             self._fade_anim.setEndValue(1.0)
             self._fade_anim.start()
 

@@ -207,9 +207,9 @@ class AIAgentsPage(BasePage):
             badge_variant="info",
         )
         self._roster_table = GlassTable(
-            len(self._agents), 3, headers=["Agent", "Last Status", "Findings"]
+            len(self._agents), 3, headers=["Agent", "Status", "Hits"]
         )
-        self._roster_table.setMinimumWidth(190)
+        self._roster_table.setMinimumWidth(250)
         r_hdr = self._roster_table.horizontalHeader()
         r_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         r_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -311,7 +311,7 @@ class AIAgentsPage(BasePage):
         detail_layout.addWidget(self._output_tabs, 1)
 
         splitter.addWidget(detail_container)
-        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 5)
         return tab
 

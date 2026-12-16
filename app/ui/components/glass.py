@@ -89,10 +89,26 @@ class GlassButton(QPushButton):
             "glass": "GlassButton",
         }
         self.setObjectName(role_map.get(variant, "GlassButton"))
+        self._variant = variant
         if icon_name:
             fg = icon_color or ("#FFFFFF" if variant == "primary" else COLORS["text_primary"])
             self.setIcon(render_svg_icon(icon_name, fg, size=14))
             self.setIconSize(QSize(14, 14))
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        if not self.isEnabled():
+            return
+        painter = QPainter(self)
+        alpha = 46 if self._variant == "primary" else 28
+        accent = "#FB7185" if self._variant == "danger" else None
+        paint_glass_surface(
+            self,
+            painter,
+            radius=10.0,
+            highlight_alpha=alpha,
+            accent_hex=accent,
+        )
 
 
 class GlassIconButton(QPushButton):
@@ -117,6 +133,12 @@ class GlassIconButton(QPushButton):
         if tooltip:
             self.setToolTip(tooltip)
             self.setAccessibleName(tooltip)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        if self.isEnabled():
+            painter = QPainter(self)
+            paint_glass_surface(self, painter, radius=10.0, highlight_alpha=24)
 
 
 class GlassToggle(QAbstractButton):

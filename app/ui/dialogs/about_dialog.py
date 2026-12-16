@@ -25,8 +25,9 @@ class AboutDialog(GlassDialog):
 
         badges = QHBoxLayout()
         badges.setSpacing(8)
+        short_phase = phase_label.split("—")[0].strip().upper()
         badges.addWidget(GlassBadge(f"VERSION {version}", "info"))
-        badges.addWidget(GlassBadge(phase_label.upper(), "active"))
+        badges.addWidget(GlassBadge(f"{short_phase} · ACTIVE", "active"))
         badges.addWidget(GlassBadge("LIQUID GLASS UI", "live"))
         badges.addStretch(1)
         self.body_layout.addLayout(badges)
