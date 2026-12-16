@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -58,6 +60,56 @@ def _safe_json(raw: str | None, fallback: Any) -> Any:
         return fallback
 
 
+class _EvidenceItemDialog(QDialog):
+    """Read-only modal inspecting one traceable LangGraph evidence item."""
+
+    def __init__(self, ev_obj: dict[str, Any], parent=None) -> None:
+        super().__init__(parent)
+        ev_id = str(ev_obj.get("evidence_id", "evidence"))
+        self.setWindowTitle(f"Evidence Inspector — {ev_id}")
+        self.setMinimumSize(560, 440)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+
+        meta = QLabel(
+            f"ID: {ev_id} · Agent: {ev_obj.get('originating_agent', '—')} · "
+            f"Type: {ev_obj.get('source_type', '—')} · Source Ref: {ev_obj.get('source_id', '—')}"
+        )
+        meta.setObjectName("SubHeading")
+        meta.setWordWrap(True)
+        layout.addWidget(meta)
+
+        viewer = QPlainTextEdit()
+        viewer.setReadOnly(True)
+        epistemic_hint = str(ev_obj.get("epistemic_category") or "")
+        if not epistemic_hint:
+            st = str(ev_obj.get("source_type", ""))
+            epistemic_hint = (
+                "ML Predictions (Hypothesis)"
+                if "ml" in st
+                else "Threat Intelligence" if "threat_intel" in st else "Agent / Telemetry Evidence"
+            )
+        lines = [
+            f"Evidence ID: {ev_id}",
+            f"Originating Agent: {ev_obj.get('originating_agent', '—')}",
+            f"Source Type: {ev_obj.get('source_type', '—')}",
+            f"Original Source Reference: {ev_obj.get('source_id', '—')}",
+            f"Timestamp: {ev_obj.get('timestamp', '—')}",
+            f"Epistemic Category: {epistemic_hint}",
+            f"Summary: {ev_obj.get('summary', '')}",
+            "",
+            "=== Supporting Details ===",
+            json.dumps(ev_obj, indent=2, default=str),
+        ]
+        viewer.setPlainText("\n".join(lines))
+        layout.addWidget(viewer, 1)
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        btns.rejected.connect(self.reject)
+        layout.addWidget(btns)
+
+
 class InvestigationLabPage(BasePage):
     """Coordinated LangGraph investigation control plane and evidence explorer."""
 
@@ -96,8 +148,8 @@ class InvestigationLabPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
-        self._root_layout.setSpacing(12)
+        self._root_layout.setContentsMargins(20, 18, 20, 20)
+        self._root_layout.setSpacing(14)
         scroll.setWidget(container)
 
         self._build_header_strip()
@@ -168,6 +220,8 @@ class InvestigationLabPage(BasePage):
         self._mode_combo.addItem("ML Threat Audit", "ml_threat_audit")
         self._mode_combo.addItem("Log Security Audit", "log_audit")
         self._mode_combo.addItem("IOC Enrichment", "ioc_enrichment")
+        self._mode_combo.addItem("Custom Investigation", "custom")
+        self._mode_combo.currentIndexChanged.connect(self._on_mode_changed)
 
         self._focus_edit = QLineEdit()
         self._focus_edit.setPlaceholderText(
@@ -209,12 +263,13 @@ class InvestigationLabPage(BasePage):
         self._context_lbl.setObjectName("MutedText")
 
         self._cancel_btn = QPushButton("Cancel")
-        self._cancel_btn.setObjectName("SecondaryButton")
+        self._cancel_btn.setObjectName("DangerButton")
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
 
         self._launch_btn = QPushButton("Launch Investigation")
-        self._launch_btn.setIcon(render_svg_icon("investigation", COLORS["bg_window"], size=14))
+        self._launch_btn.setObjectName("PrimaryButton")
+        self._launch_btn.setIcon(render_svg_icon("investigation", "#FFFFFF", size=14))
         self._launch_btn.clicked.connect(self._on_launch_clicked)
 
         ml_row = QHBoxLayout()
@@ -239,16 +294,43 @@ class InvestigationLabPage(BasePage):
         self._progress_bar.setValue(0)
         self._progress_lbl = QLabel("Ready — configure parameters and launch investigation.")
         self._progress_lbl.setObjectName("MutedText")
+        self._live_counts_lbl = QLabel("Steps: 0 completed · 0 skipped · 0 failed")
+        self._live_counts_lbl.setObjectName("MonoText")
         prog_row.addWidget(self._progress_bar, 1)
         prog_row.addWidget(self._progress_lbl, 2)
+        prog_row.addWidget(self._live_counts_lbl)
         panel.body_layout.addLayout(prog_row)
+
+        self._custom_agents_frame = QFrame()
+        custom_lay = QHBoxLayout(self._custom_agents_frame)
+        custom_lay.setContentsMargins(0, 4, 0, 0)
+        custom_lay.setSpacing(10)
+        custom_lay.addWidget(QLabel("Custom Preset Nodes:"))
+        self._custom_agent_checks: dict[str, QCheckBox] = {}
+        for agent_key, label in (
+            ("ml_inference", "ML Scoring"),
+            ("network_monitoring", "Network"),
+            ("threat_detection", "Detection"),
+            ("log_analysis", "Logs"),
+            ("threat_intelligence", "Threat Intel"),
+            ("investigation", "Correlate"),
+            ("incident_response", "Response"),
+        ):
+            cb = QCheckBox(label)
+            cb.setChecked(True)
+            self._custom_agent_checks[agent_key] = cb
+            custom_lay.addWidget(cb)
+        custom_lay.addStretch(1)
+        self._custom_agents_frame.setVisible(False)
+        panel.body_layout.addWidget(self._custom_agents_frame)
 
         self._root_layout.addWidget(panel)
 
     def _build_tabs(self) -> None:
         self._tabs = QTabWidget()
-        self._tabs.addTab(self._build_workspace_tab(), "Orchestration & Evidence")
+        self._tabs.addTab(self._build_workspace_tab(), "Orchestration · Evidence")
         self._tabs.addTab(self._build_history_tab(), "Investigation History")
+        self._tabs.addTab(self._build_compare_tab(), "Compare Investigations")
         self._root_layout.addWidget(self._tabs, 1)
 
     def _build_workspace_tab(self) -> QWidget:
@@ -295,6 +377,7 @@ class InvestigationLabPage(BasePage):
             self._inc_sev_combo.addItem(f"Severity: {sev}", sev)
 
         self._create_incident_btn = QPushButton("Create Suspected Incident")
+        self._create_incident_btn.setObjectName("PrimaryButton")
         self._create_incident_btn.clicked.connect(self._on_create_incident_clicked)
 
         self._existing_incident_combo = QComboBox()
@@ -316,8 +399,8 @@ class InvestigationLabPage(BasePage):
 
         # Bottom: Findings, ML Explanations, Epistemic Separation, Provenance, Recommendations
         self._detail_tabs = QTabWidget()
-        self._detail_tabs.addTab(self._build_summary_subtab(), "Consolidated Summary & Gaps")
-        self._detail_tabs.addTab(self._build_ml_subtab(), "ML Evidence & Explanations")
+        self._detail_tabs.addTab(self._build_summary_subtab(), "Consolidated Summary · Gaps")
+        self._detail_tabs.addTab(self._build_ml_subtab(), "ML Evidence · Explanations")
         self._detail_tabs.addTab(self._build_epistemic_subtab(), "Fact vs Prediction Separation")
         self._detail_tabs.addTab(self._build_findings_subtab(), "Correlated Findings")
         self._detail_tabs.addTab(self._build_evidence_subtab(), "Traceable Evidence")
@@ -449,10 +532,16 @@ class InvestigationLabPage(BasePage):
         layout.setContentsMargins(6, 8, 6, 6)
         layout.setSpacing(6)
 
+        ev_bar = QHBoxLayout()
         self._evidence_filter = QLineEdit()
         self._evidence_filter.setPlaceholderText("Filter evidence by originating agent or ID...")
         self._evidence_filter.textChanged.connect(self._render_evidence)
-        layout.addWidget(self._evidence_filter)
+        ev_bar.addWidget(self._evidence_filter, 1)
+        self._inspect_ev_btn = QPushButton("Inspect Evidence Item")
+        self._inspect_ev_btn.setObjectName("ActionButton")
+        self._inspect_ev_btn.clicked.connect(self._open_evidence_modal)
+        ev_bar.addWidget(self._inspect_ev_btn)
+        layout.addLayout(ev_bar)
 
         self._evidence_table = QTableWidget(0, 6)
         self._evidence_table.setHorizontalHeaderLabels(
@@ -466,6 +555,7 @@ class InvestigationLabPage(BasePage):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self._evidence_table.itemSelectionChanged.connect(self._on_evidence_selected)
+        self._evidence_table.itemDoubleClicked.connect(lambda _item: self._open_evidence_modal())
 
         self._evidence_detail = QPlainTextEdit()
         self._evidence_detail.setReadOnly(True)
@@ -509,6 +599,32 @@ class InvestigationLabPage(BasePage):
         layout.setContentsMargins(8, 10, 8, 8)
         layout.setSpacing(8)
 
+        filter_row = QHBoxLayout()
+        self._hist_search = QLineEdit()
+        self._hist_search.setPlaceholderText("Search investigation UID, title, focus indicator...")
+        self._hist_search.textChanged.connect(lambda: self._reload_history(load_latest=False))
+        filter_row.addWidget(self._hist_search, 2)
+
+        self._hist_status_combo = QComboBox()
+        for label, val in (
+            ("All Statuses", "ALL"),
+            ("Completed", "completed"),
+            ("Running", "running"),
+            ("Cancelled", "cancelled"),
+            ("Failed", "failed"),
+        ):
+            self._hist_status_combo.addItem(label, val)
+        self._hist_status_combo.currentIndexChanged.connect(
+            lambda: self._reload_history(load_latest=False)
+        )
+        filter_row.addWidget(self._hist_status_combo)
+
+        clear_hist = QPushButton("Clear Filters")
+        clear_hist.setObjectName("ActionButton")
+        clear_hist.clicked.connect(self._clear_history_filters)
+        filter_row.addWidget(clear_hist)
+        layout.addLayout(filter_row)
+
         self._history_table = QTableWidget(0, 8)
         self._history_table.setHorizontalHeaderLabels(
             ["ID", "UID", "Started UTC", "Title", "Mode", "Status", "Steps", "Duration"]
@@ -517,6 +633,7 @@ class InvestigationLabPage(BasePage):
         self._history_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._history_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._history_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self._history_table.setSortingEnabled(True)
         hdr = self._history_table.horizontalHeader()
         for col in (0, 1, 2, 4, 5, 6, 7):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -530,9 +647,78 @@ class InvestigationLabPage(BasePage):
         layout.addWidget(self._history_preview)
         return tab
 
+    def _build_compare_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(8, 10, 8, 8)
+        layout.setSpacing(10)
+
+        ctrl = QHBoxLayout()
+        ctrl.addWidget(QLabel("Investigation A:"))
+        self._cmp_a_combo = QComboBox()
+        ctrl.addWidget(self._cmp_a_combo, 1)
+        ctrl.addWidget(QLabel("Investigation B:"))
+        self._cmp_b_combo = QComboBox()
+        ctrl.addWidget(self._cmp_b_combo, 1)
+        cmp_btn = QPushButton("Compare Results")
+        cmp_btn.setObjectName("PrimaryButton")
+        cmp_btn.clicked.connect(self._compare_investigations)
+        ctrl.addWidget(cmp_btn)
+        layout.addLayout(ctrl)
+
+        self._cmp_table = QTableWidget(0, 3)
+        self._cmp_table.setHorizontalHeaderLabels(
+            ["Metric / Field", "Investigation A", "Investigation B"]
+        )
+        self._cmp_table.verticalHeader().setVisible(False)
+        self._cmp_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._cmp_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self._cmp_table, 2)
+
+        self._cmp_summary = QPlainTextEdit()
+        self._cmp_summary.setReadOnly(True)
+        self._cmp_summary.setMaximumHeight(140)
+        self._cmp_summary.setPlainText(
+            "Select two completed/stored investigations above and click 'Compare Results'."
+        )
+        layout.addWidget(self._cmp_summary, 1)
+        return tab
+
     # ------------------------------------------------------------------
     # Actions & Worker Lifecycle
     # ------------------------------------------------------------------
+
+    def prefill_investigation(
+        self,
+        *,
+        title: str | None = None,
+        request_type: str | None = None,
+        focus_indicator: str | None = None,
+        model_id: int | None = None,
+    ) -> None:
+        """Populate launcher inputs from external triage pages (Threat Detection / Intel)."""
+        if title:
+            self._title_edit.setText(title)
+        if request_type:
+            idx = self._mode_combo.findData(request_type)
+            if idx >= 0:
+                self._mode_combo.setCurrentIndex(idx)
+        if focus_indicator is not None:
+            self._focus_edit.setText(focus_indicator)
+        if model_id is not None:
+            self._reload_models()
+            m_idx = self._model_combo.findData(int(model_id))
+            if m_idx >= 0:
+                self._model_combo.setCurrentIndex(m_idx)
+
+    def _on_mode_changed(self) -> None:
+        is_custom = self._mode_combo.currentData() == "custom"
+        self._custom_agents_frame.setVisible(is_custom)
+
+    def _clear_history_filters(self) -> None:
+        self._hist_search.clear()
+        self._hist_status_combo.setCurrentIndex(0)
+        self._reload_history(load_latest=False)
 
     def _on_refresh_clicked(self) -> None:
         self._refresh_context_banner()
@@ -586,13 +772,23 @@ class InvestigationLabPage(BasePage):
 
         raw_focus = self._focus_edit.text().strip()
         indicators = [part.strip() for part in raw_focus.split(",") if part.strip()]
+        mode = self._mode_combo.currentData()
+        selected_agents = None
+        if mode == "custom":
+            chosen = [k for k, cb in self._custom_agent_checks.items() if cb.isChecked()]
+            if not chosen:
+                self._context_badge.set_state("INVALID INPUT", "error")
+                self._progress_lbl.setText("Select at least one node for Custom Investigation.")
+                return
+            selected_agents = chosen
         try:
             request = InvestigationRequest(
                 title=title,
-                request_type=self._mode_combo.currentData(),
+                request_type=mode,
                 focus_indicator=indicators[0] if indicators else "",
                 indicators=indicators,
                 model_id=self._model_combo.currentData(),
+                selected_agents=selected_agents,
                 force_ml_re_evaluate=self._force_ml_cb.isChecked(),
                 max_steps=self._max_steps_spin.value(),
                 timeout_sec=self._timeout_spin.value(),
@@ -668,15 +864,54 @@ class InvestigationLabPage(BasePage):
     # ------------------------------------------------------------------
 
     def _reload_history(self, *, focus_id: int | None = None, load_latest: bool = False) -> None:
-        records = self._service.list_investigations(limit=50)
-        completed_count = sum(1 for r in records if r.status == "completed")
+        all_records = self._service.list_investigations(limit=50)
+        completed_count = sum(1 for r in all_records if r.status == "completed")
         self._metric_cards["total_inv"].update_data(
-            str(len(records)),
+            str(len(all_records)),
             f"{completed_count} completed",
-            state="active" if records else "standby",
+            state="active" if all_records else "standby",
             is_demo=False,
         )
 
+        # Keep comparison selectors updated with all persisted records
+        prev_a = self._cmp_a_combo.currentData()
+        prev_b = self._cmp_b_combo.currentData()
+        self._cmp_a_combo.clear()
+        self._cmp_b_combo.clear()
+        for r in all_records:
+            lbl = f"#{r.id} [{r.investigation_uid}] {r.title[:44]} ({r.status})"
+            self._cmp_a_combo.addItem(lbl, r.id)
+            self._cmp_b_combo.addItem(lbl, r.id)
+        if prev_a is not None:
+            ia = self._cmp_a_combo.findData(prev_a)
+            if ia >= 0:
+                self._cmp_a_combo.setCurrentIndex(ia)
+        if prev_b is not None:
+            ib = self._cmp_b_combo.findData(prev_b)
+            if ib >= 0:
+                self._cmp_b_combo.setCurrentIndex(ib)
+        elif len(all_records) >= 2:
+            self._cmp_b_combo.setCurrentIndex(1)
+
+        term = self._hist_search.text().strip().lower() if hasattr(self, "_hist_search") else ""
+        st_f = (
+            str(self._hist_status_combo.currentData() or "ALL")
+            if hasattr(self, "_hist_status_combo")
+            else "ALL"
+        )
+        records = [
+            r
+            for r in all_records
+            if (st_f == "ALL" or r.status == st_f)
+            and (
+                not term
+                or term in r.investigation_uid.lower()
+                or term in r.title.lower()
+                or term in (r.focus_indicator or "").lower()
+            )
+        ]
+
+        self._history_table.setSortingEnabled(False)
         self._history_table.setRowCount(len(records))
         for idx, rec in enumerate(records):
             ts = rec.started_at.strftime("%Y-%m-%d %H:%M:%S") if rec.started_at else "—"
@@ -695,16 +930,17 @@ class InvestigationLabPage(BasePage):
                 item = QTableWidgetItem(val)
                 item.setData(Qt.ItemDataRole.UserRole, rec.id)
                 self._history_table.setItem(idx, col, item)
+        self._history_table.setSortingEnabled(True)
 
         target = None
         if focus_id is not None:
             target = self._service.get_investigation(focus_id)
-        elif load_latest and records:
-            target = records[0]
+        elif load_latest and all_records:
+            target = all_records[0]
 
         if target is not None:
             self._display_investigation(target)
-        elif not records:
+        elif not all_records:
             self._clear_views()
 
     def _on_history_selected(self) -> None:
@@ -782,6 +1018,19 @@ class InvestigationLabPage(BasePage):
             )
             for col, val in enumerate(vals):
                 self._timeline_table.setItem(idx, col, QTableWidgetItem(val))
+
+        comp_steps = sum(1 for s in sequence if str(s.get("status", "")).lower() == "completed")
+        skip_steps = sum(
+            1
+            for d in decisions
+            if "skip" in str(d.get("rationale", "")).lower()
+        )
+        fail_steps = sum(
+            1 for s in sequence if str(s.get("status", "")).lower() in ("failed", "error")
+        )
+        self._live_counts_lbl.setText(
+            f"Steps: {comp_steps} completed · {skip_steps} skipped notes · {fail_steps} failed"
+        )
 
         eval_cnt = int(getattr(rec, "evaluated_flow_count", 0) or 0)
         susp_cnt = int(getattr(rec, "suspicious_flow_count", 0) or 0)
@@ -1009,6 +1258,84 @@ class InvestigationLabPage(BasePage):
         obj = cell.data(Qt.ItemDataRole.UserRole) if cell else {}
         if isinstance(obj, dict):
             self._evidence_detail.setPlainText(json.dumps(obj, indent=2))
+
+    def _open_evidence_modal(self) -> None:
+        sel = self._evidence_table.selectionModel().selectedRows()
+        if not sel:
+            return
+        cell = self._evidence_table.item(sel[0].row(), 0)
+        obj = cell.data(Qt.ItemDataRole.UserRole) if cell else {}
+        if isinstance(obj, dict) and obj:
+            _EvidenceItemDialog(obj, parent=self).exec()
+
+    def _compare_investigations(self) -> None:
+        id_a = self._cmp_a_combo.currentData()
+        id_b = self._cmp_b_combo.currentData()
+        if id_a is None or id_b is None:
+            self._cmp_summary.setPlainText("Need at least two persisted investigations to compare.")
+            return
+        rec_a = self._service.get_investigation(int(id_a))
+        rec_b = self._service.get_investigation(int(id_b))
+        if rec_a is None or rec_b is None:
+            return
+
+        ent_a = {
+            str(e.get("entity", ""))
+            for e in _safe_json(getattr(rec_a, "correlated_entities_json", "[]"), [])
+            if isinstance(e, dict) and e.get("entity")
+        }
+        ent_b = {
+            str(e.get("entity", ""))
+            for e in _safe_json(getattr(rec_b, "correlated_entities_json", "[]"), [])
+            if isinstance(e, dict) and e.get("entity")
+        }
+        shared_entities = sorted(ent_a & ent_b)
+
+        rows = [
+            ("Investigation UID", rec_a.investigation_uid, rec_b.investigation_uid),
+            ("Title", rec_a.title, rec_b.title),
+            ("Preset / Mode", rec_a.request_type, rec_b.request_type),
+            ("Status", rec_a.status.upper(), rec_b.status.upper()),
+            (
+                "Steps Executed",
+                f"{rec_a.steps_executed}/{rec_a.max_steps}",
+                f"{rec_b.steps_executed}/{rec_b.max_steps}",
+            ),
+            (
+                "Duration",
+                f"{rec_a.duration_sec:.2f}s" if rec_a.duration_sec is not None else "—",
+                f"{rec_b.duration_sec:.2f}s" if rec_b.duration_sec is not None else "—",
+            ),
+            (
+                "ML Model Used",
+                f"{rec_a.model_name or 'None'} {rec_a.model_version or ''}".strip(),
+                f"{rec_b.model_name or 'None'} {rec_b.model_version or ''}".strip(),
+            ),
+            ("Flows Evaluated", str(rec_a.evaluated_flow_count), str(rec_b.evaluated_flow_count)),
+            (
+                "Suspicious Flows",
+                str(rec_a.suspicious_flow_count),
+                str(rec_b.suspicious_flow_count),
+            ),
+            ("Findings", str(rec_a.findings_count), str(rec_b.findings_count)),
+            ("Evidence Items", str(rec_a.evidence_count), str(rec_b.evidence_count)),
+            ("Recommendations", str(rec_a.recommendations_count), str(rec_b.recommendations_count)),
+            (
+                "Shared Entities",
+                ", ".join(shared_entities) if shared_entities else "None",
+                ", ".join(shared_entities) if shared_entities else "None",
+            ),
+        ]
+        self._cmp_table.setRowCount(len(rows))
+        for idx, (label, val_a, val_b) in enumerate(rows):
+            self._cmp_table.setItem(idx, 0, QTableWidgetItem(label))
+            self._cmp_table.setItem(idx, 1, QTableWidgetItem(val_a))
+            self._cmp_table.setItem(idx, 2, QTableWidgetItem(val_b))
+
+        self._cmp_summary.setPlainText(
+            f"=== {rec_a.investigation_uid} Summary ===\n{rec_a.consolidated_summary}\n\n"
+            f"=== {rec_b.investigation_uid} Summary ===\n{rec_b.consolidated_summary}"
+        )
 
     def _render_recommendations(self) -> None:
         self._recs_table.setRowCount(len(self._current_recommendations))
