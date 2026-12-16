@@ -4,11 +4,11 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
-## UI Milestone: Liquid Glass Desktop Redesign (`feat/liquid-glass-ui-redesign`)
+## UI Milestone: Liquid Glass Desktop Redesign
 
-- **Status:** **COMPLETE ON FEATURE BRANCH** (branched cleanly from `origin/main` `b63a6c70bf34987c8183cc2ccacaaa2efaea7a49`; legacy `feat/ios-inspired-ui-redesign` audited and preserved untouched; `main` untouched)
+- **Status:** **COMPLETE & MERGED TO `main`** (merge commit `2bc4fe9f5eb6c20a847ca5018fce14ea47e0f299`; feature branch `feat/liquid-glass-ui-redesign` preserved at `d2751b2512fe93c09b9c802169351396464d469d`; legacy `feat/ios-inspired-ui-redesign` preserved at `f3627be53f861209ff1eb18bf03236e2670467a2`)
 - **Completion Date:** 2026-12-16
-- **Verification Summary:** `93 passed` (`pytest`), `All checks passed!` (`ruff check .`), `compileall` clean, `pip check` clean, isolated Windows desktop startup smoke (`BOOT_TIME_SEC=1.683`, schema `7.0.0-phase7`, `6/6` agents, `6/6` SHA-256 validated ML models, `10/10` pages captured cleanly at `1440x900` & `1280x720`).
+- **Verification Summary:** `93 passed` (`pytest`), `All checks passed!` (`ruff check .`), `compileall` clean, `pip check` clean, live Windows desktop acceptance audit (`SCHEMA=7.0.0-phase7`, `6/6` agents, `7/7` SHA-256 validated ML models, `10/10` pages, Investigation -> Suspected Incident handoff + PDF/JSON export, `22` full-window screenshots at `1440x900` & `1280x720`).
 
 ### Deliverables Completed
 - Audited `feat/ios-inspired-ui-redesign` (`f3627be`) vs `main` (`b63a6c7`) and selectively ported verified non-UI/ML/Threat-Intel foundations without altering SQLite schema `7.0.0-phase7`.

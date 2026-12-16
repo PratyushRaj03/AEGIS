@@ -17,6 +17,10 @@ Chronological engineering log of implemented features, modifications, and bug fi
    - Upgraded all 10 desktop views (`Command Center`, `Network Monitor`, `Threat Detection`, `Investigation Lab`, `Threat Intelligence`, `AI Agents`, `Incident Reports`, `Model Laboratory`, `System Logs`, `Settings`) to the Liquid Glass design system.
    - Visually inspected native Windows screenshots across `1440x900` and `1280x720`; fixed Qt QSS `:focus-visible` false cyan outlines on unselected `QTabBar` tabs (`-> :focus`), converted 6-card KPI strips to balanced 3x2 grids on `Network Monitor` and `Incident Reports`, and split dense toolbars into two clean rows so buttons never clip on `1280x720` displays.
 
+### Acceptance Audit & Merge (`main` `2bc4fe9f5eb6c20a847ca5018fce14ea47e0f299`)
+- **Visual & Functional Polish (`d2751b2`):** Added top specular highlight rims and pressed states on `GlassButton`/`GlassIconButton`, enabled `TopHeader` subtitle wrapping and `open_incidents` alert sync on `navigate_to()`, fixed `AboutDialog` badge and `ThreatDetectionPage` tab clipping, widened `AIAgentsPage` roster columns, smoothed `GlassNotification` fade, and captured `22` verified screenshots.
+- **Integration Merge (`2bc4fe9`):** Merged `feat/liquid-glass-ui-redesign` (`d2751b2`) into `main` via `--no-ff` while preserving `feat/liquid-glass-ui-redesign` and `feat/ios-inspired-ui-redesign`.
+
 ---
 
 ## 2026-12-15 — Phase 7: Incident Investigation & Reporting (`feat/phase7-incident-reporting`)

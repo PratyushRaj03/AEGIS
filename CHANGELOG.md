@@ -2,7 +2,11 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
-## [0.7.0-liquid-glass] - 2026-12-16 — Liquid Glass UI Audit & Desktop Redesign (`feat/liquid-glass-ui-redesign`)
+## [0.7.0-liquid-glass] - 2026-12-16 — Liquid Glass UI Audit & Desktop Redesign (Merged to `main`)
+
+### Merged & Verified
+- Merged `feat/liquid-glass-ui-redesign` (`d2751b2512fe93c09b9c802169351396464d469d`) into `main` via `--no-ff` merge commit `2bc4fe9f5eb6c20a847ca5018fce14ea47e0f299` with zero conflicts; both `feat/liquid-glass-ui-redesign` (`d2751b2`) and `feat/ios-inspired-ui-redesign` (`f3627be`) preserved intact.
+- Acceptance audit fixes (`d2751b2`): added specular `paintEvent` highlights and pressed states onto `GlassButton`/`GlassIconButton`, enabled `TopHeader` subtitle wrapping and `open_incidents` sync on `navigate_to()`, shortened `AboutDialog` badge and `ThreatDetectionPage` inspector tab labels, widened `AIAgentsPage` roster table headers, and smoothed `GlassNotification` fades.
 
 ### Added
 - **Liquid Glass Design System (`app/ui/themes/dark_theme.py`, `app/ui/components/`):**
