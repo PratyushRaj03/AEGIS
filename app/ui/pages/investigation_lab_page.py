@@ -238,15 +238,12 @@ class InvestigationLabPage(BasePage):
         form_row.addWidget(self._title_edit, 2)
         form_row.addWidget(self._mode_combo, 1)
         form_row.addWidget(self._focus_edit, 2)
-        form_row.addWidget(self._max_steps_spin)
-        form_row.addWidget(self._timeout_spin)
         panel.body_layout.addLayout(form_row)
 
-        ctrl_row = QHBoxLayout()
-        ctrl_row.setSpacing(10)
-
+        ml_row = QHBoxLayout()
+        ml_row.setSpacing(8)
         self._model_combo = QComboBox()
-        self._model_combo.setMinimumWidth(220)
+        self._model_combo.setMinimumWidth(180)
         self._model_combo.addItem("Auto (Active Validated ML Model)", None)
         self._model_status_badge = GlassBadge("ML READY", "info")
 
@@ -254,9 +251,27 @@ class InvestigationLabPage(BasePage):
         self._second_pass_cb = GlassToggle("Adaptive 2nd-Pass IOC Check", checked=True)
         self._use_llm_cb = GlassToggle("Optional Ollama Synthesis")
 
+        ml_row.addWidget(QLabel("ML Model:"))
+        ml_row.addWidget(self._model_combo, 1)
+        ml_row.addWidget(self._model_status_badge)
+        ml_row.addWidget(self._max_steps_spin)
+        ml_row.addWidget(self._timeout_spin)
+        panel.body_layout.addLayout(ml_row)
+
+        toggle_row = QHBoxLayout()
+        toggle_row.setSpacing(12)
+        toggle_row.addWidget(self._force_ml_cb)
+        toggle_row.addWidget(self._second_pass_cb)
+        toggle_row.addWidget(self._use_llm_cb)
+        toggle_row.addStretch(1)
+        panel.body_layout.addLayout(toggle_row)
+
+        ctrl_row = QHBoxLayout()
+        ctrl_row.setSpacing(10)
         self._context_badge = GlassBadge("CONTEXT", "info")
         self._context_lbl = QLabel("")
         self._context_lbl.setObjectName("MutedText")
+        self._context_lbl.setWordWrap(True)
 
         self._cancel_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
         self._cancel_btn.setEnabled(False)
@@ -266,16 +281,6 @@ class InvestigationLabPage(BasePage):
             "Launch Investigation", variant="primary", icon_name="investigation"
         )
         self._launch_btn.clicked.connect(self._on_launch_clicked)
-
-        ml_row = QHBoxLayout()
-        ml_row.setSpacing(10)
-        ml_row.addWidget(QLabel("ML Model:"))
-        ml_row.addWidget(self._model_combo, 2)
-        ml_row.addWidget(self._model_status_badge)
-        ml_row.addWidget(self._force_ml_cb)
-        ml_row.addWidget(self._second_pass_cb)
-        ml_row.addWidget(self._use_llm_cb)
-        panel.body_layout.addLayout(ml_row)
 
         ctrl_row.addWidget(self._context_badge)
         ctrl_row.addWidget(self._context_lbl, 1)
@@ -391,6 +396,7 @@ class InvestigationLabPage(BasePage):
             "Select a completed investigation to open or link an incident."
         )
         self._incident_handoff_lbl.setObjectName("MutedText")
+        self._incident_handoff_lbl.setWordWrap(True)
 
         inc_lay.addWidget(self._inc_sev_combo)
         inc_lay.addWidget(self._create_incident_btn)

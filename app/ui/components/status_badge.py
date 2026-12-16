@@ -33,11 +33,11 @@ class GlassBadge(QLabel):
             f"background-color: {bg};"
             f"border: 1px solid {border};"
             f"color: {fg};"
-            "border-radius: 10px;"
-            "padding: 2px 9px;"
-            "font-size: 10px;"
+            "border-radius: 9px;"
+            "padding: 2px 7px;"
+            "font-size: 9.5px;"
             "font-weight: 700;"
-            "letter-spacing: 0.7px;"
+            "letter-spacing: 0.5px;"
         )
 
 

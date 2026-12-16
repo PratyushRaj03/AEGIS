@@ -149,10 +149,10 @@ class CommandCenterPage(BasePage):
 
         defaults = (
             ("system_health", "System Health", "CHECKING...", "Initializing runtime checks", False),
-            ("network_monitor", "Network Activity", "0 FLOWS", "No captures imported", False),
-            ("threat_detection", "Threat Monitoring", "CLEAR", "0 suspicious predictions", False),
-            ("ai_agents", "AI Agents & Graph", "6 AGENTS", "LangGraph ready", False),
-            ("model_status", "ML Model Runtime", "0 MODELS", "Registry ready", False),
+            ("network_monitor", "Network", "0 FLOWS", "No captures imported", False),
+            ("threat_detection", "Threats", "CLEAR", "0 suspicious predictions", False),
+            ("ai_agents", "Agents & Graph", "6 AGENTS", "LangGraph ready", False),
+            ("model_status", "ML Runtime", "0 MODELS", "Registry ready", False),
         )
         for col, (key, label, value, detail, is_demo) in enumerate(defaults):
             card = GlassCard(
@@ -171,7 +171,7 @@ class CommandCenterPage(BasePage):
 
         # 1. Network Activity Summary
         net_panel = GlassPanel(
-            "Network Activity",
+            "Network",
             badge_text="TELEMETRY",
             badge_variant="info",
         )
@@ -194,7 +194,7 @@ class CommandCenterPage(BasePage):
 
         # 2. Threat Monitoring & ML Model Status
         ml_panel = GlassPanel(
-            "Threat & ML Status",
+            "Threat & ML",
             badge_text="ML",
             badge_variant="active",
         )
@@ -217,7 +217,7 @@ class CommandCenterPage(BasePage):
 
         # 3. AI Agents & LangGraph Posture
         agent_panel = GlassPanel(
-            "AI Agents & Graph",
+            "AI Agents",
             badge_text="6 AGENTS",
             badge_variant="live",
         )

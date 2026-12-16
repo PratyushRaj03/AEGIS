@@ -277,7 +277,7 @@ def build_dark_stylesheet() -> str:
     QLabel#SectionLabel {{
         font-size: 10px;
         font-weight: 700;
-        letter-spacing: 1.2px;
+        letter-spacing: 0.8px;
         color: {c['text_muted']};
     }}
 
@@ -322,7 +322,7 @@ def build_dark_stylesheet() -> str:
         color: {c['text_primary']};
     }}
 
-    QPushButton#NavButton:focus-visible {{
+    QPushButton#NavButton:focus {{
         border: 1.5px solid {c['border_focus']};
         color: {c['text_primary']};
     }}
@@ -369,7 +369,7 @@ def build_dark_stylesheet() -> str:
         border: 1px solid {c['accent_cyan']};
     }}
 
-    QPushButton:focus-visible, QPushButton#GlassButton:focus-visible {{
+    QPushButton:focus, QPushButton#GlassButton:focus {{
         border: 1.5px solid {c['border_focus']};
     }}
 
@@ -540,7 +540,7 @@ def build_dark_stylesheet() -> str:
         color: #FFFFFF;
     }}
 
-    QTabBar::tab:focus-visible {{
+    QTabBar::tab:focus {{
         border: 1.5px solid {c['border_focus']};
     }}
 

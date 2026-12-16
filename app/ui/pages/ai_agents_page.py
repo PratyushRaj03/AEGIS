@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QTableWidgetItem,
     QTabWidget,
@@ -174,6 +175,9 @@ class AIAgentsPage(BasePage):
             "executes deterministically using verified local data without fabricating findings."
         )
         self._banner_label.setObjectName("MutedText")
+        self._banner_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         self._banner_label.setWordWrap(True)
 
         banner_layout.addWidget(self._banner_badge)
@@ -205,7 +209,7 @@ class AIAgentsPage(BasePage):
         self._roster_table = GlassTable(
             len(self._agents), 3, headers=["Agent", "Last Status", "Findings"]
         )
-        self._roster_table.setMinimumWidth(260)
+        self._roster_table.setMinimumWidth(190)
         r_hdr = self._roster_table.horizontalHeader()
         r_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         r_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -239,19 +243,26 @@ class AIAgentsPage(BasePage):
         self._agent_desc_lbl.setWordWrap(True)
         self._agent_sources_lbl = QLabel("")
         self._agent_sources_lbl.setObjectName("MutedText")
+        self._agent_sources_lbl.setWordWrap(True)
         ctrl_panel.body_layout.addWidget(self._agent_title_lbl)
         ctrl_panel.body_layout.addWidget(self._agent_desc_lbl)
         ctrl_panel.body_layout.addWidget(self._agent_sources_lbl)
 
-        # Action Toolbar
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-
+        # Action Toolbar (2 compact rows so narrow laptop viewports never clip buttons)
+        llm_row = QHBoxLayout()
+        llm_row.setSpacing(8)
         self._use_llm_cb = GlassToggle("Optional Ollama Synthesis")
         self._llm_model_combo = QComboBox()
         self._llm_model_combo.setEditable(True)
         self._llm_model_combo.addItem("llama3.2")
-        self._llm_model_combo.setMinimumWidth(140)
+        self._llm_model_combo.setMinimumWidth(120)
+        llm_row.addWidget(self._use_llm_cb)
+        llm_row.addWidget(self._llm_model_combo)
+        llm_row.addStretch(1)
+        ctrl_panel.body_layout.addLayout(llm_row)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
 
         self._run_btn = GlassButton("Run Selected Agent", variant="primary", icon_name="agents")
         self._run_btn.clicked.connect(self._on_run_agent_clicked)
@@ -263,12 +274,10 @@ class AIAgentsPage(BasePage):
         self._reset_params_btn = GlassButton("Reset Params", variant="secondary")
         self._reset_params_btn.clicked.connect(self._on_reset_params_clicked)
 
-        btn_row.addWidget(self._use_llm_cb)
-        btn_row.addWidget(self._llm_model_combo)
-        btn_row.addStretch(1)
         btn_row.addWidget(self._reset_params_btn)
         btn_row.addWidget(self._cancel_btn)
         btn_row.addWidget(self._run_btn)
+        btn_row.addStretch(1)
         ctrl_panel.body_layout.addLayout(btn_row)
 
         # Progress & Parameter JSON

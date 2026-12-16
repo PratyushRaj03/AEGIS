@@ -293,31 +293,16 @@ class ThreatDetectionPage(BasePage):
 
         row1.addWidget(QLabel("Active Model:"))
         self._header_model_combo = QComboBox()
-        self._header_model_combo.setMinimumWidth(160)
+        self._header_model_combo.setMinimumWidth(0)
         self._header_model_combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        self._header_model_combo.setMinimumContentsLength(18)
+        self._header_model_combo.setMinimumContentsLength(10)
         self._header_model_combo.currentIndexChanged.connect(self._on_header_model_changed)
         row1.addWidget(self._header_model_combo, 1)
 
         self._model_status_badge = GlassBadge("CHECKING", "standby")
         row1.addWidget(self._model_status_badge)
-
-        self._verify_btn = GlassButton("Verify Integrity", variant="secondary", icon_name="check")
-        self._verify_btn.clicked.connect(self._verify_selected_model)
-        row1.addWidget(self._verify_btn)
-
-        self._score_btn = GlassButton(
-            "Score Persisted Flows", variant="primary", icon_name="activity"
-        )
-        self._score_btn.clicked.connect(self._run_scoring_worker)
-        row1.addWidget(self._score_btn)
-
-        self._cancel_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
-        self._cancel_btn.setVisible(False)
-        self._cancel_btn.clicked.connect(self._cancel_scoring)
-        row1.addWidget(self._cancel_btn)
         outer.addLayout(row1)
 
         row2 = QHBoxLayout()
@@ -330,9 +315,24 @@ class ThreatDetectionPage(BasePage):
         row2.addWidget(self._status_label, 1)
 
         self._progress_bar = QProgressBar()
-        self._progress_bar.setFixedWidth(180)
+        self._progress_bar.setFixedWidth(160)
         self._progress_bar.setVisible(False)
         row2.addWidget(self._progress_bar)
+
+        self._verify_btn = GlassButton("Verify Integrity", variant="secondary", icon_name="check")
+        self._verify_btn.clicked.connect(self._verify_selected_model)
+        row2.addWidget(self._verify_btn)
+
+        self._score_btn = GlassButton(
+            "Score Persisted Flows", variant="primary", icon_name="activity"
+        )
+        self._score_btn.clicked.connect(self._run_scoring_worker)
+        row2.addWidget(self._score_btn)
+
+        self._cancel_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
+        self._cancel_btn.setVisible(False)
+        self._cancel_btn.clicked.connect(self._cancel_scoring)
+        row2.addWidget(self._cancel_btn)
         outer.addLayout(row2)
 
         self._root_layout.addWidget(strip)
@@ -369,6 +369,7 @@ class ThreatDetectionPage(BasePage):
             y_label="Flows",
             x_label="Class Index",
         )
+        self._dist_plot.setMinimumWidth(0)
         self._dist_plot.setMinimumHeight(185)
         self._dist_plot.setMaximumHeight(210)
         dist_panel.add_widget(self._dist_plot)
@@ -390,6 +391,7 @@ class ThreatDetectionPage(BasePage):
             y_label="Detections",
             x_label="Time Bucket",
         )
+        self._timeline_plot.setMinimumWidth(0)
         self._timeline_plot.setMinimumHeight(185)
         self._timeline_plot.setMaximumHeight(210)
         timeline_panel.add_widget(self._timeline_plot)
@@ -499,6 +501,7 @@ class ThreatDetectionPage(BasePage):
             ],
         )
         self._table.setSortingEnabled(True)
+        self._table.setMinimumWidth(0)
         self._table.setMinimumHeight(300)
         self._table.itemSelectionChanged.connect(self._on_row_selected)
         left_panel.add_widget(self._table)
@@ -530,14 +533,14 @@ class ThreatDetectionPage(BasePage):
         action_bar.addWidget(self._flow_btn)
 
         self._investigate_btn = GlassButton(
-            "Start Investigation", variant="primary", icon_name="investigation"
+            "Investigate", variant="primary", icon_name="investigation"
         )
         self._investigate_btn.setEnabled(False)
         self._investigate_btn.clicked.connect(self._launch_investigation_from_detection)
         action_bar.addWidget(self._investigate_btn)
 
         self._incident_btn = GlassButton(
-            "Create / Link Incident", variant="secondary", icon_name="reports"
+            "Incident", variant="secondary", icon_name="reports"
         )
         self._incident_btn.setEnabled(False)
         self._incident_btn.clicked.connect(self._create_or_link_incident)

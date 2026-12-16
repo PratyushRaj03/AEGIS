@@ -187,11 +187,12 @@ class IncidentReportsPage(BasePage):
             ("evidence_cnt", "Case Evidence", "0", "Centralized SHA-256 records"),
             ("reports_cnt", "Exported Reports", "0", "Completed PDF / JSON artifacts"),
         )
-        for col, (key, label, val, detail) in enumerate(defs):
+        for idx, (key, label, val, detail) in enumerate(defs):
             card = GlassCard(label, val, detail, state="standby", is_demo=False)
             self._metric_cards[key] = card
-            grid.addWidget(card, 0, col)
-            grid.setColumnStretch(col, 1)
+            grid.addWidget(card, idx // 3, idx % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
         self._root_layout.addLayout(grid)
 
     def _build_workspace_splitter(self) -> None:
@@ -491,6 +492,12 @@ class IncidentReportsPage(BasePage):
             "Optional filename stem (no slashes/traversal; saved in data/reports/)..."
         )
         self._force_regen_cb = GlassToggle("Force Regenerate")
+        ctrl_row.addWidget(self._export_name_edit, 1)
+        ctrl_row.addWidget(self._force_regen_cb)
+        layout.addLayout(ctrl_row)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
         self._export_pdf_btn = GlassButton(
             "Export PDF Report", variant="primary", icon_name="export"
         )
@@ -502,13 +509,11 @@ class IncidentReportsPage(BasePage):
         self._cancel_export_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
         self._cancel_export_btn.setEnabled(False)
         self._cancel_export_btn.clicked.connect(self._on_cancel_export_clicked)
-
-        ctrl_row.addWidget(self._export_name_edit, 2)
-        ctrl_row.addWidget(self._force_regen_cb)
-        ctrl_row.addWidget(self._export_pdf_btn)
-        ctrl_row.addWidget(self._export_json_btn)
-        ctrl_row.addWidget(self._cancel_export_btn)
-        layout.addLayout(ctrl_row)
+        btn_row.addWidget(self._export_pdf_btn)
+        btn_row.addWidget(self._export_json_btn)
+        btn_row.addWidget(self._cancel_export_btn)
+        btn_row.addStretch(1)
+        layout.addLayout(btn_row)
 
         prog_row = QHBoxLayout()
         self._export_progress = QProgressBar()

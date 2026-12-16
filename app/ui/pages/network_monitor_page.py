@@ -199,11 +199,12 @@ class NetworkMonitorPage(BasePage):
             ("udp", "UDP Flows", "0", "Connectionless flows", False),
             ("jobs", "Active Jobs", "0", "Background worker queue", False),
         )
-        for col, (key, title, val, detail, is_demo) in enumerate(specs):
+        for idx, (key, title, val, detail, is_demo) in enumerate(specs):
             card = GlassCard(title, val, detail, state="planned", is_demo=is_demo)
             self._metric_cards[key] = card
-            grid.addWidget(card, 0, col)
-            grid.setColumnStretch(col, 1)
+            grid.addWidget(card, idx // 3, idx % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
 
         self._root_layout.addLayout(grid)
 
