@@ -4,6 +4,20 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## UI Milestone: Liquid Glass Desktop Redesign (`feat/liquid-glass-ui-redesign`)
+
+- **Status:** **COMPLETE ON FEATURE BRANCH** (branched cleanly from `origin/main` `b63a6c70bf34987c8183cc2ccacaaa2efaea7a49`; legacy `feat/ios-inspired-ui-redesign` audited and preserved untouched; `main` untouched)
+- **Completion Date:** 2026-12-16
+- **Verification Summary:** `93 passed` (`pytest`), `All checks passed!` (`ruff check .`), `compileall` clean, `pip check` clean, isolated Windows desktop startup smoke (`BOOT_TIME_SEC=1.683`, schema `7.0.0-phase7`, `6/6` agents, `6/6` SHA-256 validated ML models, `10/10` pages captured cleanly at `1440x900` & `1280x720`).
+
+### Deliverables Completed
+- Audited `feat/ios-inspired-ui-redesign` (`f3627be`) vs `main` (`b63a6c7`) and selectively ported verified non-UI/ML/Threat-Intel foundations without altering SQLite schema `7.0.0-phase7`.
+- Built the complete Liquid Glass design system (`GlassPanel`, `GlassButton`, `GlassIconButton`, `GlassSidebar`, `GlassCard`, `GlassInput`, `GlassSearchBar`, `GlassDialog`, `GlassTabBar`, `GlassBadge`, `GlassToggle`, `GlassTable`, `GlassNotification`, `apply_glass_tabs`, `style_plot_widget`, `apply_windows_dark_frame`).
+- Upgraded `MainWindow` (`_LiquidGlassCanvas`, floating chrome, `AnimatedPageStack`), `AboutDialog`, `app/main.py`, and all 10 desktop pages including live `Threat Detection` and `Threat Intelligence` workbenches and a `SettingsPage` reduced-motion `GlassToggle`.
+- Replaced CSS `:focus-visible` pseudo-states with Qt-native `:focus` rules and refactored compact 3x2 / wrapped header rows after visual inspection of native `1440x900` and `1280x720` screenshots.
+
+---
+
 ## Phase 7: Incident Investigation & Reporting
 
 - **Status:** **COMPLETE & MERGED TO `main`** (merge commit `1f51b0a3b6449a8e770572d3bd6b5dc1a4f4f691`; feature branch `feat/phase7-incident-reporting` preserved at `62acfd8702d2effaf3181f0c33753da5013fe490`)

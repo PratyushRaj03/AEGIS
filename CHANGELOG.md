@@ -2,6 +2,18 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.7.0-liquid-glass] - 2026-12-16 — Liquid Glass UI Audit & Desktop Redesign (`feat/liquid-glass-ui-redesign`)
+
+### Added
+- **Liquid Glass Design System (`app/ui/themes/dark_theme.py`, `app/ui/components/`):**
+  - Implemented centralized translucent dark obsidian tokens (`COLORS`, `RADII`, `SPACING`, `SHADOWS`), Windows 11 DWM dark titlebar integration (`apply_windows_dark_frame`), `prefers_reduced_motion(settings)` (`AEGIS_REDUCED_MOTION` & Win32 `SPI_GETCLIENTAREAANIMATION`), `build_dark_palette()`, and Liquid Glass QSS.
+  - Built 13 reusable frosted components: `GlassPanel`, `GlassButton`, `GlassIconButton`, `GlassSidebar`, `GlassCard`, `GlassInput`, `GlassSearchBar`, `GlassDialog`, `GlassTabBar`, `GlassBadge`, `GlassToggle`, `GlassTable`, and `GlassNotification` (preserving backward-compatible component aliases) plus `style_plot_widget()` and `apply_glass_tabs()`.
+- **Liquid Glass Desktop Shell & Full 10-Page Redesign (`app/main.py`, `app/ui/main_window.py`, `app/ui/dialogs/about_dialog.py`, `app/ui/pages/`):**
+  - Added `_LiquidGlassCanvas` ambient radial depth, floating rounded navigation rail & header, and `AnimatedPageStack` transitions honoring reduced-motion preferences.
+  - Upgraded `AboutDialog` to `GlassDialog` with Phase 1–7 capability overview and upgraded all 10 screens (`Command Center`, `Network Monitor`, `Threat Detection`, `Investigation Lab`, `Threat Intelligence`, `AI Agents`, `Incident Reports`, `Model Laboratory`, `System Logs`, `Settings` with reduced-motion toggle) to the unified Liquid Glass component library.
+- **Selectively Ported SOC Operations & ML Foundations (`feat/ios-inspired-ui-redesign` audit):**
+  - Ported verified interactive `ThreatDetectionPage` and `ThreatIntelligencePage` modules, `ThreatIntelService`, expanded CICIDS2017/UNSW-NB15 label taxonomy in `cross_dataset.py` & `datasets/`, `dataset_service` / `ml_service` query & detection exports, `ThreatIntelEnrichmentWorker`, and 12 regression tests (`93` total tests passing).
+
 ## [0.7.0] - 2026-12-15 — Phase 7: Incident Investigation & Reporting (Merged to `main`)
 
 ### Merged & Verified
