@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,19 @@ class DatasetNormalizer:
             {
                 "step": "column_whitespace_cleanup",
                 "detail": f"Stripped whitespace across {len(work.columns)} column headers.",
+            }
+        )
+
+        # 0. Drop 100%-blank all-NaN lines (e.g. trailing blank CSV rows in CICIDS WebAttacks)
+        empty_rows_mask = work.isna().all(axis=1)
+        empty_rows_removed = int(empty_rows_mask.sum())
+        if empty_rows_removed > 0:
+            work = work.loc[~empty_rows_mask].reset_index(drop=True)
+        log.append(
+            {
+                "step": "blank_row_cleanup",
+                "removed": empty_rows_removed,
+                "detail": f"Removed {empty_rows_removed} completely empty (all-NaN) CSV rows.",
             }
         )
 
@@ -291,7 +305,10 @@ class DatasetNormalizer:
     @staticmethod
     def _normalize_label_value(value: Any) -> str:
         text = str(value).strip()
-        if not text or text.lower() in {"nan", "none", "unknown"}:
+        text = text.replace("\u0096", "-").replace("\u2013", "-").replace("\u2014", "-")
+        text = text.replace("\ufffd", "-")
+        text = re.sub(r"\s+", " ", text).strip()
+        if not text or text.lower() in {"nan", "none", "unknown", "<missing>"}:
             return "UNKNOWN"
         if text.lower() in _NORMAL_SYNONYMS:
             return "BENIGN"

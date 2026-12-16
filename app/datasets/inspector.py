@@ -100,7 +100,7 @@ def load_csv_dataframe(
         raise DatasetError(f"Dataset CSV file '{resolved.name}' is empty.")
 
     last_error: Exception | None = None
-    for encoding in ("utf-8", "utf-8-sig", "latin-1"):
+    for encoding in ("utf-8", "utf-8-sig", "cp1252", "latin-1"):
         chunks: list[pd.DataFrame] = []
         rows_read = 0
         try:
@@ -291,8 +291,11 @@ class DatasetInspector:
         normal_count = sum(
             cnt for lbl, cnt in class_dist.items() if lbl.lower() in _NORMAL_LABEL_TOKENS
         )
+        missing_tokens = {"<missing>", "nan", "none", "unknown", ""}
         malicious_count = sum(
-            cnt for lbl, cnt in class_dist.items() if lbl.lower() not in _NORMAL_LABEL_TOKENS
+            cnt
+            for lbl, cnt in class_dist.items()
+            if lbl.lower() not in _NORMAL_LABEL_TOKENS and lbl.lower() not in missing_tokens
         )
 
         total = len(df)

@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from threading import Event
 from typing import Any
 from uuid import uuid4
 
-from app.config.logging_config import get_logger
+import pandas as pd
+
+from app.config.logging_config import get_logger, redact_sensitive_text
 from app.core.exceptions import MLError, ModelCompatibilityError, WorkerCancelledError
 from app.core.paths import AppPaths, ensure_within_directory
 from app.database.database import DatabaseManager
 from app.datasets.inspector import load_csv_dataframe
+from app.datasets.normalizer import DatasetNormalizer
 from app.ml.cross_dataset import evaluate_model_cross_dataset
 from app.ml.feature_pipeline import extract_features_from_network_flows, prepare_dataset_frame
 from app.ml.generalization import run_generalization_benchmark_suite
@@ -343,6 +347,8 @@ class MLService:
                 "model_id": model.id,
                 "model_name": bundle.model_name,
                 "model_version": bundle.model_version,
+                "algorithm": model.algorithm,
+                "sha256": model.artifact_sha256,
                 "schema_version": bundle.schema_version,
                 "validation_status": "validated",
             }
@@ -801,3 +807,107 @@ class MLService:
         if progress_callback:
             progress_callback(100, f"Generalization investigation complete: {title}")
         return {"report_id": rec.id, "title": title, **report}
+
+    def query_detections(
+        self,
+        *,
+        search_text: str = "",
+        predicted_class: str = "ALL",
+        model_id: int | None = None,
+        protocol: str = "ALL",
+        date_from: datetime | None = None,
+        date_to: datetime | None = None,
+        suspicious_only: bool = False,
+        limit: int = 250,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Search and filter persisted FlowPrediction + NetworkFlow detections."""
+        return self._database.query_flow_predictions(
+            search_text=search_text,
+            predicted_class=predicted_class,
+            model_id=model_id,
+            protocol=protocol,
+            date_from=date_from,
+            date_to=date_to,
+            suspicious_only=suspicious_only,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_detection_detail_bundle(self, prediction_id: int) -> dict[str, Any] | None:
+        """Return full flow, feature, model explanation, and case provenance for a detection."""
+        return self._database.get_detection_detail_bundle(prediction_id)
+
+    def export_detections(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        output_path: Path | str,
+        fmt: str = "csv",
+    ) -> Path:
+        """Export filtered detection records cleanly with formula neutralization & redaction."""
+        target_fmt = fmt.strip().lower()
+        if target_fmt not in {"csv", "json"}:
+            raise MLError(f"Unsupported detection export format '{fmt}'. Expected csv or json.")
+        dest = Path(output_path).expanduser().resolve()
+        if dest.suffix.lower() != f".{target_fmt}":
+            dest = dest.with_suffix(f".{target_fmt}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+
+        sanitized_rows = [
+            {
+                str(k): redact_sensitive_text(v) if isinstance(v, str) else v
+                for k, v in row.items()
+            }
+            for row in rows
+        ]
+        if target_fmt == "json":
+            payload = {
+                "schema": "aegis.detections.export.v1",
+                "record_count": len(sanitized_rows),
+                "detections": sanitized_rows,
+            }
+            dest.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+            return dest
+
+        df = pd.DataFrame(sanitized_rows)
+        if df.empty:
+            df = pd.DataFrame(
+                columns=[
+                    "flow_id",
+                    "src_ip",
+                    "dst_ip",
+                    "src_port",
+                    "dst_port",
+                    "protocol",
+                    "predicted_class",
+                    "confidence_or_probability",
+                    "anomaly_score",
+                    "model_name",
+                    "model_version",
+                    "model_type",
+                    "predicted_at",
+                ]
+            )
+        numeric_cols = {
+            col
+            for col in (
+                "prediction_id",
+                "flow_id",
+                "capture_id",
+                "src_port",
+                "dst_port",
+                "duration_sec",
+                "total_packets",
+                "total_bytes",
+                "model_id",
+                "experiment_id",
+                "anomaly_score",
+                "confidence_or_probability",
+                "decision_threshold",
+            )
+            if col in df.columns
+        }
+        safe_df = DatasetNormalizer._neutralize_csv_formulas(df, numeric_cols=numeric_cols)
+        safe_df.to_csv(dest, index=False)
+        return dest

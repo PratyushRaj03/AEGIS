@@ -459,3 +459,17 @@ def test_large_log_streaming_tail_memory_and_duplicate_agent_guard(
             isolated_context.agent_service.run_agent(AgentInput(agent_id="log_analysis"))
     finally:
         isolated_context.agent_service._active_agents.discard("log_analysis")
+
+
+def test_agents_package_imports_without_circular_service_dependency() -> None:
+    """Importing app.agents before app.services in a fresh process must not raise ImportError."""
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, "-c", "import app.agents.schemas; import app.services.agent_service"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr

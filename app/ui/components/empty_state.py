@@ -1,22 +1,22 @@
-"""Restrained empty-state widget for inactive Phase 2+ modules and queues."""
+"""Frosted Liquid Glass empty-state box communicating real zero-data states honestly."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout
 
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.status_badge import GlassBadge
 
 
 class EmptyStateWidget(QFrame):
-    """Explicitly communicates inactive/empty states without fabricating security data."""
+    """Communicates empty, awaiting-input, or unconfigured states cleanly without fake metrics."""
 
     def __init__(
         self,
         title: str,
         description: str,
         *,
-        badge_text: str = "NO DATA · PHASE 1",
+        badge_text: str = "NO DATA",
         badge_variant: str = "planned",
         parent=None,
     ) -> None:
@@ -25,11 +25,11 @@ class EmptyStateWidget(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.MinimumExpanding)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 20, 18, 20)
+        layout.setContentsMargins(20, 22, 20, 22)
         layout.setSpacing(8)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        badge = StatusBadge(badge_text, badge_variant)
+        badge = GlassBadge(badge_text, badge_variant)
         layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignCenter)
 
         title_lbl = QLabel(title)
@@ -41,5 +41,5 @@ class EmptyStateWidget(QFrame):
         desc_lbl.setObjectName("MutedText")
         desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         desc_lbl.setWordWrap(True)
-        desc_lbl.setMinimumHeight(68)
+        desc_lbl.setMinimumHeight(48)
         layout.addWidget(desc_lbl)

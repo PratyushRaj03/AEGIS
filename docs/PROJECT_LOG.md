@@ -4,6 +4,21 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-16 — Liquid Glass Desktop UI Audit & Redesign (`feat/liquid-glass-ui-redesign`)
+
+### Features & Improvements Implemented
+1. **UI Branch Audit & Selective Backend Porting (`a4fd0df`):**
+   - Audited all 8 commits and 52 changed files between `main` (`b63a6c7`) and `feat/ios-inspired-ui-redesign` (`f3627be`), confirming schema `7.0.0-phase7` compatibility and zero deleted modules.
+   - Selectively ported verified ML label taxonomy (`cross_dataset.py`, `datasets/inspector.py`, `datasets/normalizer.py`), `ThreatIntelService`, `MLService` query/export helpers, `ThreatDetectionAgent` / `ThreatIntelligenceAgent` refinements, `ThreatIntelEnrichmentWorker`, `app/config/settings.py` (`reduced_motion`), and backend/SOC tests.
+2. **Liquid Glass Design System & Workstation Shell (`609d03d`, `871c3be`):**
+   - Built translucent Liquid Glass QSS tokens, native `QPainter` specular gradients, Windows 11 DWM dark titlebar attribute support (`apply_windows_dark_frame`), `prefers_reduced_motion`, and all 13 `Glass*` UI components.
+   - Added `_LiquidGlassCanvas`, floating padded chrome, `AnimatedPageStack` fade transitions, `GlassNotification` toast wiring, and `GlassDialog`-based `AboutDialog`.
+3. **Full 10-Page Redesign, Visual Audit & Verification (`a292470`, `46cfec0`):**
+   - Upgraded all 10 desktop views (`Command Center`, `Network Monitor`, `Threat Detection`, `Investigation Lab`, `Threat Intelligence`, `AI Agents`, `Incident Reports`, `Model Laboratory`, `System Logs`, `Settings`) to the Liquid Glass design system.
+   - Visually inspected native Windows screenshots across `1440x900` and `1280x720`; fixed Qt QSS `:focus-visible` false cyan outlines on unselected `QTabBar` tabs (`-> :focus`), converted 6-card KPI strips to balanced 3x2 grids on `Network Monitor` and `Incident Reports`, and split dense toolbars into two clean rows so buttons never clip on `1280x720` displays.
+
+---
+
 ## 2026-12-15 — Phase 7: Incident Investigation & Reporting (`feat/phase7-incident-reporting`)
 
 ### Features Implemented

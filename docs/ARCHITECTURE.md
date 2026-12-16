@@ -133,3 +133,11 @@ AEGIS is a layered, local-first native desktop cybersecurity workstation designe
 ### Lifecycle, Provenance & Reporting Layers
 - **Incident & Evidence Layer (`app/incidents/`, `app/services/incident_service.py`, `app/database/models/incident.py`):** `IncidentRecord` tracks `Critical..Informational` severity, `New -> Investigating -> Contained -> Resolved -> Closed` lifecycle, `Suspected` vs `Confirmed` verification state, linked investigation IDs, immutable `IncidentHistoryRecord` entries, `IncidentNoteRecord` notes/conclusions, and `IncidentEvidenceRecord` items with canonical SHA-256 checksums and `is_analyst_generated` origin flags.
 - **Reporting Engine (`app/reports/`, `app/services/report_service.py`, `app/workers/incident_workers.py`):** `build_incident_report_payload()` assembles 17 structured sections cleanly separating ML hypotheses from verified facts and analyst conclusions; `render_pdf_report()` builds paginated ReportLab PDFs with `_NumberedCanvas` page numbers and wrapped tables; `render_json_report()` writes canonical UTF-8 JSON; `ReportService` enforces `data/reports/` containment, secret redaction, content-digest deduplication, and SHA-256 verification off the Qt thread via `ReportExportWorker`. See `ADR-022` and `ADR-023`.
+
+---
+
+## 9. Liquid Glass Desktop Design System (`app/ui/`)
+
+- **Visual Theme & Performance (`app/ui/themes/dark_theme.py`, `app/ui/components/glass.py`):** Uses deep obsidian charcoal (`#090C10`), ambient radial washes (`_LiquidGlassCanvas`), translucent RGBA QSS surfaces, and lightweight native `QPainter` specular edge highlights rather than heavy `QGraphicsBlurEffect` stacks so scrolling tables and live PyQtGraph charts remain fluid on Windows 11.
+- **Accessibility & Motion (`prefers_reduced_motion`):** Honors `AppSettings.reduced_motion` (`AEGIS_REDUCED_MOTION`), offscreen Qt test environments, Win32 `SPI_GETCLIENTAREAANIMATION`, and the live `SettingsPage` `GlassToggle` to bypass `AnimatedPageStack` and `GlassToggle` animations on demand.
+- **13 Reusable Controls (`app/ui/components/`):** `GlassPanel`, `GlassButton`, `GlassIconButton`, `GlassSidebar`, `GlassCard`, `GlassInput`, `GlassSearchBar`, `GlassDialog`, `GlassTabBar`, `GlassBadge`, `GlassToggle`, `GlassTable`, and `GlassNotification`.

@@ -7,21 +7,17 @@ from typing import Any
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QCheckBox,
     QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QPlainTextEdit,
     QProgressBar,
-    QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
-    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -33,12 +29,17 @@ from app.config.logging_config import get_logger
 from app.services.agent_service import AgentService
 from app.services.system_status import SystemStatusSnapshot
 from app.ui.components.empty_state import EmptyStateWidget
-from app.ui.components.metric_card import MetricCard
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.glass import (
+    GlassButton,
+    GlassSearchBar,
+    GlassTable,
+    GlassToggle,
+    apply_glass_tabs,
+)
+from app.ui.components.metric_card import GlassCard
+from app.ui.components.section_panel import GlassPanel
+from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
-from app.ui.resources.icons import render_svg_icon
-from app.ui.themes.dark_theme import COLORS
 from app.workers.agent_workers import AgentExecutionWorker
 from app.workers.ingestion_workers import WorkerCoordinator
 
@@ -72,7 +73,7 @@ class AIAgentsPage(BasePage):
         self._agents_by_id: dict[str, AgentMetadata] = {m.agent_id: m for m in self._agents}
         self._selected_agent_id: str = self._agents[0].agent_id if self._agents else ""
         self._active_worker: AgentExecutionWorker | None = None
-        self._metric_cards: dict[str, MetricCard] = {}
+        self._metric_cards: dict[str, GlassCard] = {}
         self._current_findings: list[dict[str, Any]] = []
         self._current_evidence: list[dict[str, Any]] = []
         self._runs_cache: list[Any] = []
@@ -108,27 +109,23 @@ class AIAgentsPage(BasePage):
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(12)
 
-        badge = StatusBadge("PHASE 4 · INDIVIDUAL AGENTS", "live")
+        badge = GlassBadge("PHASE 4 · INDIVIDUAL AGENTS", "live")
         layout.addWidget(badge)
 
         note = QLabel(
             "6 independent defensive agents operate over local SQLite telemetry, ML models, "
             "rotating logs, and offline Threat Intelligence feeds. Zero automated blocking or "
-            "multi-agent LangGraph orchestration runs in Phase 4."
+            "unapproved actions run automatically."
         )
         note.setObjectName("MutedText")
         note.setWordWrap(True)
         layout.addWidget(note, 1)
 
-        self._check_llm_btn = QPushButton("Check Ollama")
-        self._check_llm_btn.setObjectName("SecondaryButton")
-        self._check_llm_btn.setIcon(render_svg_icon("agents", COLORS["accent_blue"], size=14))
+        self._check_llm_btn = GlassButton("Check Ollama", variant="secondary", icon_name="agents")
         self._check_llm_btn.clicked.connect(self._on_check_ollama_clicked)
         layout.addWidget(self._check_llm_btn)
 
-        refresh_btn = QPushButton("Refresh")
-        refresh_btn.setObjectName("SecondaryButton")
-        refresh_btn.setIcon(render_svg_icon("logs", COLORS["text_primary"], size=14))
+        refresh_btn = GlassButton("Refresh", variant="secondary", icon_name="refresh")
         refresh_btn.clicked.connect(lambda: self._reload_runs())
         layout.addWidget(refresh_btn)
 
@@ -157,7 +154,7 @@ class AIAgentsPage(BasePage):
             ("latest_evidence", "Traceable Evidence", "0", "Auditable source references", False),
         )
         for col, (key, label, value, detail, is_demo) in enumerate(defs):
-            card = MetricCard(
+            card = GlassCard(
                 label, value, detail, state="active" if col == 0 else "standby", is_demo=is_demo
             )
             self._metric_cards[key] = card
@@ -172,12 +169,15 @@ class AIAgentsPage(BasePage):
         banner_layout.setContentsMargins(12, 8, 12, 8)
         banner_layout.setSpacing(10)
 
-        self._banner_badge = StatusBadge("DETERMINISTIC FALLBACK", "info")
+        self._banner_badge = GlassBadge("DETERMINISTIC FALLBACK", "info")
         self._banner_label = QLabel(
             "Local LLM synthesis is optional. When Ollama is disabled or offline, every agent "
             "executes deterministically using verified local data without fabricating findings."
         )
         self._banner_label.setObjectName("MutedText")
+        self._banner_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
         self._banner_label.setWordWrap(True)
 
         banner_layout.addWidget(self._banner_badge)
@@ -186,6 +186,7 @@ class AIAgentsPage(BasePage):
 
     def _build_tabs(self) -> None:
         self._tabs = QTabWidget()
+        apply_glass_tabs(self._tabs)
         self._tabs.addTab(self._build_workbench_tab(), "Agent Workbench")
         self._tabs.addTab(self._build_history_tab(), "Execution History")
         self._root_layout.addWidget(self._tabs, 1)
@@ -200,18 +201,15 @@ class AIAgentsPage(BasePage):
         layout.addWidget(splitter, 1)
 
         # Left Pane: Agent Roster
-        roster_panel = SectionPanel(
+        roster_panel = GlassPanel(
             "Security Agents Roster",
             badge_text=f"{len(self._agents)} MODULAR",
             badge_variant="info",
         )
-        self._roster_table = QTableWidget(len(self._agents), 3)
-        self._roster_table.setHorizontalHeaderLabels(["Agent", "Last Status", "Findings"])
-        self._roster_table.verticalHeader().setVisible(False)
-        self._roster_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._roster_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self._roster_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self._roster_table.setMinimumWidth(260)
+        self._roster_table = GlassTable(
+            len(self._agents), 3, headers=["Agent", "Status", "Hits"]
+        )
+        self._roster_table.setMinimumWidth(250)
         r_hdr = self._roster_table.horizontalHeader()
         r_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         r_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -233,9 +231,9 @@ class AIAgentsPage(BasePage):
         detail_layout.setSpacing(10)
 
         # Detail + Controls Card
-        ctrl_panel = SectionPanel(
+        ctrl_panel = GlassPanel(
             "Agent Configuration & Execution",
-            badge_text="ADVISORY / READ-ONLY",
+            badge_text="ADVISORY · READ-ONLY",
             badge_variant="live",
         )
         self._agent_title_lbl = QLabel("Select an agent")
@@ -245,39 +243,41 @@ class AIAgentsPage(BasePage):
         self._agent_desc_lbl.setWordWrap(True)
         self._agent_sources_lbl = QLabel("")
         self._agent_sources_lbl.setObjectName("MutedText")
+        self._agent_sources_lbl.setWordWrap(True)
         ctrl_panel.body_layout.addWidget(self._agent_title_lbl)
         ctrl_panel.body_layout.addWidget(self._agent_desc_lbl)
         ctrl_panel.body_layout.addWidget(self._agent_sources_lbl)
 
-        # Action Toolbar
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-
-        self._use_llm_cb = QCheckBox("Optional Ollama Synthesis")
+        # Action Toolbar (2 compact rows so narrow laptop viewports never clip buttons)
+        llm_row = QHBoxLayout()
+        llm_row.setSpacing(8)
+        self._use_llm_cb = GlassToggle("Optional Ollama Synthesis")
         self._llm_model_combo = QComboBox()
         self._llm_model_combo.setEditable(True)
         self._llm_model_combo.addItem("llama3.2")
-        self._llm_model_combo.setMinimumWidth(140)
+        self._llm_model_combo.setMinimumWidth(120)
+        llm_row.addWidget(self._use_llm_cb)
+        llm_row.addWidget(self._llm_model_combo)
+        llm_row.addStretch(1)
+        ctrl_panel.body_layout.addLayout(llm_row)
 
-        self._run_btn = QPushButton("Run Selected Agent")
-        self._run_btn.setIcon(render_svg_icon("agents", COLORS["bg_window"], size=14))
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+
+        self._run_btn = GlassButton("Run Selected Agent", variant="primary", icon_name="agents")
         self._run_btn.clicked.connect(self._on_run_agent_clicked)
 
-        self._cancel_btn = QPushButton("Cancel")
-        self._cancel_btn.setObjectName("SecondaryButton")
+        self._cancel_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
 
-        self._reset_params_btn = QPushButton("Reset Params")
-        self._reset_params_btn.setObjectName("SecondaryButton")
+        self._reset_params_btn = GlassButton("Reset Params", variant="secondary")
         self._reset_params_btn.clicked.connect(self._on_reset_params_clicked)
 
-        btn_row.addWidget(self._use_llm_cb)
-        btn_row.addWidget(self._llm_model_combo)
-        btn_row.addStretch(1)
         btn_row.addWidget(self._reset_params_btn)
         btn_row.addWidget(self._cancel_btn)
         btn_row.addWidget(self._run_btn)
+        btn_row.addStretch(1)
         ctrl_panel.body_layout.addLayout(btn_row)
 
         # Progress & Parameter JSON
@@ -303,14 +303,15 @@ class AIAgentsPage(BasePage):
 
         # Output Sub-Tabs
         self._output_tabs = QTabWidget()
-        self._output_tabs.addTab(self._build_summary_output_tab(), "Summary & Reasoning")
+        apply_glass_tabs(self._output_tabs)
+        self._output_tabs.addTab(self._build_summary_output_tab(), "Summary · Reasoning")
         self._output_tabs.addTab(self._build_findings_output_tab(), "Findings")
         self._output_tabs.addTab(self._build_evidence_output_tab(), "Traceable Evidence")
-        self._output_tabs.addTab(self._build_raw_io_tab(), "Input & Metrics JSON")
+        self._output_tabs.addTab(self._build_raw_io_tab(), "Input · Metrics JSON")
         detail_layout.addWidget(self._output_tabs, 1)
 
         splitter.addWidget(detail_container)
-        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 5)
         return tab
 
@@ -353,21 +354,14 @@ class AIAgentsPage(BasePage):
         layout.setSpacing(8)
 
         filter_row = QHBoxLayout()
-        self._finding_search = QLineEdit()
-        self._finding_search.setPlaceholderText(
-            "Filter findings by title, severity, or category..."
-        )
+        self._finding_search = GlassSearchBar("Filter findings by title, severity, or category...")
         self._finding_search.textChanged.connect(self._render_findings_table)
         filter_row.addWidget(self._finding_search)
         layout.addLayout(filter_row)
 
-        self._findings_table = QTableWidget(0, 5)
-        self._findings_table.setHorizontalHeaderLabels(
-            ["Severity", "Confidence", "Category", "Title", "Evidence Refs"]
+        self._findings_table = GlassTable(
+            0, 5, headers=["Severity", "Confidence", "Category", "Title", "Evidence Refs"]
         )
-        self._findings_table.verticalHeader().setVisible(False)
-        self._findings_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._findings_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._findings_table.setMinimumHeight(140)
         f_hdr = self._findings_table.horizontalHeader()
         f_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -391,20 +385,13 @@ class AIAgentsPage(BasePage):
         layout.setContentsMargins(6, 8, 6, 6)
         layout.setSpacing(8)
 
-        self._evidence_search = QLineEdit()
-        self._evidence_search.setPlaceholderText(
-            "Search evidence by ID, source type, or summary..."
-        )
+        self._evidence_search = GlassSearchBar("Search evidence by ID, source type, or summary...")
         self._evidence_search.textChanged.connect(self._render_evidence_table)
         layout.addWidget(self._evidence_search)
 
-        self._evidence_table = QTableWidget(0, 5)
-        self._evidence_table.setHorizontalHeaderLabels(
-            ["Evidence ID", "Source Type", "Source ID", "Timestamp", "Summary"]
+        self._evidence_table = GlassTable(
+            0, 5, headers=["Evidence ID", "Source Type", "Source ID", "Timestamp", "Summary"]
         )
-        self._evidence_table.verticalHeader().setVisible(False)
-        self._evidence_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._evidence_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._evidence_table.setMinimumHeight(140)
         e_hdr = self._evidence_table.horizontalHeader()
         e_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -454,14 +441,20 @@ class AIAgentsPage(BasePage):
         filter_row.addStretch(1)
         layout.addLayout(filter_row)
 
-        self._history_table = QTableWidget(0, 8)
-        self._history_table.setHorizontalHeaderLabels(
-            ["Run #", "Started UTC", "Agent", "Status", "Mode", "Findings", "Evidence", "Duration"]
+        self._history_table = GlassTable(
+            0,
+            8,
+            headers=[
+                "Run #",
+                "Started UTC",
+                "Agent",
+                "Status",
+                "Mode",
+                "Findings",
+                "Evidence",
+                "Duration",
+            ],
         )
-        self._history_table.verticalHeader().setVisible(False)
-        self._history_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._history_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self._history_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         h_hdr = self._history_table.horizontalHeader()
         for col in (0, 1, 3, 4, 5, 6, 7):
             h_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -539,6 +532,17 @@ class AIAgentsPage(BasePage):
             self._display_run_record(matching[0])
         else:
             self._clear_output_views()
+
+    def select_and_prefill_agent(
+        self, agent_id: str, parameters: dict[str, Any] | None = None
+    ) -> None:
+        """Select an agent and optionally populate custom JSON parameters cleanly."""
+        self._select_agent(agent_id)
+        if parameters is not None:
+            meta = self._agents_by_id.get(agent_id)
+            merged = dict(meta.default_parameters if meta else {})
+            merged.update(parameters)
+            self._params_editor.setPlainText(json.dumps(merged, indent=2))
 
     def _on_reset_params_clicked(self) -> None:
         meta = self._agents_by_id.get(self._selected_agent_id)

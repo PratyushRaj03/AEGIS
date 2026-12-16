@@ -189,8 +189,8 @@ def _validate_binary_model_for_cross_eval(
     bundle: LoadedModelBundle,
     *,
     label_map: dict[str, str],
-) -> tuple[int, dict[str, str]]:
-    """Validate schema, supervised binary mode, and class compatibility."""
+) -> tuple[list[int], dict[str, str]]:
+    """Validate schema, supervised mode, and binary BENIGN-vs-ATTACK projectability."""
     validate_schema_compatibility(bundle.feature_columns, bundle.schema_version)
     if bundle.schema_version != FLOW_SCHEMA_VERSION:
         raise ModelCompatibilityError(
@@ -202,9 +202,9 @@ def _validate_binary_model_for_cross_eval(
             f"Cross-dataset binary evaluation requires a supervised classifier, "
             f"not '{bundle.model_type}'."
         )
-    if len(bundle.target_classes) != 2:
+    if len(bundle.target_classes) < 2:
         raise ModelCompatibilityError(
-            f"Cross-dataset binary evaluation requires exactly 2 target classes; "
+            f"Cross-dataset binary evaluation requires at least 2 target classes; "
             f"model '{bundle.model_name}' defines {bundle.target_classes}."
         )
 
@@ -220,8 +220,12 @@ def _validate_binary_model_for_cross_eval(
             f"{{'BENIGN', 'ATTACK'}} under mapping {mapped_classes}."
         )
 
-    pos_idx = 0 if mapped_classes[bundle.target_classes[0]] == "ATTACK" else 1
-    return pos_idx, mapped_classes
+    attack_indices = [
+        idx
+        for idx, cls_name in enumerate(bundle.target_classes)
+        if mapped_classes[cls_name] == "ATTACK"
+    ]
+    return attack_indices, mapped_classes
 
 
 def _compute_performance_delta(
@@ -276,7 +280,7 @@ def evaluate_model_cross_dataset(
             15, f"Validating compatibility ({bundle.model_name} {bundle.model_version})..."
         )
 
-    pos_idx, model_class_mapping = _validate_binary_model_for_cross_eval(
+    attack_indices, model_class_mapping = _validate_binary_model_for_cross_eval(
         bundle, label_map=effective_map
     )
 
@@ -333,12 +337,13 @@ def evaluate_model_cross_dataset(
     y_true_bin = np.array([0 if str(lbl) == "BENIGN" else 1 for lbl in y_ext], dtype=int)
     if hasattr(bundle.estimator, "predict_proba"):
         raw_proba = bundle.estimator.predict_proba(x_ext_t)
-        pos_proba = raw_proba[:, pos_idx]
+        pos_proba = np.clip(np.sum(raw_proba[:, attack_indices], axis=1), 0.0, 1.0)
         y_proba_bin = np.column_stack([1.0 - pos_proba, pos_proba])
         y_pred_bin = (pos_proba >= applied_threshold).astype(int)
     else:
         raw_pred = bundle.estimator.predict(x_ext_t)
-        y_pred_bin = np.array([1 if int(p) == pos_idx else 0 for p in raw_pred], dtype=int)
+        attack_set = set(attack_indices)
+        y_pred_bin = np.array([1 if int(p) in attack_set else 0 for p in raw_pred], dtype=int)
         y_proba_bin = None
 
     _check_cancel(cancel_event)
@@ -413,16 +418,22 @@ def evaluate_model_cross_dataset(
         ],
     }
 
+    orig_dist = schema_report.get("preprocessing_audit", {}).get(
+        "original_class_distribution", {}
+    )
+    orig_classes = sorted(orig_dist.keys())
+    src_classes = sorted(c for c in model_class_mapping if c != "BENIGN")
+    ext_classes = sorted(c for c in orig_classes if c != "BENIGN")
     limitations = [
         (
-            "Binary ATTACK transfer test only: collapsing Bot and DDoS to 'ATTACK' tests "
-            "whether BENIGN-vs-ATTACK boundaries transfer across captures, not whether a "
-            "Bot-trained classifier recognizes specific DDoS signatures (or vice versa)."
+            f"Binary ATTACK transfer test only: mapping source attack classes ({src_classes}) and "
+            f"unseen capture classes ({ext_classes or ['ATTACK']}) to 'ATTACK' tests whether "
+            "BENIGN-vs-ATTACK decision boundaries transfer, not specific attack-family recognition."
         ),
         (
-            "Capture-specific baseline & class ratio shift: CICIDS2017 Morning (~1.03% Bot) "
-            "and Afternoon DDoS (~56.71% DDoS) differ sharply in attack prevalence, flow rates, "
-            "and packet-size signatures, which can degrade cross-capture recall/precision."
+            "Capture-specific baseline & class ratio shift: separate benchmark captures differ "
+            "sharply in attack prevalence, flow rates, protocol mix, and packet-size signatures, "
+            "which can degrade cross-capture recall or false positive rates."
         ),
         (
             "Preserved validation threshold: keeping the source validation threshold "
@@ -430,8 +441,8 @@ def evaluate_model_cross_dataset(
             "that operating point suboptimal on the unseen capture."
         ),
         (
-            "Not a claim of universal real-world detection performance: evaluation covers two "
-            "benchmark captures from the same testbed under controlled offline conditions."
+            "Not a claim of universal real-world detection performance: evaluation covers offline "
+            "benchmark captures under controlled conditions."
         ),
     ]
     if unavailable_features:

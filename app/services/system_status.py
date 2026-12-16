@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import platform
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from app.config.logging_config import get_logger
 from app.config.settings import AppSettings
@@ -57,6 +59,29 @@ class ModuleDescriptor:
 
 
 @dataclass(frozen=True, slots=True)
+class InvestigationSummaryItem:
+    """Compact summary row representing a persisted LangGraph investigation."""
+
+    investigation_uid: str
+    title: str
+    status: str
+    steps_executed: int
+    created_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class IncidentSummaryItem:
+    """Compact summary row representing a persisted security incident."""
+
+    incident_uid: str
+    title: str
+    severity: str
+    confirmation_state: str
+    status: str
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class SystemStatusSnapshot:
     """Immutable snapshot consumed by UI views to render workstation status."""
 
@@ -74,6 +99,16 @@ class SystemStatusSnapshot:
     subsystems: tuple[SubsystemIndicator, ...]
     recent_activity: tuple[ActivityEntry, ...]
     metadata_map: dict[str, str]
+    network_summary: dict[str, int] = field(default_factory=dict)
+    threat_summary: dict[str, int | str] = field(default_factory=dict)
+    ml_summary: dict[str, int | str] = field(default_factory=dict)
+    agent_summary: dict[str, int | str] = field(default_factory=dict)
+    recent_investigations: tuple[InvestigationSummaryItem, ...] = ()
+    recent_incidents: tuple[IncidentSummaryItem, ...] = ()
+    incident_severity_distribution: dict[str, int] = field(default_factory=dict)
+    recent_detections: tuple[dict[str, Any], ...] = ()
+    recent_jobs: tuple[dict[str, Any], ...] = ()
+    local_ioc_count: int = 0
 
 
 MODULES: tuple[ModuleDescriptor, ...] = (
@@ -120,20 +155,21 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="threat_detection",
         title="Threat Detection",
         nav_label="Threat Detection",
-        subtitle="Real-time alert queue and signature matching workspace",
-        planned_phase="Phase 5 (Planned)",
-        implemented=False,
-        status_badge="PLANNED",
+        subtitle="ML flow predictions, score separation, feature drivers & triage handoff",
+        planned_phase="UI Milestone 2 (Active)",
+        implemented=True,
+        status_badge="ACTIVE",
         description=(
-            "Unified real-time alert triage console scheduled to integrate streaming telemetry, "
-            "ML model scoring, and orchestrated investigation handoff."
+            "Unified Threat Detection console inspecting validated ML FlowPrediction & "
+            "NetworkFlow records, strictly separating supervised probabilities from "
+            "IsolationForest anomaly scores, feature drivers, and incident escalation."
         ),
         planned_capabilities=(
-            "Real-time anomaly scoring with calibrated confidence thresholds",
-            "MITRE ATT&CK technique tagging and severity scoring",
-            "Alert deduplication and triage handoff to Investigation Lab",
+            "Searchable, filterable detection explorer with SHA-256 model integrity gate",
+            "Feature-driver breakdown comparing model importances with canonical flow metrics",
+            "One-click handoff to LangGraph Investigation Lab or Suspected Incident cases",
         ),
-        future_stack=("PyTorch", "Scikit-learn", "NumPy"),
+        future_stack=("Scikit-learn", "PyQtGraph", "SQLite"),
     ),
     ModuleDescriptor(
         key="investigation_lab",
@@ -159,20 +195,21 @@ MODULES: tuple[ModuleDescriptor, ...] = (
         key="threat_intelligence",
         title="Threat Intelligence",
         nav_label="Threat Intelligence",
-        subtitle="IOC repository viewer and external STIX/TAXII feed synchronization",
-        planned_phase="Phase 5 (Planned)",
-        implemented=False,
-        status_badge="PLANNED",
+        subtitle="Offline JSON IOC catalog management & privacy-preserving enrichment",
+        planned_phase="UI Milestone 2 (Active)",
+        implemented=True,
+        status_badge="ACTIVE",
         description=(
-            "Dedicated IOC feed manager scheduled to expand the Threat Intelligence Agent's "
-            "offline JSON store with STIX/TAXII synchronization and reputation caching."
+            "Offline-first Threat Intelligence workbench managing curated local JSON IOCs "
+            "(IPv4, IPv6, CIDR, Domain, URL, Hash) and optional keyless external enrichment "
+            "with RFC1918 private-IP egress protection."
         ),
         planned_capabilities=(
-            "Local IOC cache and STIX/TAXII feed ingestion",
-            "Automated reputation and WHOIS/ASN enrichment",
-            "Cross-investigation indicator matching",
+            "Full CRUD local IOC catalog management with validated JSON/CSV import",
+            "Privacy-preserving IOC enrichment via ThreatIntelligenceAgent",
+            "Direct indicator handoff to AI Agents, Investigation Lab, and Incident Reports",
         ),
-        future_stack=("FastAPI", "SQLite", "Pydantic"),
+        future_stack=("Pydantic", "SQLite", "HTTP/JSON"),
     ),
     ModuleDescriptor(
         key="ai_agents",
@@ -303,16 +340,22 @@ class SystemStatusService:
         """Collect current system, database, logging, and placeholder subsystem states."""
         db_ok = self._database.health_check()
         metadata = self._database.get_metadata_map() if db_ok else {}
-        events = self._database.fetch_recent_events(limit=10) if db_ok else []
+        events = self._database.fetch_recent_events(limit=12) if db_ok else []
         net_overview = self._database.get_network_overview() if db_ok else {}
+        pred_summary = self._database.get_prediction_summary() if db_ok else {}
+        dataset_imports = self._database.list_dataset_imports(limit=50) if db_ok else []
+        ml_experiments = self._database.list_ml_experiments(limit=50) if db_ok else []
         trained_models = self._database.list_trained_models(limit=100) if db_ok else []
         validated_models = [m for m in trained_models if m.validation_status == "validated"]
         agent_runs = self._database.list_agent_runs(limit=50) if db_ok else []
         completed_agent_runs = [r for r in agent_runs if r.status == "completed"]
+        failed_agent_runs = [r for r in agent_runs if r.status == "failed"]
         investigations = self._database.list_investigations(limit=50) if db_ok else []
         completed_inv = [inv for inv in investigations if inv.status == "completed"]
         incidents = self._database.list_incidents(limit=100) if db_ok else []
         open_inc = [inc for inc in incidents if inc.status != "Closed"]
+        confirmed_inc = [inc for inc in incidents if inc.confirmation_state == "Confirmed"]
+        high_crit_inc = [inc for inc in open_inc if inc.severity in ("Critical", "High")]
 
         log_size_kb = 0.0
         if self._log_file.exists():
@@ -320,6 +363,7 @@ class SystemStatusService:
 
         total_flows = int(net_overview.get("total_flows", 0))
         total_packets = int(net_overview.get("total_packets", 0))
+        total_bytes = int(net_overview.get("total_bytes", 0))
         capture_count = int(net_overview.get("capture_count", 0))
         net_value = f"{total_flows:,} FLOWS" if total_flows > 0 else "READY · 0 FLOWS"
         net_detail = (
@@ -329,12 +373,25 @@ class SystemStatusService:
         )
 
         model_count = len(validated_models)
+        active_models = [m for m in validated_models if getattr(m, "is_active", False)]
+        featured_model = (
+            active_models[0]
+            if active_models
+            else (validated_models[0] if validated_models else None)
+        )
         model_value = f"{model_count} VALIDATED" if model_count > 0 else "READY · 0 MODELS"
         model_detail = (
-            f"Latest: {validated_models[0].model_name} {validated_models[0].model_version}"
-            if model_count > 0
+            f"Active: {featured_model.model_name} {featured_model.model_version}"
+            if featured_model is not None
             else "Model Laboratory active — import a CSV dataset to train models"
         )
+
+        best_f1 = self._extract_best_f1(ml_experiments)
+        completed_exps = sum(1 for e in ml_experiments if e.status == "completed")
+        failed_exps = sum(1 for e in ml_experiments if e.status == "failed")
+        total_preds = int(pred_summary.get("total_predictions", 0))
+        suspicious_preds = int(pred_summary.get("suspicious_predictions", 0))
+        benign_preds = int(pred_summary.get("benign_predictions", 0))
 
         subsystems = (
             SubsystemIndicator(
@@ -343,14 +400,14 @@ class SystemStatusService:
                 value="OPERATIONAL" if db_ok else "DEGRADED",
                 state="active" if db_ok else "error",
                 detail=(
-                    f"Shell v{self._settings.app_version} • SQLite "
+                    f"Shell v{self._settings.app_version} • SQLite WAL "
                     f"{'Connected' if db_ok else 'Unavailable'}"
                 ),
                 is_demo=False,
             ),
             SubsystemIndicator(
                 key="network_monitor",
-                label="Network Monitor",
+                label="Network Activity",
                 value=net_value,
                 state="active" if db_ok else "error",
                 detail=net_detail,
@@ -358,22 +415,31 @@ class SystemStatusService:
             ),
             SubsystemIndicator(
                 key="threat_detection",
-                label="Threat Detection",
-                value="AGENT READY",
-                state="active" if model_count > 0 else "standby",
+                label="Threat Monitoring",
+                value=(
+                    f"{len(open_inc)} OPEN CASE(S)"
+                    if open_inc
+                    else (f"{suspicious_preds:,} FLAGGED" if suspicious_preds > 0 else "CLEAR")
+                ),
+                state=(
+                    "error"
+                    if high_crit_inc
+                    else ("standby" if (open_inc or suspicious_preds > 0) else "active")
+                ),
                 detail=(
-                    "Threat Detection Agent & ML scoring active; live stream triage in Phase 5"
+                    f"{suspicious_preds:,} suspicious ML flow(s) of {total_preds:,} scored • "
+                    f"{len(confirmed_inc)} confirmed incident(s)"
                 ),
                 is_demo=False,
             ),
             SubsystemIndicator(
                 key="ai_agents",
-                label="LangGraph Orchestrator",
+                label="AI Agents & Graph",
                 value=f"6 AGENTS · {len(completed_inv)} INV",
                 state="active" if db_ok else "error",
                 detail=(
-                    f"LangGraph coordinator ready ({len(completed_agent_runs)} solo runs, "
-                    f"{len(completed_inv)} orchestrated, {len(open_inc)} open incidents)"
+                    f"{len(completed_agent_runs)} completed solo run(s) • "
+                    f"{len(completed_inv)} orchestrated investigation(s)"
                 ),
                 is_demo=False,
             ),
@@ -399,10 +465,126 @@ class SystemStatusService:
             for item in events
         )
 
+        recent_investigations = tuple(
+            InvestigationSummaryItem(
+                investigation_uid=inv.investigation_uid,
+                title=inv.title,
+                status=inv.status,
+                steps_executed=int(inv.steps_executed or 0),
+                created_at=(
+                    inv.started_at.strftime("%Y-%m-%d %H:%M UTC")
+                    if inv.started_at is not None
+                    else "—"
+                ),
+            )
+            for inv in investigations[:6]
+        )
+
+        recent_incidents = tuple(
+            IncidentSummaryItem(
+                incident_uid=inc.incident_uid,
+                title=inc.title,
+                severity=inc.severity,
+                confirmation_state=inc.confirmation_state,
+                status=inc.status,
+                updated_at=inc.updated_at.strftime("%Y-%m-%d %H:%M UTC"),
+            )
+            for inc in incidents[:6]
+        )
+
+        network_summary = {
+            "capture_count": capture_count,
+            "total_flows": total_flows,
+            "total_packets": total_packets,
+            "total_bytes": total_bytes,
+            "tcp_flows": int(net_overview.get("tcp_flows", 0)),
+            "udp_flows": int(net_overview.get("udp_flows", 0)),
+            "other_flows": int(net_overview.get("other_flows", 0)),
+            "active_jobs": int(net_overview.get("active_jobs", 0)),
+            "dataset_imports": len(dataset_imports),
+        }
+
+        threat_summary: dict[str, int | str] = {
+            "total_predictions": total_preds,
+            "suspicious_predictions": suspicious_preds,
+            "benign_predictions": benign_preds,
+            "open_incidents": len(open_inc),
+            "confirmed_incidents": len(confirmed_inc),
+            "high_critical_incidents": len(high_crit_inc),
+            "total_incidents": len(incidents),
+        }
+
+        ml_summary: dict[str, int | str] = {
+            "total_models": len(trained_models),
+            "validated_models": model_count,
+            "active_model_label": (
+                f"{featured_model.model_name} {featured_model.model_version}"
+                if featured_model is not None
+                else "None registered"
+            ),
+            "completed_experiments": completed_exps,
+            "failed_experiments": failed_exps,
+            "best_test_f1": f"{best_f1:.3f}" if best_f1 is not None else "N/A",
+        }
+
+        agent_summary: dict[str, int | str] = {
+            "registered_agents": 6,
+            "completed_runs": len(completed_agent_runs),
+            "failed_runs": len(failed_agent_runs),
+            "total_investigations": len(investigations),
+            "completed_investigations": len(completed_inv),
+            "latest_run_label": (
+                f"{agent_runs[0].agent_name} ({agent_runs[0].status})"
+                if agent_runs
+                else "No agent runs recorded"
+            ),
+        }
+
+        posture = (
+            self._database.get_dashboard_posture_details()
+            if db_ok
+            else {
+                "incident_severity_distribution": {},
+                "confirmed_incidents": 0,
+                "suspected_incidents": 0,
+                "recent_jobs": [],
+                "failed_jobs": 0,
+                "running_jobs": 0,
+                "recent_detections": [],
+            }
+        )
+        local_ioc_file = self._paths.threat_intel_dir / "local_indicators.json"
+        local_ioc_count = 0
+        if local_ioc_file.exists():
+            try:
+                ti_raw = json.loads(local_ioc_file.read_text(encoding="utf-8"))
+                entries = ti_raw.get("indicators") if isinstance(ti_raw, dict) else ti_raw
+                if isinstance(entries, (dict, list)):
+                    local_ioc_count = len(entries)
+            except (OSError, json.JSONDecodeError):
+                local_ioc_count = 0
+
+        recent_jobs_tuple = tuple(
+            {
+                "id": j.id,
+                "job_type": j.job_type,
+                "target_name": j.target_name,
+                "status": j.status,
+                "progress_pct": int(j.progress_pct or 0),
+                "started_at": (
+                    j.started_at.strftime("%Y-%m-%d %H:%M UTC") if j.started_at else "—"
+                ),
+            }
+            for j in posture.get("recent_jobs", ())
+        )
+        network_summary["failed_jobs"] = int(posture.get("failed_jobs", 0))
+        network_summary["running_jobs"] = int(posture.get("running_jobs", 0))
+        threat_summary["suspected_incidents"] = int(posture.get("suspected_incidents", 0))
+
         return SystemStatusSnapshot(
             generated_at_utc=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            app_state="ONLINE (PHASE 7)",
-            ai_engine_state="INTEGRATED ML + REPORTING",
+            app_state="ONLINE (MILESTONE 2)",
+            ai_engine_state="READY",
             database_connected=db_ok,
             database_path=str(self._paths.database_file),
             log_file_path=str(self._log_file),
@@ -414,7 +596,36 @@ class SystemStatusService:
             subsystems=subsystems,
             recent_activity=activity,
             metadata_map=metadata,
+            network_summary=network_summary,
+            threat_summary=threat_summary,
+            ml_summary=ml_summary,
+            agent_summary=agent_summary,
+            recent_investigations=recent_investigations,
+            recent_incidents=recent_incidents,
+            incident_severity_distribution=posture.get("incident_severity_distribution", {}),
+            recent_detections=tuple(posture.get("recent_detections", ())),
+            recent_jobs=recent_jobs_tuple,
+            local_ioc_count=local_ioc_count,
         )
+
+    @staticmethod
+    def _extract_best_f1(experiments: list[Any]) -> float | None:
+        best: float | None = None
+        for exp in experiments:
+            if exp.status != "completed" or not getattr(exp, "test_metrics_json", None):
+                continue
+            try:
+                metrics = json.loads(exp.test_metrics_json)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            val = metrics.get("f1_weighted")
+            if val is None:
+                val = metrics.get("roc_auc")
+            if isinstance(val, (int, float)):
+                fval = float(val)
+                if best is None or fval > best:
+                    best = fval
+        return best
 
     def read_recent_log_lines(self, max_lines: int = 120) -> list[str]:
         """Read the tail of the active rotating log file safely."""

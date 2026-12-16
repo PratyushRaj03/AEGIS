@@ -83,7 +83,8 @@ Run the automated test suite and linter before every commit:
 
 ### Testing Notes
 - All automated tests use small synthetic PCAP/PCAPNG and CSV fixtures generated inside `tmp_path`; no external network access or large dataset downloads are required.
-- UI tests in `tests/test_application.py` and `tests/test_network_ui.py` run with `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`.
+- UI tests in `tests/test_application.py`, `tests/test_network_ui.py`, `tests/test_ui_redesign.py`, `tests/test_soc_operations_upgrade.py`, and `tests/test_liquid_glass_ui.py` run with `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`.
+- Set `AEGIS_REDUCED_MOTION=1` or toggle **Reduced Motion** in **Settings** to disable Liquid Glass page cross-fade and `GlassToggle` animations globally.
 
 ---
 
