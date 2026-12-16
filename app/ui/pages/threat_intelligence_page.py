@@ -9,8 +9,6 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -20,16 +18,12 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
-    QPushButton,
     QScrollArea,
     QSplitter,
-    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -42,39 +36,42 @@ from app.services.incident_service import IncidentService
 from app.services.system_status import SystemStatusSnapshot
 from app.services.threat_intel_service import ThreatIntelService
 from app.ui.components.empty_state import EmptyStateWidget
-from app.ui.components.metric_card import MetricCard
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.glass import (
+    GlassButton,
+    GlassDialog,
+    GlassInput,
+    GlassSearchBar,
+    GlassTable,
+    GlassToggle,
+    apply_glass_tabs,
+)
+from app.ui.components.metric_card import GlassCard
+from app.ui.components.section_panel import GlassPanel
+from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
-from app.ui.resources.icons import render_svg_icon
 from app.workers.agent_workers import ThreatIntelEnrichmentWorker
 from app.workers.ingestion_workers import WorkerCoordinator
 
 logger = get_logger("ui.threat_intelligence")
 
 
-class _IOCEditorDialog(QDialog):
+class _IOCEditorDialog(GlassDialog):
     """Modal editor for adding or editing a validated local IOC catalog entry."""
 
     def __init__(self, *, entry: dict[str, Any] | None = None, parent=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Edit Local IOC" if entry else "Add Local IOC Indicator")
-        self.setMinimumWidth(480)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
-
-        hint = QLabel(
-            "Supported formats: IPv4, IPv6, CIDR (e.g. 203.0.113.0/24), Domain, "
-            "HTTP(S) URL, MD5 / SHA-1 / SHA-256 hash."
+        super().__init__(
+            "Edit Local IOC" if entry else "Add Local IOC Indicator",
+            subtitle=(
+                "Supported formats: IPv4, IPv6, CIDR (e.g. 203.0.113.0/24), Domain, "
+                "HTTP(S) URL, MD5 / SHA-1 / SHA-256 hash."
+            ),
+            icon_name="intel",
+            parent=parent,
         )
-        hint.setObjectName("MutedText")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self.setMinimumWidth(490)
 
         form = QFormLayout()
-        self.indicator_edit = QLineEdit(str(entry["indicator"]) if entry else "")
+        self.indicator_edit = GlassInput(text=str(entry["indicator"]) if entry else "")
         self.severity_combo = QComboBox()
         for sev in ("critical", "high", "medium", "low", "info"):
             self.severity_combo.addItem(sev.upper(), sev)
@@ -85,21 +82,24 @@ class _IOCEditorDialog(QDialog):
         else:
             self.severity_combo.setCurrentIndex(1)
 
-        self.threat_type_edit = QLineEdit(str(entry.get("threat_type", "c2")) if entry else "c2")
-        self.source_edit = QLineEdit(
-            str(entry.get("source", "analyst_curated")) if entry else "analyst_curated"
+        threat_val = str(entry.get("threat_type", "c2")) if entry else "c2"
+        self.threat_type_edit = GlassInput(text=threat_val)
+        self.source_edit = GlassInput(
+            text=str(entry.get("source", "analyst_curated")) if entry else "analyst_curated"
         )
         self.confidence_spin = QDoubleSpinBox()
         self.confidence_spin.setRange(0.0, 1.0)
         self.confidence_spin.setSingleStep(0.05)
         self.confidence_spin.setValue(float(entry.get("confidence", 0.9)) if entry else 0.9)
 
-        self.first_seen_edit = QLineEdit(str(entry.get("first_seen", "")) if entry else "")
-        self.first_seen_edit.setPlaceholderText("Optional ISO date (defaults to UTC now)")
-        self.tags_edit = QLineEdit(
-            ", ".join(entry.get("tags", [])) if entry and entry.get("tags") else ""
+        self.first_seen_edit = GlassInput(
+            "Optional ISO date (defaults to UTC now)",
+            text=str(entry.get("first_seen", "")) if entry else "",
         )
-        self.tags_edit.setPlaceholderText("Comma-separated tags (e.g. botnet, c2)")
+        self.tags_edit = GlassInput(
+            "Comma-separated tags (e.g. botnet, c2)",
+            text=", ".join(entry.get("tags", [])) if entry and entry.get("tags") else "",
+        )
         self.desc_edit = QPlainTextEdit(str(entry.get("description", "")) if entry else "")
         self.desc_edit.setMaximumHeight(90)
 
@@ -111,14 +111,14 @@ class _IOCEditorDialog(QDialog):
         form.addRow("First Observed:", self.first_seen_edit)
         form.addRow("Tags:", self.tags_edit)
         form.addRow("Description:", self.desc_edit)
-        layout.addLayout(form)
+        self.body_layout.addLayout(form)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.body_layout.addWidget(buttons)
 
 
 class ThreatIntelligencePage(BasePage):
@@ -151,7 +151,7 @@ class ThreatIntelligencePage(BasePage):
         self._enrichment_rows: list[dict[str, Any]] = []
         self._selected_indicator: str = ""
         self._selected_enrichment: dict[str, Any] | None = None
-        self._metric_cards: dict[str, MetricCard] = {}
+        self._metric_cards: dict[str, GlassCard] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -164,7 +164,7 @@ class ThreatIntelligencePage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
+        self._root_layout.setContentsMargins(14, 10, 14, 16)
         self._root_layout.setSpacing(12)
         scroll.setWidget(container)
 
@@ -186,7 +186,7 @@ class ThreatIntelligencePage(BasePage):
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(10)
 
-        layout.addWidget(StatusBadge("ACTIVE · THREAT INTELLIGENCE", "live"))
+        layout.addWidget(GlassBadge("ACTIVE · THREAT INTELLIGENCE", "live"))
         privacy = QLabel(
             "Offline-first IOC catalog & enrichment. RFC1918 private IPs stay local; "
             "unavailable external verdicts stay strictly unverified."
@@ -195,9 +195,7 @@ class ThreatIntelligencePage(BasePage):
         privacy.setWordWrap(True)
         layout.addWidget(privacy, 1)
 
-        refresh_btn = QPushButton(" Refresh")
-        refresh_btn.setObjectName("ActionButton")
-        refresh_btn.setIcon(render_svg_icon("refresh", "#F3F4F6", size=14))
+        refresh_btn = GlassButton("Refresh", variant="secondary", icon_name="refresh")
         refresh_btn.clicked.connect(self.reload_all)
         layout.addWidget(refresh_btn)
 
@@ -219,7 +217,7 @@ class ThreatIntelligencePage(BasePage):
             ("unverified", "Unverified Lookups", "0", "Explicitly unavailable offline", "planned"),
         )
         for idx, (key, title, val, sub, state) in enumerate(cards):
-            card = MetricCard(title, val, sub, state=state, is_demo=False)
+            card = GlassCard(title, val, sub, state=state, is_demo=False)
             self._metric_cards[key] = card
             grid.addWidget(card, 0, idx)
             grid.setColumnStretch(idx, 1)
@@ -227,6 +225,7 @@ class ThreatIntelligencePage(BasePage):
 
     def _build_tabs(self) -> None:
         self._tabs = QTabWidget()
+        apply_glass_tabs(self._tabs)
 
         # Tab 1: Local IOC Catalog Management
         catalog_tab = QWidget()
@@ -236,8 +235,7 @@ class ThreatIntelligencePage(BasePage):
 
         bar = QHBoxLayout()
         bar.setSpacing(8)
-        self._cat_search = QLineEdit()
-        self._cat_search.setPlaceholderText("Search IOC, threat type, source, description...")
+        self._cat_search = GlassSearchBar("Search IOC, threat type, source, description...")
         self._cat_search.textChanged.connect(self._reload_catalog)
         bar.addWidget(self._cat_search, 2)
 
@@ -262,33 +260,28 @@ class ThreatIntelligencePage(BasePage):
         self._cat_sev_combo.currentIndexChanged.connect(self._reload_catalog)
         bar.addWidget(self._cat_sev_combo)
 
-        clear_cat_btn = QPushButton("Clear Filters")
-        clear_cat_btn.setObjectName("ActionButton")
+        clear_cat_btn = GlassButton("Clear Filters", variant="secondary")
         clear_cat_btn.clicked.connect(self._clear_catalog_filters)
         bar.addWidget(clear_cat_btn)
         cat_layout.addLayout(bar)
 
         action_bar = QHBoxLayout()
         action_bar.setSpacing(8)
-        add_btn = QPushButton("+ Add IOC")
-        add_btn.setObjectName("PrimaryButton")
+        add_btn = GlassButton("+ Add IOC", variant="primary", icon_name="plus")
         add_btn.clicked.connect(self._add_ioc_dialog)
         action_bar.addWidget(add_btn)
 
-        self._edit_btn = QPushButton("Edit")
-        self._edit_btn.setObjectName("ActionButton")
+        self._edit_btn = GlassButton("Edit", variant="secondary")
         self._edit_btn.setEnabled(False)
         self._edit_btn.clicked.connect(self._edit_selected_ioc)
         action_bar.addWidget(self._edit_btn)
 
-        self._delete_btn = QPushButton("Delete")
-        self._delete_btn.setObjectName("DangerButton")
+        self._delete_btn = GlassButton("Delete", variant="danger", icon_name="trash")
         self._delete_btn.setEnabled(False)
         self._delete_btn.clicked.connect(self._delete_selected_ioc)
         action_bar.addWidget(self._delete_btn)
 
-        import_btn = QPushButton("Import JSON/CSV")
-        import_btn.setObjectName("ActionButton")
+        import_btn = GlassButton("Import JSON/CSV", variant="secondary", icon_name="upload")
         import_btn.clicked.connect(self._import_ioc_file)
         action_bar.addWidget(import_btn)
         action_bar.addStretch(1)
@@ -297,7 +290,7 @@ class ThreatIntelligencePage(BasePage):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(6)
 
-        table_wrap = SectionPanel(
+        table_wrap = GlassPanel(
             "Local Offline Indicator Store",
             badge_text="OFFLINE JSON",
             badge_variant="live",
@@ -310,9 +303,10 @@ class ThreatIntelligencePage(BasePage):
         )
         table_wrap.add_widget(self._cat_empty)
 
-        self._cat_table = QTableWidget(0, 7)
-        self._cat_table.setHorizontalHeaderLabels(
-            [
+        self._cat_table = GlassTable(
+            0,
+            7,
+            headers=[
                 "Indicator",
                 "Type",
                 "Severity",
@@ -320,21 +314,15 @@ class ThreatIntelligencePage(BasePage):
                 "Confidence",
                 "Source",
                 "Last Observed",
-            ]
+            ],
         )
-        self._cat_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self._cat_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self._cat_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._cat_table.verticalHeader().setVisible(False)
         self._cat_table.setSortingEnabled(True)
-        self._cat_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self._cat_table.horizontalHeader().setStretchLastSection(True)
         self._cat_table.setMinimumHeight(290)
         self._cat_table.itemSelectionChanged.connect(self._on_catalog_selected)
         table_wrap.add_widget(self._cat_table)
         splitter.addWidget(table_wrap)
 
-        meta_wrap = SectionPanel(
+        meta_wrap = GlassPanel(
             "Indicator Metadata & Lookup History",
             badge_text="METADATA",
             badge_variant="info",
@@ -358,7 +346,7 @@ class ThreatIntelligencePage(BasePage):
         enr_layout.setContentsMargins(8, 10, 8, 8)
         enr_layout.setSpacing(10)
 
-        input_panel = SectionPanel(
+        input_panel = GlassPanel(
             "IOC Enrichment Workbench",
             badge_text="ENRICHMENT",
             badge_variant="info",
@@ -369,24 +357,24 @@ class ThreatIntelligencePage(BasePage):
         input_panel.add_widget(self._enrich_input)
 
         opt_row = QHBoxLayout()
-        opt_row.setSpacing(8)
-        self._ext_enable_cb = QCheckBox(
-            "Optional External HTTP Lookup (Public Indicators Only — Never Sends Private IPs)"
+        opt_row.setSpacing(10)
+        self._ext_enable_cb = GlassToggle(
+            "Optional External HTTP Lookup (Public Only — Never Sends Private IPs)",
+            checked=self._default_external_enabled,
         )
-        self._ext_enable_cb.setChecked(self._default_external_enabled)
         opt_row.addWidget(self._ext_enable_cb)
 
-        self._ext_url_edit = QLineEdit(self._default_external_url)
-        self._ext_url_edit.setPlaceholderText("https://example-feed.local/lookup?indicator={indicator}")
+        self._ext_url_edit = GlassInput(
+            "https://example-feed.local/lookup?indicator={indicator}",
+            text=self._default_external_url,
+        )
         opt_row.addWidget(self._ext_url_edit, 1)
 
-        self._enrich_btn = QPushButton("Enrich Indicators")
-        self._enrich_btn.setObjectName("PrimaryButton")
+        self._enrich_btn = GlassButton("Enrich Indicators", variant="primary", icon_name="intel")
         self._enrich_btn.clicked.connect(self._run_enrichment)
         opt_row.addWidget(self._enrich_btn)
 
-        self._cancel_btn = QPushButton("Cancel")
-        self._cancel_btn.setObjectName("DangerButton")
+        self._cancel_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
         self._cancel_btn.setVisible(False)
         self._cancel_btn.clicked.connect(self._cancel_enrichment)
         opt_row.addWidget(self._cancel_btn)
@@ -398,7 +386,7 @@ class ThreatIntelligencePage(BasePage):
         input_panel.add_layout(opt_row)
         enr_layout.addWidget(input_panel)
 
-        results_panel = SectionPanel(
+        results_panel = GlassPanel(
             "Enrichment Verdicts",
             badge_text="VERIFIED SEPARATION",
             badge_variant="live",
@@ -411,9 +399,10 @@ class ThreatIntelligencePage(BasePage):
         )
         results_panel.add_widget(self._enrich_empty)
 
-        self._enrich_table = QTableWidget(0, 9)
-        self._enrich_table.setHorizontalHeaderLabels(
-            [
+        self._enrich_table = GlassTable(
+            0,
+            9,
+            headers=[
                 "Indicator",
                 "Type",
                 "Source",
@@ -423,15 +412,9 @@ class ThreatIntelligencePage(BasePage):
                 "Last Observed",
                 "Related Evidence",
                 "Timestamp",
-            ]
+            ],
         )
-        self._enrich_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self._enrich_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self._enrich_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._enrich_table.verticalHeader().setVisible(False)
         self._enrich_table.setSortingEnabled(True)
-        self._enrich_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self._enrich_table.horizontalHeader().setStretchLastSection(True)
         self._enrich_table.setMinimumHeight(230)
         self._enrich_table.itemSelectionChanged.connect(self._on_enrichment_selected)
         results_panel.add_widget(self._enrich_table)
@@ -443,19 +426,23 @@ class ThreatIntelligencePage(BasePage):
         hist_tab = QWidget()
         hist_layout = QVBoxLayout(hist_tab)
         hist_layout.setContentsMargins(8, 10, 8, 8)
-        hist_panel = SectionPanel(
+        hist_panel = GlassPanel(
             "Recent Enrichment Activity",
             badge_text="SQLITE AUDIT",
             badge_variant="info",
         )
-        self._hist_table = QTableWidget(0, 6)
-        self._hist_table.setHorizontalHeaderLabels(
-            ["Run ID", "Status", "Matches", "Unverified", "Private IPs", "Summary & Timestamp"]
+        self._hist_table = GlassTable(
+            0,
+            6,
+            headers=[
+                "Run ID",
+                "Status",
+                "Matches",
+                "Unverified",
+                "Private IPs",
+                "Summary & Timestamp",
+            ],
         )
-        self._hist_table.verticalHeader().setVisible(False)
-        self._hist_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._hist_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self._hist_table.horizontalHeader().setStretchLastSection(True)
         hist_panel.add_widget(self._hist_table)
         hist_layout.addWidget(hist_panel, 1)
 
@@ -473,24 +460,27 @@ class ThreatIntelligencePage(BasePage):
         self._selection_lbl.setObjectName("MonoText")
         layout.addWidget(self._selection_lbl, 1)
 
-        self._to_agent_btn = QPushButton("Analyze with AI Agent")
-        self._to_agent_btn.setObjectName("ActionButton")
+        self._to_agent_btn = GlassButton(
+            "Analyze with AI Agent", variant="secondary", icon_name="agents"
+        )
         self._to_agent_btn.setEnabled(False)
         self._to_agent_btn.clicked.connect(
             lambda: self.send_to_agent_requested.emit(self._selected_indicator)
         )
         layout.addWidget(self._to_agent_btn)
 
-        self._to_inv_btn = QPushButton("Launch Investigation")
-        self._to_inv_btn.setObjectName("PrimaryButton")
+        self._to_inv_btn = GlassButton(
+            "Launch Investigation", variant="primary", icon_name="investigation"
+        )
         self._to_inv_btn.setEnabled(False)
         self._to_inv_btn.clicked.connect(
             lambda: self.send_to_investigation_requested.emit(self._selected_indicator)
         )
         layout.addWidget(self._to_inv_btn)
 
-        self._to_inc_btn = QPushButton("Create / Attach Incident")
-        self._to_inc_btn.setObjectName("ActionButton")
+        self._to_inc_btn = GlassButton(
+            "Create / Attach Incident", variant="secondary", icon_name="reports"
+        )
         self._to_inc_btn.setEnabled(False)
         self._to_inc_btn.clicked.connect(self._attach_indicator_to_incident)
         layout.addWidget(self._to_inc_btn)

@@ -1,26 +1,27 @@
-"""Local rotating application log viewer page with search, timestamp, and auto-refresh."""
+"""Local rotating application log viewer page with Liquid Glass controls."""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QPlainTextEdit,
-    QPushButton,
     QVBoxLayout,
 )
 
 from app.services.system_status import SystemStatusService, SystemStatusSnapshot
-from app.ui.components.section_panel import SectionPanel
+from app.ui.components.glass import (
+    GlassButton,
+    GlassInput,
+    GlassPanel,
+    GlassSearchBar,
+    GlassToggle,
+)
 from app.ui.pages.base_page import BasePage
-from app.ui.resources.icons import render_svg_icon
-from app.ui.themes.dark_theme import COLORS
 
 
 class SystemLogsPage(BasePage):
@@ -37,10 +38,10 @@ class SystemLogsPage(BasePage):
         self._auto_refresh_timer.timeout.connect(self.reload_from_disk)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 18)
+        layout.setContentsMargins(14, 10, 14, 16)
         layout.setSpacing(12)
 
-        panel = SectionPanel(
+        panel = GlassPanel(
             "Local Rotating Application Logs",
             badge_text="LIVE · FILE",
             badge_variant="live",
@@ -52,41 +53,34 @@ class SystemLogsPage(BasePage):
 
         self._file_label = QLabel("Log file: initializing...")
         self._file_label.setObjectName("MonoText")
+        self._file_label.setWordWrap(True)
         top_controls.addWidget(self._file_label, 1)
 
-        self._auto_refresh_cb = QCheckBox("Auto-Refresh")
+        self._auto_refresh_cb = GlassToggle("Auto-Refresh")
         self._auto_refresh_cb.setToolTip("Poll rotating log file every 2 seconds")
         self._auto_refresh_cb.toggled.connect(self._toggle_auto_refresh)
         top_controls.addWidget(self._auto_refresh_cb)
 
-        clear_btn = QPushButton("Clear Display")
-        clear_btn.setObjectName("ActionButton")
-        clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_btn = GlassButton("Clear Display", variant="secondary", icon_name="trash")
         clear_btn.setToolTip("Clear visible log buffer without deleting logs/aegis.log")
         clear_btn.clicked.connect(self.clear_display)
         top_controls.addWidget(clear_btn)
 
-        refresh_btn = QPushButton(" Refresh")
-        refresh_btn.setObjectName("ActionButton")
-        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh_btn.setIcon(render_svg_icon("refresh", COLORS["text_primary"], size=14))
-        refresh_btn.setIconSize(QSize(14, 14))
+        refresh_btn = GlassButton("Refresh", variant="primary", icon_name="refresh")
         refresh_btn.clicked.connect(self.reload_from_disk)
         top_controls.addWidget(refresh_btn)
 
         panel.body_layout.addLayout(top_controls)
 
-        # Filter bar: search, level, timestamp
+        # Filter bar: search, timestamp, level
         filter_controls = QHBoxLayout()
         filter_controls.setSpacing(10)
 
-        self._search_input = QLineEdit()
-        self._search_input.setPlaceholderText("Search log message or module...")
+        self._search_input = GlassSearchBar("Search log message or module...")
         self._search_input.textChanged.connect(self._apply_filters)
         filter_controls.addWidget(self._search_input, 2)
 
-        self._timestamp_input = QLineEdit()
-        self._timestamp_input.setPlaceholderText("Timestamp prefix (e.g. 2026-12-11 18:)")
+        self._timestamp_input = GlassInput("Timestamp prefix (e.g. 2026-12-16 14:)")
         self._timestamp_input.textChanged.connect(self._apply_filters)
         filter_controls.addWidget(self._timestamp_input, 1)
 

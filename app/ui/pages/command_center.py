@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -23,11 +20,11 @@ from PySide6.QtWidgets import (
 
 from app.services.system_status import SystemStatusSnapshot
 from app.ui.components.empty_state import EmptyStateWidget
-from app.ui.components.metric_card import MetricCard
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.glass import GlassButton, GlassTable
+from app.ui.components.metric_card import GlassCard
+from app.ui.components.section_panel import GlassPanel
+from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
-from app.ui.resources.icons import render_svg_icon
 from app.ui.themes.dark_theme import COLORS, FONT_MONO
 
 
@@ -98,7 +95,7 @@ class CommandCenterPage(BasePage):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self._metric_cards: dict[str, MetricCard] = {}
+        self._metric_cards: dict[str, GlassCard] = {}
 
         outer_layout = QVBoxLayout(self)
         outer_layout.setContentsMargins(0, 0, 0, 0)
@@ -130,7 +127,7 @@ class CommandCenterPage(BasePage):
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(10)
 
-        self._posture_badge = StatusBadge("LOCAL TELEMETRY · ACTIVE", "live")
+        self._posture_badge = GlassBadge("LOCAL TELEMETRY · ACTIVE", "live")
         layout.addWidget(self._posture_badge)
 
         self._runtime_summary = QLabel("Initializing workstation telemetry...")
@@ -140,11 +137,7 @@ class CommandCenterPage(BasePage):
         )
         layout.addWidget(self._runtime_summary, 1)
 
-        refresh_btn = QPushButton(" Refresh")
-        refresh_btn.setObjectName("ActionButton")
-        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh_btn.setIcon(render_svg_icon("refresh", COLORS["text_primary"], size=14))
-        refresh_btn.setIconSize(QSize(14, 14))
+        refresh_btn = GlassButton("Refresh", variant="primary", icon_name="refresh")
         refresh_btn.clicked.connect(self.refresh_requested.emit)
         layout.addWidget(refresh_btn)
 
@@ -162,7 +155,7 @@ class CommandCenterPage(BasePage):
             ("model_status", "ML Model Runtime", "0 MODELS", "Registry ready", False),
         )
         for col, (key, label, value, detail, is_demo) in enumerate(defaults):
-            card = MetricCard(
+            card = GlassCard(
                 label, value, detail, state="planned", is_demo=is_demo, clickable=True
             )
             card.clicked.connect(lambda target=key: self._on_metric_clicked(target))
@@ -177,7 +170,7 @@ class CommandCenterPage(BasePage):
         grid.setSpacing(12)
 
         # 1. Network Activity Summary
-        net_panel = SectionPanel(
+        net_panel = GlassPanel(
             "Network Activity",
             badge_text="TELEMETRY",
             badge_variant="info",
@@ -194,15 +187,13 @@ class CommandCenterPage(BasePage):
         )
         net_panel.body_layout.addWidget(self._net_kv)
         net_panel.body_layout.addStretch(1)
-        net_btn = QPushButton("Monitor")
-        net_btn.setObjectName("SecondaryButton")
-        net_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        net_btn = GlassButton("Monitor", variant="secondary", icon_name="network")
         net_btn.clicked.connect(lambda: self.open_module_requested.emit("network_monitor"))
         net_panel.add_header_widget(net_btn)
         grid.addWidget(net_panel, 0, 0)
 
         # 2. Threat Monitoring & ML Model Status
-        ml_panel = SectionPanel(
+        ml_panel = GlassPanel(
             "Threat & ML Status",
             badge_text="ML",
             badge_variant="active",
@@ -219,15 +210,13 @@ class CommandCenterPage(BasePage):
         )
         ml_panel.body_layout.addWidget(self._ml_kv)
         ml_panel.body_layout.addStretch(1)
-        ml_btn = QPushButton("Model Lab")
-        ml_btn.setObjectName("SecondaryButton")
-        ml_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        ml_btn = GlassButton("Model Lab", variant="secondary", icon_name="models")
         ml_btn.clicked.connect(lambda: self.open_module_requested.emit("model_laboratory"))
         ml_panel.add_header_widget(ml_btn)
         grid.addWidget(ml_panel, 0, 1)
 
         # 3. AI Agents & LangGraph Posture
-        agent_panel = SectionPanel(
+        agent_panel = GlassPanel(
             "AI Agents & Graph",
             badge_text="6 AGENTS",
             badge_variant="live",
@@ -244,9 +233,7 @@ class CommandCenterPage(BasePage):
         )
         agent_panel.body_layout.addWidget(self._agent_kv)
         agent_panel.body_layout.addStretch(1)
-        agent_btn = QPushButton("AI Agents")
-        agent_btn.setObjectName("SecondaryButton")
-        agent_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        agent_btn = GlassButton("AI Agents", variant="secondary", icon_name="agents")
         agent_btn.clicked.connect(lambda: self.open_module_requested.emit("ai_agents"))
         agent_panel.add_header_widget(agent_btn)
         grid.addWidget(agent_panel, 0, 2)
@@ -260,14 +247,14 @@ class CommandCenterPage(BasePage):
         grid.setSpacing(12)
 
         # Recent Investigations
-        inv_panel = SectionPanel(
+        inv_panel = GlassPanel(
             "Recent Investigations",
             badge_text="LANGGRAPH",
             badge_variant="info",
         )
-        inv_open = QPushButton("Open Investigation Lab")
-        inv_open.setObjectName("SecondaryButton")
-        inv_open.setCursor(Qt.CursorShape.PointingHandCursor)
+        inv_open = GlassButton(
+            "Open Investigation Lab", variant="secondary", icon_name="investigation"
+        )
         inv_open.clicked.connect(lambda: self.open_module_requested.emit("investigation_lab"))
         inv_panel.add_header_widget(inv_open)
 
@@ -281,11 +268,7 @@ class CommandCenterPage(BasePage):
             badge_text="IDLE",
             badge_variant="planned",
         )
-        self._inv_table = QTableWidget(0, 5)
-        self._inv_table.setHorizontalHeaderLabels(["UID", "Title", "Status", "Steps", "Created"])
-        self._inv_table.verticalHeader().setVisible(False)
-        self._inv_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._inv_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self._inv_table = GlassTable(0, 5, headers=["UID", "Title", "Status", "Steps", "Created"])
         self._inv_table.setMinimumHeight(185)
         self._inv_table.itemDoubleClicked.connect(
             lambda _item: self.open_module_requested.emit("investigation_lab")
@@ -300,14 +283,12 @@ class CommandCenterPage(BasePage):
         grid.addWidget(inv_panel, 0, 0)
 
         # Recent Incidents
-        inc_panel = SectionPanel(
+        inc_panel = GlassPanel(
             "Recent Incidents",
             badge_text="CASE LIFECYCLE",
             badge_variant="standby",
         )
-        inc_open = QPushButton("Open Incident Reports")
-        inc_open.setObjectName("SecondaryButton")
-        inc_open.setCursor(Qt.CursorShape.PointingHandCursor)
+        inc_open = GlassButton("Open Incident Reports", variant="secondary", icon_name="reports")
         inc_open.clicked.connect(lambda: self.open_module_requested.emit("incident_reports"))
         inc_panel.add_header_widget(inc_open)
 
@@ -321,13 +302,9 @@ class CommandCenterPage(BasePage):
             badge_text="CLEAR",
             badge_variant="planned",
         )
-        self._inc_table = QTableWidget(0, 5)
-        self._inc_table.setHorizontalHeaderLabels(
-            ["UID", "Title", "Severity", "State", "Status"]
+        self._inc_table = GlassTable(
+            0, 5, headers=["UID", "Title", "Severity", "State", "Status"]
         )
-        self._inc_table.verticalHeader().setVisible(False)
-        self._inc_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._inc_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._inc_table.setMinimumHeight(185)
         self._inc_table.itemDoubleClicked.connect(
             lambda _item: self.open_module_requested.emit("incident_reports")
@@ -350,30 +327,24 @@ class CommandCenterPage(BasePage):
         grid.setSpacing(12)
 
         # Left: Recent ML Detections + Local Threat Intel count
-        det_panel = SectionPanel(
+        det_panel = GlassPanel(
             "Recent Detections & Threat Intel",
             badge_text="ML + IOC",
             badge_variant="live",
         )
         self._ti_posture_lbl = QLabel("Local Offline IOCs: 0")
         self._ti_posture_lbl.setObjectName("MonoText")
-        ti_btn = QPushButton("Threat Intel")
-        ti_btn.setObjectName("SecondaryButton")
+        ti_btn = GlassButton("Threat Intel", variant="secondary", icon_name="intel")
         ti_btn.clicked.connect(lambda: self.open_module_requested.emit("threat_intelligence"))
-        det_btn = QPushButton("Threat Detection")
-        det_btn.setObjectName("SecondaryButton")
+        det_btn = GlassButton("Threat Detection", variant="secondary", icon_name="threat")
         det_btn.clicked.connect(lambda: self.open_module_requested.emit("threat_detection"))
         det_panel.add_header_widget(ti_btn)
         det_panel.add_header_widget(det_btn)
         det_panel.body_layout.addWidget(self._ti_posture_lbl)
 
-        self._det_table = QTableWidget(0, 5)
-        self._det_table.setHorizontalHeaderLabels(
-            ["Flow ID", "Endpoints", "Protocol", "Class", "Model"]
+        self._det_table = GlassTable(
+            0, 5, headers=["Flow ID", "Endpoints", "Protocol", "Class", "Model"]
         )
-        self._det_table.verticalHeader().setVisible(False)
-        self._det_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._det_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._det_table.setMinimumHeight(160)
         det_hdr = self._det_table.horizontalHeader()
         for col in (0, 2, 3, 4):
@@ -386,7 +357,7 @@ class CommandCenterPage(BasePage):
         grid.addWidget(det_panel, 0, 0)
 
         # Right: Incident Severity Distribution + Processing Jobs
-        jobs_panel = SectionPanel(
+        jobs_panel = GlassPanel(
             "Severity Breakdown & Processing Jobs",
             badge_text="OPERATIONS",
             badge_variant="info",
@@ -398,13 +369,9 @@ class CommandCenterPage(BasePage):
         self._sev_summary_lbl.setWordWrap(True)
         jobs_panel.body_layout.addWidget(self._sev_summary_lbl)
 
-        self._jobs_table = QTableWidget(0, 5)
-        self._jobs_table.setHorizontalHeaderLabels(
-            ["Job Type", "Target", "Status", "Progress", "Started"]
+        self._jobs_table = GlassTable(
+            0, 5, headers=["Job Type", "Target", "Status", "Progress", "Started"]
         )
-        self._jobs_table.verticalHeader().setVisible(False)
-        self._jobs_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._jobs_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._jobs_table.setMinimumHeight(160)
         job_hdr = self._jobs_table.horizontalHeader()
         for col in (0, 2, 3, 4):
@@ -430,24 +397,18 @@ class CommandCenterPage(BasePage):
             self.open_module_requested.emit(route)
 
     def _build_activity_panel(self) -> None:
-        activity_panel = SectionPanel(
+        activity_panel = GlassPanel(
             "Activity Timeline & Workstation Audit",
             badge_text="LIVE · SQLITE",
             badge_variant="live",
         )
-        logs_btn = QPushButton("Open System Logs")
-        logs_btn.setObjectName("SecondaryButton")
-        logs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        logs_btn = GlassButton("Open System Logs", variant="secondary", icon_name="logs")
         logs_btn.clicked.connect(lambda: self.open_module_requested.emit("system_logs"))
         activity_panel.add_header_widget(logs_btn)
 
-        self._activity_table = QTableWidget(0, 5)
-        self._activity_table.setHorizontalHeaderLabels(
-            ["Timestamp", "Level", "Source", "Event", "Origin"]
+        self._activity_table = GlassTable(
+            0, 5, headers=["Timestamp", "Level", "Source", "Event", "Origin"]
         )
-        self._activity_table.verticalHeader().setVisible(False)
-        self._activity_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._activity_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._activity_table.setMinimumHeight(200)
         self._activity_table.itemDoubleClicked.connect(
             lambda _item: self.open_module_requested.emit("system_logs")

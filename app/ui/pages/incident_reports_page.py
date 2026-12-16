@@ -8,7 +8,6 @@ from typing import Any
 
 from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDateEdit,
@@ -20,13 +19,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QPlainTextEdit,
     QProgressBar,
-    QPushButton,
     QScrollArea,
     QSplitter,
-    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -45,32 +41,40 @@ from app.services.orchestration_service import OrchestrationService
 from app.services.report_service import ReportService
 from app.services.system_status import SystemStatusSnapshot
 from app.ui.components.empty_state import EmptyStateWidget
-from app.ui.components.metric_card import MetricCard
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.glass import (
+    GlassButton,
+    GlassDialog,
+    GlassInput,
+    GlassSearchBar,
+    GlassTable,
+    GlassToggle,
+    apply_glass_tabs,
+)
+from app.ui.components.metric_card import GlassCard
+from app.ui.components.section_panel import GlassPanel
+from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
-from app.ui.resources.icons import render_svg_icon
 from app.workers.incident_workers import ReportExportWorker
 from app.workers.ingestion_workers import WorkerCoordinator
 
 logger = get_logger("ui.incident_reports")
 
 
-class _ManualIncidentDialog(QDialog):
+class _ManualIncidentDialog(GlassDialog):
     """Modal dialog for analyst-initiated manual incident documentation."""
 
     def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Create Manual Security Incident")
-        self.setMinimumWidth(460)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
+        super().__init__(
+            "Create Manual Security Incident",
+            subtitle="Document an analyst-initiated incident case with full audit trail.",
+            icon_name="reports",
+            parent=parent,
+        )
+        self.setMinimumWidth(470)
 
         form = QFormLayout()
-        self.title_edit = QLineEdit()
-        self.title_edit.setPlaceholderText("Concise incident title...")
-        self.category_edit = QLineEdit("Security Investigation")
+        self.title_edit = GlassInput("Concise incident title...")
+        self.category_edit = GlassInput(text="Security Investigation")
         self.severity_combo = QComboBox()
         for sev in ("Critical", "High", "Medium", "Low", "Informational"):
             self.severity_combo.addItem(sev, sev)
@@ -80,7 +84,7 @@ class _ManualIncidentDialog(QDialog):
         self.confirm_combo.addItem("Suspected (Unverified)", "Suspected")
         self.confirm_combo.addItem("Confirmed (Analyst Attested)", "Confirmed")
 
-        self.analyst_edit = QLineEdit("Local Analyst")
+        self.analyst_edit = GlassInput(text="Local Analyst")
         self.desc_edit = QPlainTextEdit()
         self.desc_edit.setPlaceholderText("Narrative description & initial observations...")
         self.desc_edit.setMaximumHeight(110)
@@ -91,14 +95,14 @@ class _ManualIncidentDialog(QDialog):
         form.addRow("Confirmation:", self.confirm_combo)
         form.addRow("Analyst:", self.analyst_edit)
         form.addRow("Description:", self.desc_edit)
-        layout.addLayout(form)
+        self.body_layout.addLayout(form)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.body_layout.addWidget(buttons)
 
 
 class IncidentReportsPage(BasePage):
@@ -123,7 +127,7 @@ class IncidentReportsPage(BasePage):
         self._active_worker: ReportExportWorker | None = None
         self._current_incident_id: int | None = None
         self._current_bundle: dict[str, Any] | None = None
-        self._metric_cards: dict[str, MetricCard] = {}
+        self._metric_cards: dict[str, GlassCard] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -136,8 +140,8 @@ class IncidentReportsPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(20, 18, 20, 20)
-        self._root_layout.setSpacing(14)
+        self._root_layout.setContentsMargins(14, 10, 14, 16)
+        self._root_layout.setSpacing(12)
         scroll.setWidget(container)
 
         self._build_header_strip()
@@ -153,7 +157,7 @@ class IncidentReportsPage(BasePage):
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(12)
 
-        layout.addWidget(StatusBadge("PHASE 7 · INCIDENT REPORTS", "live"))
+        layout.addWidget(GlassBadge("PHASE 7 · INCIDENT REPORTS", "live"))
         note = QLabel(
             "Manage Suspected vs Confirmed incident lifecycles, inspect SHA-256 verified evidence "
             "separated from ML hypotheses, record notes, and export ReportLab PDF & JSON reports."
@@ -162,14 +166,11 @@ class IncidentReportsPage(BasePage):
         note.setWordWrap(True)
         layout.addWidget(note, 1)
 
-        new_btn = QPushButton("New Manual Incident")
-        new_btn.setObjectName("PrimaryButton")
-        new_btn.setIcon(render_svg_icon("reports", "#FFFFFF", size=14))
+        new_btn = GlassButton("New Manual Incident", variant="primary", icon_name="reports")
         new_btn.clicked.connect(self._on_new_manual_clicked)
         layout.addWidget(new_btn)
 
-        refresh_btn = QPushButton("Refresh")
-        refresh_btn.setObjectName("SecondaryButton")
+        refresh_btn = GlassButton("Refresh", variant="secondary", icon_name="refresh")
         refresh_btn.clicked.connect(lambda: self.reload_incidents(select_latest=False))
         layout.addWidget(refresh_btn)
 
@@ -187,7 +188,7 @@ class IncidentReportsPage(BasePage):
             ("reports_cnt", "Exported Reports", "0", "Completed PDF / JSON artifacts"),
         )
         for col, (key, label, val, detail) in enumerate(defs):
-            card = MetricCard(label, val, detail, state="standby", is_demo=False)
+            card = GlassCard(label, val, detail, state="standby", is_demo=False)
             self._metric_cards[key] = card
             grid.addWidget(card, 0, col)
             grid.setColumnStretch(col, 1)
@@ -198,15 +199,14 @@ class IncidentReportsPage(BasePage):
         self._root_layout.addWidget(splitter, 1)
 
         # Top: Searchable / filterable incident queue
-        queue_panel = SectionPanel(
+        queue_panel = GlassPanel(
             "Incident Queue & Filter Controls",
             badge_text="CASE REGISTRY",
             badge_variant="info",
         )
         flt_row = QHBoxLayout()
         flt_row.setSpacing(8)
-        self._search_edit = QLineEdit()
-        self._search_edit.setPlaceholderText("Search by UID, title, category, or analyst...")
+        self._search_edit = GlassSearchBar("Search by UID, title, category, or analyst...")
         self._search_edit.textChanged.connect(lambda: self.reload_incidents(select_latest=False))
 
         self._sev_filter = QComboBox()
@@ -253,8 +253,7 @@ class IncidentReportsPage(BasePage):
         self._date_to.setCalendarPopup(True)
         self._date_to.dateChanged.connect(lambda: self.reload_incidents(select_latest=False))
 
-        clear_btn = QPushButton("Clear Filters")
-        clear_btn.setObjectName("ActionButton")
+        clear_btn = GlassButton("Clear Filters", variant="secondary")
         clear_btn.clicked.connect(self._clear_filters)
 
         flt_row2.addWidget(self._date_filter_cb)
@@ -264,9 +263,10 @@ class IncidentReportsPage(BasePage):
         flt_row2.addStretch(1)
         queue_panel.body_layout.addLayout(flt_row2)
 
-        self._incident_table = QTableWidget(0, 8)
-        self._incident_table.setHorizontalHeaderLabels(
-            [
+        self._incident_table = GlassTable(
+            0,
+            8,
+            headers=[
                 "ID",
                 "UID",
                 "Title",
@@ -275,12 +275,8 @@ class IncidentReportsPage(BasePage):
                 "Status",
                 "Analyst",
                 "Updated UTC",
-            ]
+            ],
         )
-        self._incident_table.verticalHeader().setVisible(False)
-        self._incident_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._incident_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self._incident_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._incident_table.setSortingEnabled(True)
         self._incident_table.setMinimumHeight(140)
         hdr = self._incident_table.horizontalHeader()
@@ -293,6 +289,7 @@ class IncidentReportsPage(BasePage):
 
         # Bottom: Detail workbench tabs
         self._detail_tabs = QTabWidget()
+        apply_glass_tabs(self._detail_tabs)
         self._detail_tabs.addTab(self._build_overview_tab(), "Overview · Lifecycle")
         self._detail_tabs.addTab(self._build_evidence_tab(), "Centralized Evidence")
         self._detail_tabs.addTab(self._build_timeline_tab(), "Investigation Timeline")
@@ -337,15 +334,14 @@ class IncidentReportsPage(BasePage):
         self._edit_confirm.addItem("Suspected (Unverified)", "Suspected")
         self._edit_confirm.addItem("Confirmed (Analyst Attested)", "Confirmed")
 
-        self._edit_analyst = QLineEdit()
-        self._edit_analyst.setPlaceholderText("Assigned analyst...")
-        self._edit_reason = QLineEdit()
-        self._edit_reason.setPlaceholderText("Transition reason for audit log...")
+        self._edit_analyst = GlassInput("Assigned analyst...")
+        self._edit_reason = GlassInput("Transition reason for audit log...")
 
-        self._save_lifecycle_btn = QPushButton("Save Lifecycle Update")
-        self._save_lifecycle_btn.setObjectName("PrimaryButton")
+        self._save_lifecycle_btn = GlassButton(
+            "Save Lifecycle Update", variant="primary", icon_name="check"
+        )
         self._save_lifecycle_btn.clicked.connect(self._on_save_lifecycle_clicked)
-        self._lifecycle_badge = StatusBadge("IDLE", "standby")
+        self._lifecycle_badge = GlassBadge("IDLE", "standby")
 
         ctrl_row1.addWidget(QLabel("Severity:"))
         ctrl_row1.addWidget(self._edit_sev)
@@ -371,12 +367,9 @@ class IncidentReportsPage(BasePage):
         layout.addWidget(self._overview_summary)
 
         layout.addWidget(QLabel("Immutable Incident Audit History:"))
-        self._history_table = QTableWidget(0, 6)
-        self._history_table.setHorizontalHeaderLabels(
-            ["Timestamp UTC", "Event", "Actor", "Previous", "New", "Detail"]
+        self._history_table = GlassTable(
+            0, 6, headers=["Timestamp UTC", "Event", "Actor", "Previous", "New", "Detail"]
         )
-        self._history_table.verticalHeader().setVisible(False)
-        self._history_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hdr = self._history_table.horizontalHeader()
         for col in (0, 1, 2, 3, 4):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -400,8 +393,7 @@ class IncidentReportsPage(BasePage):
         self._ev_tier_filter.currentIndexChanged.connect(self._render_evidence_table)
 
         self._link_inv_combo = QComboBox()
-        self._link_inv_btn = QPushButton("Link Investigation")
-        self._link_inv_btn.setObjectName("SecondaryButton")
+        self._link_inv_btn = GlassButton("Link Investigation", variant="secondary")
         self._link_inv_btn.clicked.connect(self._on_link_investigation_clicked)
 
         top_row.addWidget(self._ev_tier_filter, 2)
@@ -410,13 +402,19 @@ class IncidentReportsPage(BasePage):
         top_row.addWidget(self._link_inv_btn)
         layout.addLayout(top_row)
 
-        self._evidence_table = QTableWidget(0, 7)
-        self._evidence_table.setHorizontalHeaderLabels(
-            ["UID", "Type", "Epistemic Tier", "Source", "Origin Ref", "Analyst?", "SHA-256"]
+        self._evidence_table = GlassTable(
+            0,
+            7,
+            headers=[
+                "UID",
+                "Type",
+                "Epistemic Tier",
+                "Source",
+                "Origin Ref",
+                "Analyst?",
+                "SHA-256",
+            ],
         )
-        self._evidence_table.verticalHeader().setVisible(False)
-        self._evidence_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._evidence_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         hdr = self._evidence_table.horizontalHeader()
         for col in (0, 1, 2, 3, 5, 6):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -435,12 +433,9 @@ class IncidentReportsPage(BasePage):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(8, 10, 8, 8)
-        self._timeline_table = QTableWidget(0, 4)
-        self._timeline_table.setHorizontalHeaderLabels(
-            ["Timestamp", "Source / Agent", "Origin Reference", "Summary"]
+        self._timeline_table = GlassTable(
+            0, 4, headers=["Timestamp", "Source / Agent", "Origin Reference", "Summary"]
         )
-        self._timeline_table.verticalHeader().setVisible(False)
-        self._timeline_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hdr = self._timeline_table.horizontalHeader()
         for col in (0, 1, 2):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -461,13 +456,11 @@ class IncidentReportsPage(BasePage):
         self._note_type_combo.addItem("Analyst Conclusion", "conclusion")
         self._note_type_combo.addItem("Triage Action Log", "action_log")
 
-        self._note_author_edit = QLineEdit("Local Analyst")
-        self._note_content_edit = QLineEdit()
-        self._note_content_edit.setPlaceholderText(
+        self._note_author_edit = GlassInput(text="Local Analyst")
+        self._note_content_edit = GlassInput(
             "Document investigation findings, verification steps, or conclusions..."
         )
-        self._add_note_btn = QPushButton("Add Note")
-        self._add_note_btn.setObjectName("PrimaryButton")
+        self._add_note_btn = GlassButton("Add Note", variant="primary", icon_name="plus")
         self._add_note_btn.clicked.connect(self._on_add_note_clicked)
 
         form_row.addWidget(self._note_type_combo)
@@ -476,12 +469,9 @@ class IncidentReportsPage(BasePage):
         form_row.addWidget(self._add_note_btn)
         layout.addLayout(form_row)
 
-        self._notes_table = QTableWidget(0, 5)
-        self._notes_table.setHorizontalHeaderLabels(
-            ["Created UTC", "UID", "Type", "Author", "Content"]
+        self._notes_table = GlassTable(
+            0, 5, headers=["Created UTC", "UID", "Type", "Author", "Content"]
         )
-        self._notes_table.verticalHeader().setVisible(False)
-        self._notes_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hdr = self._notes_table.horizontalHeader()
         for col in (0, 1, 2, 3):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -497,19 +487,19 @@ class IncidentReportsPage(BasePage):
 
         ctrl_row = QHBoxLayout()
         ctrl_row.setSpacing(8)
-        self._export_name_edit = QLineEdit()
-        self._export_name_edit.setPlaceholderText(
+        self._export_name_edit = GlassInput(
             "Optional filename stem (no slashes/traversal; saved in data/reports/)..."
         )
-        self._force_regen_cb = QCheckBox("Force Regenerate")
-        self._export_pdf_btn = QPushButton("Export PDF Report")
-        self._export_pdf_btn.setObjectName("PrimaryButton")
+        self._force_regen_cb = GlassToggle("Force Regenerate")
+        self._export_pdf_btn = GlassButton(
+            "Export PDF Report", variant="primary", icon_name="export"
+        )
         self._export_pdf_btn.clicked.connect(lambda: self._start_export("PDF"))
-        self._export_json_btn = QPushButton("Export JSON Report")
-        self._export_json_btn.setObjectName("SecondaryButton")
+        self._export_json_btn = GlassButton(
+            "Export JSON Report", variant="secondary", icon_name="export"
+        )
         self._export_json_btn.clicked.connect(lambda: self._start_export("JSON"))
-        self._cancel_export_btn = QPushButton("Cancel")
-        self._cancel_export_btn.setObjectName("DangerButton")
+        self._cancel_export_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
         self._cancel_export_btn.setEnabled(False)
         self._cancel_export_btn.clicked.connect(self._on_cancel_export_clicked)
 
@@ -530,13 +520,9 @@ class IncidentReportsPage(BasePage):
         prog_row.addWidget(self._export_status_lbl, 2)
         layout.addLayout(prog_row)
 
-        self._reports_table = QTableWidget(0, 7)
-        self._reports_table.setHorizontalHeaderLabels(
-            ["ID", "Report UID", "Format", "Status", "File Name", "Size", "SHA-256"]
+        self._reports_table = GlassTable(
+            0, 7, headers=["ID", "Report UID", "Format", "Status", "File Name", "Size", "SHA-256"]
         )
-        self._reports_table.verticalHeader().setVisible(False)
-        self._reports_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._reports_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         hdr = self._reports_table.horizontalHeader()
         for col in (0, 1, 2, 3, 5, 6):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)

@@ -1,15 +1,15 @@
-"""Workstation settings and configuration inspection page."""
+"""Workstation Liquid Glass settings, accessibility, and configuration page."""
 
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QHBoxLayout,
     QHeaderView,
-    QPushButton,
+    QLabel,
     QScrollArea,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -17,15 +17,17 @@ from PySide6.QtWidgets import (
 
 from app.config.settings import AppSettings
 from app.services.system_status import SystemStatusSnapshot
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.glass import GlassButton, GlassPanel, GlassTable, GlassToggle
+from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
+from app.ui.themes.dark_theme import prefers_reduced_motion
 
 
 class SettingsPage(BasePage):
-    """Read-only configuration, runtime paths, and AI endpoint posture view."""
+    """Configuration inspection, accessibility preferences, and AI endpoint posture view."""
 
     about_requested = Signal()
+    reduced_motion_changed = Signal(bool)
 
     def __init__(self, settings: AppSettings, parent=None) -> None:
         super().__init__(parent)
@@ -36,49 +38,91 @@ class SettingsPage(BasePage):
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         outer.addWidget(scroll)
 
         container = QWidget()
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(18, 16, 18, 18)
+        layout.setContentsMargins(14, 10, 14, 16)
         layout.setSpacing(14)
         scroll.setWidget(container)
 
+        # Appearance & Accessibility Liquid Glass controls
+        ux_panel = GlassPanel(
+            "Liquid Glass Interface & Accessibility",
+            badge_text="ACCESSIBILITY",
+            badge_variant="active",
+        )
+        ux_row = QHBoxLayout()
+        ux_row.setSpacing(12)
+
+        self._reduced_motion_toggle = GlassToggle(
+            "Reduced Motion (Disable page cross-fades & animated switches)",
+            checked=prefers_reduced_motion(settings),
+        )
+        self._reduced_motion_toggle.toggled.connect(self._on_reduced_motion_toggled)
+        ux_row.addWidget(self._reduced_motion_toggle)
+        ux_row.addStretch(1)
+
+        ux_note = QLabel(
+            "Also honors AEGIS_REDUCED_MOTION=1 for accessibility & low-power devices."
+        )
+        ux_note.setObjectName("MutedText")
+        ux_note.setWordWrap(True)
+        ux_row.addWidget(ux_note)
+        ux_panel.body_layout.addLayout(ux_row)
+        layout.addWidget(ux_panel)
+
         # Runtime configuration table
-        cfg_panel = SectionPanel(
+        cfg_panel = GlassPanel(
             "Validated Workstation Configuration (Redacted)",
             badge_text="PYDANTIC · READ-ONLY",
             badge_variant="live",
         )
-        self._config_table = QTableWidget(0, 2)
-        self._config_table.setHorizontalHeaderLabels(["Setting Key", "Active Value"])
-        self._config_table.verticalHeader().setVisible(False)
-        self._config_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._config_table.setMinimumHeight(260)
+        self._config_table = GlassTable(0, 2, headers=["Setting Key", "Active Value"])
+        self._config_table.setMinimumHeight(250)
         c_header = self._config_table.horizontalHeader()
         c_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         c_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         cfg_panel.body_layout.addWidget(self._config_table)
         layout.addWidget(cfg_panel)
 
-        # Future AI service endpoints
-        ai_panel = SectionPanel(
-            "Local AI & Service Endpoints (Standby — Phase 4/5)",
-            badge_text="STANDBY · PHASE 4+",
-            badge_variant="standby",
+        # Local AI & Intelligence service endpoints
+        ai_panel = GlassPanel(
+            "Local AI & Threat Intelligence Posture",
+            badge_text="OFFLINE-FIRST",
+            badge_variant="info",
         )
-        ai_table = QTableWidget(2, 3)
-        ai_table.setHorizontalHeaderLabels(["Service", "Configured Endpoint", "Current State"])
-        ai_table.verticalHeader().setVisible(False)
-        ai_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        ai_table.setMinimumHeight(104)
-        ai_table.setMaximumHeight(120)
-        ai_table.setItem(0, 0, QTableWidgetItem("Ollama Local LLM Runtime"))
-        ai_table.setItem(0, 1, QTableWidgetItem(self._settings.ollama_base_url))
-        ai_table.setItem(0, 2, QTableWidgetItem("DISABLED (Phase 5 Target)"))
-        ai_table.setItem(1, 0, QTableWidgetItem("Internal FastAPI AI Bridge"))
-        ai_table.setItem(1, 1, QTableWidgetItem(self._settings.ai_service_url))
-        ai_table.setItem(1, 2, QTableWidgetItem("DISABLED (Phase 4+ Target)"))
+        ai_table = GlassTable(3, 3, headers=["Service", "Configured Endpoint", "Current State"])
+        ai_table.setMinimumHeight(124)
+        ai_table.setMaximumHeight(150)
+        llm_state = (
+            f"ENABLED ({settings.ollama_model})"
+            if settings.llm_enabled
+            else "STANDBY (Deterministic Agent Fallback Active)"
+        )
+        ti_state = (
+            "ENABLED (Opt-In External)"
+            if settings.threat_intel_external_enabled
+            else "OFFLINE ONLY (Private IPs Protected)"
+        )
+        rows = [
+            ("Ollama Local LLM Runtime", settings.ollama_base_url, llm_state),
+            (
+                "Threat Intelligence HTTP Adapter",
+                settings.threat_intel_external_url or "Local Offline Catalog Only",
+                ti_state,
+            ),
+            ("LangGraph Investigation Guardrails", "In-Process StateGraph", (
+                f"ACTIVE (Max {settings.max_investigation_steps} steps, "
+                f"{settings.investigation_timeout_sec}s timeout)"
+            )),
+        ]
+        for idx, (svc, endpoint, state) in enumerate(rows):
+            ai_table.setItem(idx, 0, QTableWidgetItem(svc))
+            ai_table.setItem(idx, 1, QTableWidgetItem(endpoint))
+            ai_table.setItem(idx, 2, QTableWidgetItem(state))
+
         a_header = ai_table.horizontalHeader()
         a_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         a_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
@@ -88,17 +132,23 @@ class SettingsPage(BasePage):
 
         # Footer action row
         footer = QHBoxLayout()
-        footer.addWidget(StatusBadge("SECRETS NEVER EXPOSED IN UI OR LOGS", "info"))
+        footer.addWidget(GlassBadge("SECRETS NEVER EXPOSED IN UI OR LOGS", "info"))
         footer.addStretch(1)
 
-        about_btn = QPushButton("About AEGIS Foundation")
-        about_btn.setObjectName("ActionButton")
-        about_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        about_btn = GlassButton(
+            "About AEGIS Workstation",
+            variant="primary",
+            icon_name="shield",
+        )
         about_btn.clicked.connect(self.about_requested.emit)
         footer.addWidget(about_btn)
 
         layout.addLayout(footer)
         layout.addStretch(1)
+
+    def _on_reduced_motion_toggled(self, enabled: bool) -> None:
+        os.environ["AEGIS_REDUCED_MOTION"] = "1" if enabled else "0"
+        self.reduced_motion_changed.emit(enabled)
 
     def refresh(self, snapshot: SystemStatusSnapshot) -> None:
         """Render safe configuration keys and runtime storage paths."""

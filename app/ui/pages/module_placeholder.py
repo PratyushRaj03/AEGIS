@@ -14,8 +14,8 @@ from PySide6.QtWidgets import (
 
 from app.services.system_status import ModuleDescriptor
 from app.ui.components.empty_state import EmptyStateWidget
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.section_panel import GlassPanel as SectionPanel
+from app.ui.components.status_badge import GlassBadge as StatusBadge
 from app.ui.pages.base_page import BasePage
 from app.ui.themes.dark_theme import COLORS
 

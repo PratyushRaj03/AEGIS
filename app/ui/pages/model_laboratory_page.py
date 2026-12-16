@@ -5,10 +5,8 @@ from __future__ import annotations
 import json
 
 import pyqtgraph as pg
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -17,14 +15,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QPlainTextEdit,
     QProgressBar,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSpinBox,
-    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -34,12 +29,19 @@ from PySide6.QtWidgets import (
 from app.ml.trainer import SUPPORTED_ALGORITHMS, TrainingConfig
 from app.services.ml_service import MLService
 from app.services.system_status import SystemStatusSnapshot
+from app.ui.components.chart_theme import style_plot_widget
 from app.ui.components.empty_state import EmptyStateWidget
-from app.ui.components.metric_card import MetricCard
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.glass import (
+    GlassButton,
+    GlassInput,
+    GlassTable,
+    GlassToggle,
+    apply_glass_tabs,
+)
+from app.ui.components.metric_card import GlassCard
+from app.ui.components.section_panel import GlassPanel
+from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
-from app.ui.resources.icons import render_svg_icon
 from app.ui.themes.dark_theme import COLORS
 from app.workers.ingestion_workers import WorkerCoordinator
 from app.workers.ml_workers import (
@@ -66,7 +68,7 @@ class ModelLaboratoryPage(BasePage):
         self._active_worker: (
             MLTrainingWorker | CrossDatasetEvaluationWorker | GeneralizationAuditWorker | None
         ) = None
-        self._metric_cards: dict[str, MetricCard] = {}
+        self._metric_cards: dict[str, GlassCard] = {}
         self._dataset_ids: list[int] = []
         self._experiment_ids: list[int] = []
         self._model_ids: list[int] = []
@@ -84,7 +86,7 @@ class ModelLaboratoryPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
+        self._root_layout.setContentsMargins(14, 10, 14, 16)
         self._root_layout.setSpacing(12)
         scroll.setWidget(container)
 
@@ -105,7 +107,7 @@ class ModelLaboratoryPage(BasePage):
 
         row1 = QHBoxLayout()
         row1.setSpacing(8)
-        row1.addWidget(StatusBadge("SCHEMA: aegis.flow.v1", "info"))
+        row1.addWidget(GlassBadge("SCHEMA: aegis.flow.v1", "info"))
 
         self._dataset_readiness_lbl = QLabel("Checking imported datasets...")
         self._dataset_readiness_lbl.setObjectName("MutedText")
@@ -114,17 +116,12 @@ class ModelLaboratoryPage(BasePage):
         )
         row1.addWidget(self._dataset_readiness_lbl, 1)
 
-        self._cancel_btn = QPushButton("Cancel Training")
-        self._cancel_btn.setObjectName("ActionButton")
+        self._cancel_btn = GlassButton("Cancel Training", variant="danger", icon_name="cancel")
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
         row1.addWidget(self._cancel_btn)
 
-        refresh_btn = QPushButton(" Refresh")
-        refresh_btn.setObjectName("ActionButton")
-        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh_btn.setIcon(render_svg_icon("refresh", COLORS["text_primary"], size=14))
-        refresh_btn.setIconSize(QSize(14, 14))
+        refresh_btn = GlassButton("Refresh", variant="secondary", icon_name="refresh")
         refresh_btn.clicked.connect(self.reload_all_views)
         row1.addWidget(refresh_btn)
         outer.addLayout(row1)
@@ -170,7 +167,7 @@ class ModelLaboratoryPage(BasePage):
             ("schema", "Feature Schema", "aegis.flow.v1", "24 canonical fields", False),
         )
         for col, (key, title, val, detail, is_demo) in enumerate(specs):
-            card = MetricCard(title, val, detail, state="planned", is_demo=is_demo)
+            card = GlassCard(title, val, detail, state="planned", is_demo=is_demo)
             self._metric_cards[key] = card
             grid.addWidget(card, 0, col)
             grid.setColumnStretch(col, 1)
@@ -179,6 +176,7 @@ class ModelLaboratoryPage(BasePage):
 
     def _build_tabs(self) -> None:
         self._tabs = QTabWidget()
+        apply_glass_tabs(self._tabs)
         self._tabs.addTab(self._build_overview_tab(), "Model Overview")
         self._tabs.addTab(self._build_training_tab(), "Training Workspace")
         self._tabs.addTab(self._build_evaluation_tab(), "Evaluation Workspace")
@@ -209,18 +207,24 @@ class ModelLaboratoryPage(BasePage):
         )
         layout.addWidget(self._overview_empty)
 
-        self._overview_panel = SectionPanel(
+        self._overview_panel = GlassPanel(
             "Model Portfolio & Latest Held-Out Performance",
             badge_text="LIVE REGISTRY",
             badge_variant="live",
         )
-        self._overview_table = QTableWidget(0, 7)
-        self._overview_table.setHorizontalHeaderLabels(
-            ["Model Name", "Version", "Type", "Algorithm", "Dataset", "Status", "Test Metric"]
+        self._overview_table = GlassTable(
+            0,
+            7,
+            headers=[
+                "Model Name",
+                "Version",
+                "Type",
+                "Algorithm",
+                "Dataset",
+                "Status",
+                "Test Metric",
+            ],
         )
-        self._overview_table.verticalHeader().setVisible(False)
-        self._overview_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._overview_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._overview_table.setMinimumHeight(240)
         hdr = self._overview_table.horizontalHeader()
         for col in (1, 2, 3, 5, 6):
@@ -242,7 +246,7 @@ class ModelLaboratoryPage(BasePage):
         layout.setContentsMargins(10, 12, 10, 10)
         layout.setSpacing(12)
 
-        cfg_panel = SectionPanel(
+        cfg_panel = GlassPanel(
             "Experiment & Training Configuration",
             badge_text="LEAKAGE-SAFE",
             badge_variant="info",
@@ -253,7 +257,7 @@ class ModelLaboratoryPage(BasePage):
         self._train_dataset_combo = QComboBox()
         form.addRow("Imported Dataset:", self._train_dataset_combo)
 
-        self._model_name_input = QLineEdit("aegis_flow_classifier")
+        self._model_name_input = GlassInput("Model name", text="aegis_flow_classifier")
         form.addRow("Model Name:", self._model_name_input)
 
         self._algorithm_combo = QComboBox()
@@ -315,24 +319,21 @@ class ModelLaboratoryPage(BasePage):
         self._contamination_spin.setEnabled(False)
         form.addRow("Anomaly Contamination:", self._contamination_spin)
 
-        self._balanced_cb = QCheckBox("Use class_weight='balanced' (supervised)")
-        self._balanced_cb.setChecked(True)
+        self._balanced_cb = GlassToggle("Use class_weight='balanced' (supervised)", checked=True)
         form.addRow("Imbalance Handling:", self._balanced_cb)
 
-        self._dedup_cb = QCheckBox("Deduplicate feature vectors before splitting")
-        self._dedup_cb.setChecked(True)
+        self._dedup_cb = GlassToggle("Deduplicate feature vectors before splitting", checked=True)
         form.addRow("Leakage Prevention:", self._dedup_cb)
 
-        self._scale_cb = QCheckBox("Apply StandardScaler (fit on X_train only)")
-        self._scale_cb.setChecked(False)
+        self._scale_cb = GlassToggle("Apply StandardScaler (fit on X_train only)", checked=False)
         form.addRow("Scaling:", self._scale_cb)
 
         cfg_panel.body_layout.addLayout(form)
 
         btn_row = QHBoxLayout()
-        self._start_train_btn = QPushButton("Start Training Job")
-        self._start_train_btn.setObjectName("ActionButton")
-        self._start_train_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._start_train_btn = GlassButton(
+            "Start Training Job", variant="primary", icon_name="models"
+        )
         self._start_train_btn.clicked.connect(self._on_start_training_clicked)
         btn_row.addWidget(self._start_train_btn)
         btn_row.addStretch(1)
@@ -340,7 +341,7 @@ class ModelLaboratoryPage(BasePage):
 
         layout.addWidget(cfg_panel, 0, 0)
 
-        log_panel = SectionPanel(
+        log_panel = GlassPanel(
             "Training Execution & Data Leakage Audit Output",
             badge_text="REPRODUCIBLE LOG",
             badge_variant="live",
@@ -384,17 +385,14 @@ class ModelLaboratoryPage(BasePage):
         top_grid = QGridLayout()
         top_grid.setSpacing(10)
 
-        split_panel = SectionPanel(
+        split_panel = GlassPanel(
             "Train vs Validation vs Test Metrics",
             badge_text="HELD-OUT TEST",
             badge_variant="live",
         )
-        self._split_metrics_table = QTableWidget(0, 4)
-        self._split_metrics_table.setHorizontalHeaderLabels(
-            ["Metric", "Train", "Validation", "Final Test"]
+        self._split_metrics_table = GlassTable(
+            0, 4, headers=["Metric", "Train", "Validation", "Final Test"]
         )
-        self._split_metrics_table.verticalHeader().setVisible(False)
-        self._split_metrics_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._split_metrics_table.setMinimumHeight(180)
         s_hdr = self._split_metrics_table.horizontalHeader()
         s_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -403,13 +401,12 @@ class ModelLaboratoryPage(BasePage):
         split_panel.body_layout.addWidget(self._split_metrics_table)
         top_grid.addWidget(split_panel, 0, 0)
 
-        cm_panel = SectionPanel(
+        cm_panel = GlassPanel(
             "Confusion Matrix (Final Test Split)",
             badge_text="EVALUATION",
             badge_variant="info",
         )
-        self._cm_table = QTableWidget(0, 0)
-        self._cm_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._cm_table = GlassTable(0, 0)
         self._cm_table.setMinimumHeight(180)
         cm_panel.body_layout.addWidget(self._cm_table)
         top_grid.addWidget(cm_panel, 0, 1)
@@ -421,17 +418,14 @@ class ModelLaboratoryPage(BasePage):
         mid_grid = QGridLayout()
         mid_grid.setSpacing(10)
 
-        class_panel = SectionPanel(
+        class_panel = GlassPanel(
             "Per-Class Test Classification Report",
             badge_text="CLASS METRICS",
             badge_variant="info",
         )
-        self._class_report_table = QTableWidget(0, 5)
-        self._class_report_table.setHorizontalHeaderLabels(
-            ["Class", "Precision", "Recall", "F1-Score", "Support"]
+        self._class_report_table = GlassTable(
+            0, 5, headers=["Class", "Precision", "Recall", "F1-Score", "Support"]
         )
-        self._class_report_table.verticalHeader().setVisible(False)
-        self._class_report_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._class_report_table.setMinimumHeight(140)
         c_hdr = self._class_report_table.horizontalHeader()
         c_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -440,7 +434,7 @@ class ModelLaboratoryPage(BasePage):
         class_panel.body_layout.addWidget(self._class_report_table)
         mid_grid.addWidget(class_panel, 0, 0)
 
-        audit_panel = SectionPanel(
+        audit_panel = GlassPanel(
             "Leakage Audit & Threshold Provenance",
             badge_text="AUDIT",
             badge_variant="live",
@@ -460,22 +454,14 @@ class ModelLaboratoryPage(BasePage):
         chart_grid.setSpacing(10)
 
         self._cmp_plot = pg.PlotWidget()
-        self._cmp_plot.setBackground(COLORS["bg_input"])
-        self._cmp_plot.showGrid(x=True, y=True, alpha=0.2)
-        self._cmp_plot.setTitle(
-            "Model Comparison (Test F1 / ROC-AUC)", color=COLORS["text_primary"], size="10pt"
+        style_plot_widget(
+            self._cmp_plot, title="Model Comparison (Test F1 / ROC-AUC)", y_label="Score"
         )
-        self._cmp_plot.setLabel("left", "Score", color=COLORS["text_secondary"])
         self._cmp_plot.setMinimumHeight(180)
         chart_grid.addWidget(self._cmp_plot, 0, 0)
 
         self._fi_plot = pg.PlotWidget()
-        self._fi_plot.setBackground(COLORS["bg_input"])
-        self._fi_plot.showGrid(x=True, y=True, alpha=0.2)
-        self._fi_plot.setTitle(
-            "Top Feature Importances", color=COLORS["text_primary"], size="10pt"
-        )
-        self._fi_plot.setLabel("left", "Importance", color=COLORS["text_secondary"])
+        style_plot_widget(self._fi_plot, title="Top Feature Importances", y_label="Importance")
         self._fi_plot.setMinimumHeight(180)
         chart_grid.addWidget(self._fi_plot, 0, 1)
 
@@ -494,7 +480,7 @@ class ModelLaboratoryPage(BasePage):
         layout.setContentsMargins(10, 12, 10, 10)
         layout.setSpacing(10)
 
-        cfg_panel = SectionPanel(
+        cfg_panel = GlassPanel(
             "Cross-Dataset Generalization Runner (Zero Leakage)",
             badge_text="BINARY TRANSFER",
             badge_variant="info",
@@ -524,8 +510,7 @@ class ModelLaboratoryPage(BasePage):
         self._cross_external_combo = QComboBox()
         form.addRow("External Evaluation Dataset:", self._cross_external_combo)
 
-        self._cross_exp_name_input = QLineEdit("")
-        self._cross_exp_name_input.setPlaceholderText(
+        self._cross_exp_name_input = GlassInput(
             "Optional name, e.g. Experiment A: Morning -> Afternoon DDoS"
         )
         form.addRow("Experiment Title:", self._cross_exp_name_input)
@@ -535,9 +520,9 @@ class ModelLaboratoryPage(BasePage):
         form.addRow("Label Mapping:", lbl_map)
 
         btn_row = QHBoxLayout()
-        self._run_cross_btn = QPushButton("Run Cross-Dataset Evaluation")
-        self._run_cross_btn.setObjectName("ActionButton")
-        self._run_cross_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._run_cross_btn = GlassButton(
+            "Run Cross-Dataset Evaluation", variant="primary", icon_name="models"
+        )
         self._run_cross_btn.clicked.connect(self._on_run_cross_eval_clicked)
         btn_row.addWidget(self._run_cross_btn)
         btn_row.addStretch(1)
@@ -562,17 +547,14 @@ class ModelLaboratoryPage(BasePage):
         top_grid = QGridLayout()
         top_grid.setSpacing(10)
 
-        metrics_panel = SectionPanel(
+        metrics_panel = GlassPanel(
             "In-Domain Test vs Cross-Dataset Metrics",
             badge_text="NO EXTERNAL REFIT",
             badge_variant="live",
         )
-        self._cross_metrics_table = QTableWidget(0, 4)
-        self._cross_metrics_table.setHorizontalHeaderLabels(
-            ["Metric", "In-Domain Test", "Cross-Dataset", "Delta"]
+        self._cross_metrics_table = GlassTable(
+            0, 4, headers=["Metric", "In-Domain Test", "Cross-Dataset", "Delta"]
         )
-        self._cross_metrics_table.verticalHeader().setVisible(False)
-        self._cross_metrics_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._cross_metrics_table.setMinimumHeight(210)
         cm_hdr = self._cross_metrics_table.horizontalHeader()
         cm_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -581,22 +563,18 @@ class ModelLaboratoryPage(BasePage):
         metrics_panel.body_layout.addWidget(self._cross_metrics_table)
         top_grid.addWidget(metrics_panel, 0, 0)
 
-        cm_panel = SectionPanel(
+        cm_panel = GlassPanel(
             "External Confusion Matrix & Class Breakdown",
             badge_text="UNSEEN DATA",
             badge_variant="info",
         )
-        self._cross_cm_table = QTableWidget(0, 0)
-        self._cross_cm_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self._cross_cm_table = GlassTable(0, 0)
         self._cross_cm_table.setMinimumHeight(105)
         cm_panel.body_layout.addWidget(self._cross_cm_table)
 
-        self._cross_class_table = QTableWidget(0, 5)
-        self._cross_class_table.setHorizontalHeaderLabels(
-            ["Class", "Precision", "Recall", "F1-Score", "Support"]
+        self._cross_class_table = GlassTable(
+            0, 5, headers=["Class", "Precision", "Recall", "F1-Score", "Support"]
         )
-        self._cross_class_table.verticalHeader().setVisible(False)
-        self._cross_class_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._cross_class_table.setMinimumHeight(100)
         cc_hdr = self._cross_class_table.horizontalHeader()
         cc_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -612,17 +590,16 @@ class ModelLaboratoryPage(BasePage):
         bot_grid = QGridLayout()
         bot_grid.setSpacing(10)
 
-        shift_panel = SectionPanel(
+        shift_panel = GlassPanel(
             "Top Feature Distribution Shifts (Source vs External)",
             badge_text="KS / Z-SHIFT",
             badge_variant="info",
         )
-        self._cross_shift_table = QTableWidget(0, 5)
-        self._cross_shift_table.setHorizontalHeaderLabels(
-            ["Feature", "KS Stat", "Z-Shift", "Source Mean", "External Mean"]
+        self._cross_shift_table = GlassTable(
+            0,
+            5,
+            headers=["Feature", "KS Stat", "Z-Shift", "Source Mean", "External Mean"],
         )
-        self._cross_shift_table.verticalHeader().setVisible(False)
-        self._cross_shift_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._cross_shift_table.setMinimumHeight(165)
         sh_hdr = self._cross_shift_table.horizontalHeader()
         sh_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -631,7 +608,7 @@ class ModelLaboratoryPage(BasePage):
         shift_panel.body_layout.addWidget(self._cross_shift_table)
         bot_grid.addWidget(shift_panel, 0, 0)
 
-        audit_panel = SectionPanel(
+        audit_panel = GlassPanel(
             "Leakage Audit, Preprocessing & Transfer Limitations",
             badge_text="AUDIT TRAIL",
             badge_variant="live",
@@ -657,7 +634,7 @@ class ModelLaboratoryPage(BasePage):
         layout.setContentsMargins(10, 12, 10, 10)
         layout.setSpacing(10)
 
-        ctrl_panel = SectionPanel(
+        ctrl_panel = GlassPanel(
             "ML Generalization Investigation (Phase 3.5)",
             badge_text="ROOT-CAUSE AUDIT",
             badge_variant="info",
@@ -672,9 +649,9 @@ class ModelLaboratoryPage(BasePage):
         form.addRow("Capture Dataset B:", self._gen_ds_b_combo)
 
         btn_row = QHBoxLayout()
-        self._run_gen_btn = QPushButton("Run Generalization Investigation")
-        self._run_gen_btn.setObjectName("ActionButton")
-        self._run_gen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._run_gen_btn = GlassButton(
+            "Run Generalization Investigation", variant="primary", icon_name="models"
+        )
         self._run_gen_btn.clicked.connect(self._on_run_gen_clicked)
         btn_row.addWidget(self._run_gen_btn)
 
@@ -685,14 +662,15 @@ class ModelLaboratoryPage(BasePage):
         ctrl_panel.body_layout.addLayout(form)
         layout.addWidget(ctrl_panel)
 
-        cand_panel = SectionPanel(
+        cand_panel = GlassPanel(
             "Baseline vs Updated Candidate Models (Failed Runs Preserved)",
             badge_text="IN-DOMAIN VS EXTERNAL",
             badge_variant="live",
         )
-        self._gen_candidates_table = QTableWidget(0, 11)
-        self._gen_candidates_table.setHorizontalHeaderLabels(
-            [
+        self._gen_candidates_table = GlassTable(
+            0,
+            11,
+            headers=[
                 "Candidate Model",
                 "Direction",
                 "Features/Scaler",
@@ -704,10 +682,8 @@ class ModelLaboratoryPage(BasePage):
                 "Ext F1-M",
                 "Ext PR-AUC",
                 "Ext ROC-AUC",
-            ]
+            ],
         )
-        self._gen_candidates_table.verticalHeader().setVisible(False)
-        self._gen_candidates_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._gen_candidates_table.setMinimumHeight(210)
         c_hdr = self._gen_candidates_table.horizontalHeader()
         c_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -719,17 +695,24 @@ class ModelLaboratoryPage(BasePage):
         mid_grid = QGridLayout()
         mid_grid.setSpacing(10)
 
-        split_panel = SectionPanel(
+        split_panel = GlassPanel(
             "Validation Strategy Comparison (Stratified vs Group vs Chronological)",
             badge_text="SPLIT AUDIT",
             badge_variant="info",
         )
-        self._gen_splits_table = QTableWidget(0, 7)
-        self._gen_splits_table.setHorizontalHeaderLabels(
-            ["Dataset", "Requested", "Applied", "Group Ov", "Test Pos", "Macro F1", "Att Recall"]
+        self._gen_splits_table = GlassTable(
+            0,
+            7,
+            headers=[
+                "Dataset",
+                "Requested",
+                "Applied",
+                "Group Ov",
+                "Test Pos",
+                "Macro F1",
+                "Att Recall",
+            ],
         )
-        self._gen_splits_table.verticalHeader().setVisible(False)
-        self._gen_splits_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._gen_splits_table.setMinimumHeight(150)
         sp_hdr = self._gen_splits_table.horizontalHeader()
         sp_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -738,17 +721,16 @@ class ModelLaboratoryPage(BasePage):
         split_panel.body_layout.addWidget(self._gen_splits_table)
         mid_grid.addWidget(split_panel, 0, 0)
 
-        shift_panel = SectionPanel(
+        shift_panel = GlassPanel(
             "Dominant Feature Importance & Distribution Shift Indicators",
             badge_text="PORT / KS AUDIT",
             badge_variant="info",
         )
-        self._gen_shift_table = QTableWidget(0, 5)
-        self._gen_shift_table.setHorizontalHeaderLabels(
-            ["Candidate", "Feature", "Importance", "Port Shortcut?", "KS Shift"]
+        self._gen_shift_table = GlassTable(
+            0,
+            5,
+            headers=["Candidate", "Feature", "Importance", "Port Shortcut?", "KS Shift"],
         )
-        self._gen_shift_table.verticalHeader().setVisible(False)
-        self._gen_shift_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._gen_shift_table.setMinimumHeight(150)
         gs_hdr = self._gen_shift_table.horizontalHeader()
         gs_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -760,7 +742,7 @@ class ModelLaboratoryPage(BasePage):
         mid_grid.setColumnStretch(1, 1)
         layout.addLayout(mid_grid)
 
-        notes_panel = SectionPanel(
+        notes_panel = GlassPanel(
             "Probability Quantiles, Confusion Matrices & Scientific Findings",
             badge_text="GENERALIZATION REPORT",
             badge_variant="live",
@@ -784,25 +766,25 @@ class ModelLaboratoryPage(BasePage):
         layout.setSpacing(10)
 
         btn_row = QHBoxLayout()
-        self._validate_btn = QPushButton("Validate Selected Model")
-        self._validate_btn.setObjectName("ActionButton")
+        self._validate_btn = GlassButton(
+            "Validate Selected Model", variant="primary", icon_name="check"
+        )
         self._validate_btn.clicked.connect(self._on_validate_model_clicked)
         btn_row.addWidget(self._validate_btn)
 
-        self._activate_btn = QPushButton("Set Active Model")
-        self._activate_btn.setObjectName("ActionButton")
+        self._activate_btn = GlassButton(
+            "Set Active Model", variant="secondary", icon_name="models"
+        )
         self._activate_btn.clicked.connect(self._on_activate_model_clicked)
         btn_row.addWidget(self._activate_btn)
         btn_row.addStretch(1)
         layout.addLayout(btn_row)
 
-        self._registry_table = QTableWidget(0, 8)
-        self._registry_table.setHorizontalHeaderLabels(
-            ["ID", "Name", "Version", "Type", "Schema", "Validation", "Active", "SHA-256"]
+        self._registry_table = GlassTable(
+            0,
+            8,
+            headers=["ID", "Name", "Version", "Type", "Schema", "Validation", "Active", "SHA-256"],
         )
-        self._registry_table.verticalHeader().setVisible(False)
-        self._registry_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._registry_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._registry_table.setMinimumHeight(200)
         self._registry_table.itemSelectionChanged.connect(self._on_registry_model_selected)
         r_hdr = self._registry_table.horizontalHeader()

@@ -7,9 +7,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pyqtgraph as pg
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -17,14 +16,11 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QPlainTextEdit,
     QProgressBar,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSplitter,
-    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -36,12 +32,18 @@ from app.services.dataset_service import DatasetService
 from app.services.ml_service import MLService
 from app.services.system_status import SystemStatusSnapshot
 from app.services.telemetry_service import TelemetryService
+from app.ui.components.chart_theme import style_plot_widget
 from app.ui.components.empty_state import EmptyStateWidget
-from app.ui.components.metric_card import MetricCard
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.glass import (
+    GlassButton,
+    GlassSearchBar,
+    GlassTable,
+    apply_glass_tabs,
+)
+from app.ui.components.metric_card import GlassCard
+from app.ui.components.section_panel import GlassPanel
+from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
-from app.ui.resources.icons import render_svg_icon
 from app.ui.themes.dark_theme import COLORS
 from app.workers.ingestion_workers import (
     DatasetImportWorker,
@@ -84,7 +86,7 @@ class NetworkMonitorPage(BasePage):
         self._ml = ml_service
         self._ml_model_ids: list[int] = []
         self._active_worker = None
-        self._metric_cards: dict[str, MetricCard] = {}
+        self._metric_cards: dict[str, GlassCard] = {}
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -97,7 +99,7 @@ class NetworkMonitorPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
+        self._root_layout.setContentsMargins(14, 10, 14, 16)
         self._root_layout.setSpacing(12)
         scroll.setWidget(container)
 
@@ -119,11 +121,11 @@ class NetworkMonitorPage(BasePage):
         row1 = QHBoxLayout()
         row1.setSpacing(8)
 
-        row1.addWidget(StatusBadge("OFFLINE PCAP · PRIVACY MODE", "info"))
+        row1.addWidget(GlassBadge("OFFLINE PCAP · PRIVACY MODE", "info"))
 
-        self._import_pcap_btn = QPushButton("Import PCAP / PCAPNG")
-        self._import_pcap_btn.setObjectName("ActionButton")
-        self._import_pcap_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._import_pcap_btn = GlassButton(
+            "Import PCAP / PCAPNG", variant="primary", icon_name="network"
+        )
         self._import_pcap_btn.clicked.connect(self._on_import_pcap_clicked)
         row1.addWidget(self._import_pcap_btn)
 
@@ -131,25 +133,20 @@ class NetworkMonitorPage(BasePage):
         self._dataset_mode_combo.addItems(["Auto-Detect", "CICIDS2017", "UNSW-NB15", "Custom CSV"])
         row1.addWidget(self._dataset_mode_combo)
 
-        self._import_csv_btn = QPushButton("Import CSV Dataset")
-        self._import_csv_btn.setObjectName("ActionButton")
-        self._import_csv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._import_csv_btn = GlassButton(
+            "Import CSV Dataset", variant="secondary", icon_name="upload"
+        )
         self._import_csv_btn.clicked.connect(self._on_import_csv_clicked)
         row1.addWidget(self._import_csv_btn)
 
-        self._cancel_btn = QPushButton("Cancel Job")
-        self._cancel_btn.setObjectName("ActionButton")
+        self._cancel_btn = GlassButton("Cancel Job", variant="danger", icon_name="cancel")
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
         row1.addWidget(self._cancel_btn)
 
         row1.addStretch(1)
 
-        refresh_btn = QPushButton(" Refresh")
-        refresh_btn.setObjectName("ActionButton")
-        refresh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        refresh_btn.setIcon(render_svg_icon("refresh", COLORS["text_primary"], size=14))
-        refresh_btn.setIconSize(QSize(14, 14))
+        refresh_btn = GlassButton("Refresh", variant="secondary", icon_name="refresh")
         refresh_btn.clicked.connect(self.reload_all_views)
         row1.addWidget(refresh_btn)
         outer.addLayout(row1)
@@ -203,7 +200,7 @@ class NetworkMonitorPage(BasePage):
             ("jobs", "Active Jobs", "0", "Background worker queue", False),
         )
         for col, (key, title, val, detail, is_demo) in enumerate(specs):
-            card = MetricCard(title, val, detail, state="planned", is_demo=is_demo)
+            card = GlassCard(title, val, detail, state="planned", is_demo=is_demo)
             self._metric_cards[key] = card
             grid.addWidget(card, 0, col)
             grid.setColumnStretch(col, 1)
@@ -216,6 +213,7 @@ class NetworkMonitorPage(BasePage):
 
     def _build_workspace_tabs(self) -> None:
         self._tabs = QTabWidget()
+        apply_glass_tabs(self._tabs)
         self._tabs.addTab(self._build_visualization_tab(), "Traffic Visualization")
         self._tabs.addTab(self._build_flow_explorer_tab(), "Flow Explorer")
         self._tabs.addTab(self._build_dataset_tab(), "Datasets / Import History")
@@ -223,13 +221,7 @@ class NetworkMonitorPage(BasePage):
 
     def _create_plot_widget(self, title: str, y_label: str) -> pg.PlotWidget:
         plot = pg.PlotWidget()
-        plot.setBackground(COLORS["bg_input"])
-        plot.showGrid(x=True, y=True, alpha=0.2)
-        plot.setTitle(title, color=COLORS["text_primary"], size="10pt")
-        plot.setLabel("left", y_label, color=COLORS["text_secondary"])
-        plot.setLabel("bottom", "Capture Offset (s)", color=COLORS["text_secondary"])
-        plot.getAxis("left").setTextPen(COLORS["text_secondary"])
-        plot.getAxis("bottom").setTextPen(COLORS["text_secondary"])
+        style_plot_widget(plot, title=title, x_label="Capture Offset (s)", y_label=y_label)
         plot.setMinimumHeight(210)
         return plot
 
@@ -292,8 +284,7 @@ class NetworkMonitorPage(BasePage):
         filter_row = QHBoxLayout()
         filter_row.setSpacing(8)
 
-        self._flow_search_input = QLineEdit()
-        self._flow_search_input.setPlaceholderText("Search source/destination IP or protocol...")
+        self._flow_search_input = GlassSearchBar("Search source/destination IP or protocol...")
         self._flow_search_input.textChanged.connect(self.refresh_flow_table)
         filter_row.addWidget(self._flow_search_input, 2)
 
@@ -306,9 +297,9 @@ class NetworkMonitorPage(BasePage):
         self._ml_model_combo.setMinimumWidth(190)
         filter_row.addWidget(self._ml_model_combo)
 
-        self._eval_flows_btn = QPushButton("Evaluate Flows (ML)")
-        self._eval_flows_btn.setObjectName("ActionButton")
-        self._eval_flows_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._eval_flows_btn = GlassButton(
+            "Evaluate Flows (ML)", variant="primary", icon_name="models"
+        )
         self._eval_flows_btn.clicked.connect(self._on_evaluate_flows_clicked)
         filter_row.addWidget(self._eval_flows_btn)
 
@@ -316,9 +307,10 @@ class NetworkMonitorPage(BasePage):
 
         splitter = QSplitter(Qt.Orientation.Vertical)
 
-        self._flow_table = QTableWidget(0, 10)
-        self._flow_table.setHorizontalHeaderLabels(
-            [
+        self._flow_table = GlassTable(
+            0,
+            10,
+            headers=[
                 "ID",
                 "Source Endpoint",
                 "Destination Endpoint",
@@ -329,11 +321,8 @@ class NetworkMonitorPage(BasePage):
                 "First Seen (UTC)",
                 "Predicted Class",
                 "Score / Confidence",
-            ]
+            ],
         )
-        self._flow_table.verticalHeader().setVisible(False)
-        self._flow_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._flow_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._flow_table.setSortingEnabled(True)
         self._flow_table.setMinimumHeight(240)
         self._flow_table.itemSelectionChanged.connect(self._on_flow_selected)
@@ -345,7 +334,7 @@ class NetworkMonitorPage(BasePage):
             f_hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         splitter.addWidget(self._flow_table)
 
-        detail_panel = SectionPanel(
+        detail_panel = GlassPanel(
             "Flow Metadata & Standardized Feature Inspector",
             badge_text="HEADER ONLY · NO PAYLOAD",
             badge_variant="live",
@@ -371,18 +360,16 @@ class NetworkMonitorPage(BasePage):
         layout.setSpacing(12)
 
         # Catalog panel (CICIDS2017 & UNSW-NB15)
-        catalog_panel = SectionPanel(
+        catalog_panel = GlassPanel(
             "Supported Public Cybersecurity Datasets (Manual Download Guidance)",
             badge_text="CICIDS2017 · UNSW-NB15",
             badge_variant="info",
         )
-        self._catalog_table = QTableWidget(0, 5)
-        self._catalog_table.setHorizontalHeaderLabels(
-            ["Key", "Dataset Name", "Version / Release", "Status", "Official Source URL"]
+        self._catalog_table = GlassTable(
+            0,
+            5,
+            headers=["Key", "Dataset Name", "Version / Release", "Status", "Official Source URL"],
         )
-        self._catalog_table.verticalHeader().setVisible(False)
-        self._catalog_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._catalog_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._catalog_table.setMinimumHeight(105)
         self._catalog_table.itemSelectionChanged.connect(self._on_catalog_selected)
         c_hdr = self._catalog_table.horizontalHeader()
@@ -401,19 +388,15 @@ class NetworkMonitorPage(BasePage):
         layout.addWidget(catalog_panel)
 
         # Dataset Imports + Explorer
-        imports_panel = SectionPanel(
+        imports_panel = GlassPanel(
             "Imported Datasets, Class Imbalance & Normalization Explorer",
             badge_text="RAW / PROCESSED SEPARATED",
             badge_variant="live",
         )
-        self._dataset_imports_table = QTableWidget(0, 7)
-        self._dataset_imports_table.setHorizontalHeaderLabels(
-            ["ID", "Dataset", "File", "Rows", "Cols", "Missing", "Imbalance Ratio"]
-        )
-        self._dataset_imports_table.verticalHeader().setVisible(False)
-        self._dataset_imports_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._dataset_imports_table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
+        self._dataset_imports_table = GlassTable(
+            0,
+            7,
+            headers=["ID", "Dataset", "File", "Rows", "Cols", "Missing", "Imbalance Ratio"],
         )
         self._dataset_imports_table.setMinimumHeight(130)
         self._dataset_imports_table.itemSelectionChanged.connect(self._on_dataset_import_selected)
@@ -435,17 +418,16 @@ class NetworkMonitorPage(BasePage):
         layout.addWidget(imports_panel)
 
         # Capture & Processing Job History
-        history_panel = SectionPanel(
+        history_panel = GlassPanel(
             "Capture & Background Job History",
             badge_text="AUDIT LOG",
             badge_variant="info",
         )
-        self._jobs_table = QTableWidget(0, 6)
-        self._jobs_table.setHorizontalHeaderLabels(
-            ["Job ID", "Type", "Target", "Status", "Progress", "Error / Notes"]
+        self._jobs_table = GlassTable(
+            0,
+            6,
+            headers=["Job ID", "Type", "Target", "Status", "Progress", "Error / Notes"],
         )
-        self._jobs_table.verticalHeader().setVisible(False)
-        self._jobs_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._jobs_table.setMinimumHeight(125)
         j_hdr = self._jobs_table.horizontalHeader()
         for col in (0, 1, 3, 4):

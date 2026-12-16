@@ -7,24 +7,19 @@ from typing import Any
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDialog,
     QDialogButtonBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QPlainTextEdit,
     QProgressBar,
-    QPushButton,
     QScrollArea,
     QSpinBox,
     QSplitter,
-    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -39,12 +34,19 @@ from app.services.ml_service import MLService
 from app.services.orchestration_service import OrchestrationService
 from app.services.system_status import SystemStatusSnapshot
 from app.ui.components.empty_state import EmptyStateWidget
-from app.ui.components.metric_card import MetricCard
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.glass import (
+    GlassButton,
+    GlassDialog,
+    GlassInput,
+    GlassSearchBar,
+    GlassTable,
+    GlassToggle,
+    apply_glass_tabs,
+)
+from app.ui.components.metric_card import GlassCard
+from app.ui.components.section_panel import GlassPanel
+from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
-from app.ui.resources.icons import render_svg_icon
-from app.ui.themes.dark_theme import COLORS
 from app.workers.ingestion_workers import WorkerCoordinator
 from app.workers.orchestration_workers import OrchestrationWorker
 
@@ -60,25 +62,22 @@ def _safe_json(raw: str | None, fallback: Any) -> Any:
         return fallback
 
 
-class _EvidenceItemDialog(QDialog):
+class _EvidenceItemDialog(GlassDialog):
     """Read-only modal inspecting one traceable LangGraph evidence item."""
 
     def __init__(self, ev_obj: dict[str, Any], parent=None) -> None:
-        super().__init__(parent)
         ev_id = str(ev_obj.get("evidence_id", "evidence"))
-        self.setWindowTitle(f"Evidence Inspector — {ev_id}")
-        self.setMinimumSize(560, 440)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
-
-        meta = QLabel(
-            f"ID: {ev_id} · Agent: {ev_obj.get('originating_agent', '—')} · "
-            f"Type: {ev_obj.get('source_type', '—')} · Source Ref: {ev_obj.get('source_id', '—')}"
+        subtitle = (
+            f"Agent: {ev_obj.get('originating_agent', '—')} · "
+            f"Type: {ev_obj.get('source_type', '—')} · Ref: {ev_obj.get('source_id', '—')}"
         )
-        meta.setObjectName("SubHeading")
-        meta.setWordWrap(True)
-        layout.addWidget(meta)
+        super().__init__(
+            f"Evidence Inspector — {ev_id}",
+            subtitle=subtitle,
+            icon_name="investigation",
+            parent=parent,
+        )
+        self.setMinimumSize(560, 440)
 
         viewer = QPlainTextEdit()
         viewer.setReadOnly(True)
@@ -103,11 +102,11 @@ class _EvidenceItemDialog(QDialog):
             json.dumps(ev_obj, indent=2, default=str),
         ]
         viewer.setPlainText("\n".join(lines))
-        layout.addWidget(viewer, 1)
+        self.body_layout.addWidget(viewer, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         btns.rejected.connect(self.reject)
-        layout.addWidget(btns)
+        self.body_layout.addWidget(btns)
 
 
 class InvestigationLabPage(BasePage):
@@ -131,7 +130,7 @@ class InvestigationLabPage(BasePage):
         self._workers = worker_coordinator
         self._active_worker: OrchestrationWorker | None = None
         self._selected_investigation_id: int | None = None
-        self._metric_cards: dict[str, MetricCard] = {}
+        self._metric_cards: dict[str, GlassCard] = {}
         self._current_findings: list[dict[str, Any]] = []
         self._current_evidence: list[dict[str, Any]] = []
         self._current_recommendations: list[dict[str, Any]] = []
@@ -148,8 +147,8 @@ class InvestigationLabPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(20, 18, 20, 20)
-        self._root_layout.setSpacing(14)
+        self._root_layout.setContentsMargins(14, 10, 14, 16)
+        self._root_layout.setSpacing(12)
         scroll.setWidget(container)
 
         self._build_header_strip()
@@ -167,7 +166,7 @@ class InvestigationLabPage(BasePage):
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(12)
 
-        layout.addWidget(StatusBadge("PHASE 6 · ML + LANGGRAPH", "live"))
+        layout.addWidget(GlassBadge("PHASE 6 · ML + LANGGRAPH", "live"))
         note = QLabel(
             "Integrated ML + LangGraph StateGraph coordinates SHA-256 validated ML flow inference "
             "and AEGIS's 6 defensive agents, correlates multi-source evidence cleanly, enforces "
@@ -177,9 +176,7 @@ class InvestigationLabPage(BasePage):
         note.setWordWrap(True)
         layout.addWidget(note, 1)
 
-        refresh_btn = QPushButton("Refresh Context")
-        refresh_btn.setObjectName("SecondaryButton")
-        refresh_btn.setIcon(render_svg_icon("investigation", COLORS["accent_blue"], size=14))
+        refresh_btn = GlassButton("Refresh Context", variant="secondary", icon_name="refresh")
         refresh_btn.clicked.connect(self._on_refresh_clicked)
         layout.addWidget(refresh_btn)
 
@@ -196,14 +193,14 @@ class InvestigationLabPage(BasePage):
             ("recs_count", "Recommendations", "0", "Human approval required", False),
         )
         for col, (key, label, value, detail, is_demo) in enumerate(defs):
-            card = MetricCard(label, value, detail, state="standby", is_demo=is_demo)
+            card = GlassCard(label, value, detail, state="standby", is_demo=is_demo)
             self._metric_cards[key] = card
             grid.addWidget(card, 0, col)
             grid.setColumnStretch(col, 1)
         self._root_layout.addLayout(grid)
 
     def _build_launcher_panel(self) -> None:
-        panel = SectionPanel(
+        panel = GlassPanel(
             "Coordinated Investigation Launcher",
             badge_text="SUPERVISOR ROUTING",
             badge_variant="info",
@@ -211,8 +208,9 @@ class InvestigationLabPage(BasePage):
         form_row = QHBoxLayout()
         form_row.setSpacing(8)
 
-        self._title_edit = QLineEdit("Coordinated Threat Investigation")
-        self._title_edit.setPlaceholderText("Investigation title...")
+        self._title_edit = GlassInput(
+            "Investigation title...", text="Coordinated Threat Investigation"
+        )
 
         self._mode_combo = QComboBox()
         self._mode_combo.addItem("Full Investigation", "full_investigation")
@@ -223,8 +221,7 @@ class InvestigationLabPage(BasePage):
         self._mode_combo.addItem("Custom Investigation", "custom")
         self._mode_combo.currentIndexChanged.connect(self._on_mode_changed)
 
-        self._focus_edit = QLineEdit()
-        self._focus_edit.setPlaceholderText(
+        self._focus_edit = GlassInput(
             "Optional target IPs / focus indicator (comma-separated)..."
         )
 
@@ -246,34 +243,32 @@ class InvestigationLabPage(BasePage):
         panel.body_layout.addLayout(form_row)
 
         ctrl_row = QHBoxLayout()
-        ctrl_row.setSpacing(8)
+        ctrl_row.setSpacing(10)
 
         self._model_combo = QComboBox()
-        self._model_combo.setMinimumWidth(240)
+        self._model_combo.setMinimumWidth(220)
         self._model_combo.addItem("Auto (Active Validated ML Model)", None)
-        self._model_status_badge = StatusBadge("ML READY", "info")
+        self._model_status_badge = GlassBadge("ML READY", "info")
 
-        self._force_ml_cb = QCheckBox("Re-run ML Inference")
-        self._second_pass_cb = QCheckBox("Adaptive 2nd-Pass IOC Check")
-        self._second_pass_cb.setChecked(True)
-        self._use_llm_cb = QCheckBox("Optional Ollama Synthesis")
+        self._force_ml_cb = GlassToggle("Re-run ML Inference")
+        self._second_pass_cb = GlassToggle("Adaptive 2nd-Pass IOC Check", checked=True)
+        self._use_llm_cb = GlassToggle("Optional Ollama Synthesis")
 
-        self._context_badge = StatusBadge("CONTEXT", "info")
+        self._context_badge = GlassBadge("CONTEXT", "info")
         self._context_lbl = QLabel("")
         self._context_lbl.setObjectName("MutedText")
 
-        self._cancel_btn = QPushButton("Cancel")
-        self._cancel_btn.setObjectName("DangerButton")
+        self._cancel_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
         self._cancel_btn.setEnabled(False)
         self._cancel_btn.clicked.connect(self._on_cancel_clicked)
 
-        self._launch_btn = QPushButton("Launch Investigation")
-        self._launch_btn.setObjectName("PrimaryButton")
-        self._launch_btn.setIcon(render_svg_icon("investigation", "#FFFFFF", size=14))
+        self._launch_btn = GlassButton(
+            "Launch Investigation", variant="primary", icon_name="investigation"
+        )
         self._launch_btn.clicked.connect(self._on_launch_clicked)
 
         ml_row = QHBoxLayout()
-        ml_row.setSpacing(8)
+        ml_row.setSpacing(10)
         ml_row.addWidget(QLabel("ML Model:"))
         ml_row.addWidget(self._model_combo, 2)
         ml_row.addWidget(self._model_status_badge)
@@ -328,6 +323,7 @@ class InvestigationLabPage(BasePage):
 
     def _build_tabs(self) -> None:
         self._tabs = QTabWidget()
+        apply_glass_tabs(self._tabs)
         self._tabs.addTab(self._build_workspace_tab(), "Orchestration · Evidence")
         self._tabs.addTab(self._build_history_tab(), "Investigation History")
         self._tabs.addTab(self._build_compare_tab(), "Compare Investigations")
@@ -343,18 +339,24 @@ class InvestigationLabPage(BasePage):
         layout.addWidget(splitter, 1)
 
         # Top: Execution Timeline & Supervisor Routing Decisions
-        tl_panel = SectionPanel(
+        tl_panel = GlassPanel(
             "Agent Execution Timeline & Supervisor Decisions",
             badge_text="STATEGRAPH TRACE",
             badge_variant="live",
         )
-        self._timeline_table = QTableWidget(0, 7)
-        self._timeline_table.setHorizontalHeaderLabels(
-            ["Step", "Node", "Status", "Findings", "Evidence", "Duration", "Routing / Outcome"]
+        self._timeline_table = GlassTable(
+            0,
+            7,
+            headers=[
+                "Step",
+                "Node",
+                "Status",
+                "Findings",
+                "Evidence",
+                "Duration",
+                "Routing / Outcome",
+            ],
         )
-        self._timeline_table.verticalHeader().setVisible(False)
-        self._timeline_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._timeline_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._timeline_table.setMinimumHeight(140)
         t_hdr = self._timeline_table.horizontalHeader()
         for col in (0, 1, 2, 3, 4, 5):
@@ -369,20 +371,20 @@ class InvestigationLabPage(BasePage):
         inc_lay = QHBoxLayout(inc_bar)
         inc_lay.setContentsMargins(10, 6, 10, 6)
         inc_lay.setSpacing(8)
-        inc_lay.addWidget(StatusBadge("PHASE 7 · INCIDENT HANDOFF", "info"))
+        inc_lay.addWidget(GlassBadge("PHASE 7 · INCIDENT HANDOFF", "info"))
 
         self._inc_sev_combo = QComboBox()
         self._inc_sev_combo.addItem("Severity: Auto", None)
         for sev in ("Critical", "High", "Medium", "Low", "Informational"):
             self._inc_sev_combo.addItem(f"Severity: {sev}", sev)
 
-        self._create_incident_btn = QPushButton("Create Suspected Incident")
-        self._create_incident_btn.setObjectName("PrimaryButton")
+        self._create_incident_btn = GlassButton(
+            "Create Suspected Incident", variant="primary", icon_name="reports"
+        )
         self._create_incident_btn.clicked.connect(self._on_create_incident_clicked)
 
         self._existing_incident_combo = QComboBox()
-        self._link_incident_btn = QPushButton("Link to Incident")
-        self._link_incident_btn.setObjectName("SecondaryButton")
+        self._link_incident_btn = GlassButton("Link to Incident", variant="secondary")
         self._link_incident_btn.clicked.connect(self._on_link_to_incident_clicked)
 
         self._incident_handoff_lbl = QLabel(
@@ -399,6 +401,7 @@ class InvestigationLabPage(BasePage):
 
         # Bottom: Findings, ML Explanations, Epistemic Separation, Provenance, Recommendations
         self._detail_tabs = QTabWidget()
+        apply_glass_tabs(self._detail_tabs)
         self._detail_tabs.addTab(self._build_summary_subtab(), "Consolidated Summary · Gaps")
         self._detail_tabs.addTab(self._build_ml_subtab(), "ML Evidence · Explanations")
         self._detail_tabs.addTab(self._build_epistemic_subtab(), "Fact vs Prediction Separation")
@@ -450,13 +453,9 @@ class InvestigationLabPage(BasePage):
         self._ml_summary_view.setReadOnly(True)
         self._ml_summary_view.setMaximumHeight(130)
 
-        self._entities_table = QTableWidget(0, 4)
-        self._entities_table.setHorizontalHeaderLabels(
-            ["Entity", "Corroborated", "Sources / Agents", "Evidence References"]
+        self._entities_table = GlassTable(
+            0, 4, headers=["Entity", "Corroborated", "Sources / Agents", "Evidence References"]
         )
-        self._entities_table.verticalHeader().setVisible(False)
-        self._entities_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._entities_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         hdr = self._entities_table.horizontalHeader()
         for col in (0, 1, 2):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -500,18 +499,22 @@ class InvestigationLabPage(BasePage):
         layout.setContentsMargins(6, 8, 6, 6)
         layout.setSpacing(6)
 
-        self._finding_filter = QLineEdit()
-        self._finding_filter.setPlaceholderText("Filter findings by agent, severity, or title...")
+        self._finding_filter = GlassSearchBar("Filter findings by agent, severity, or title...")
         self._finding_filter.textChanged.connect(self._render_findings)
         layout.addWidget(self._finding_filter)
 
-        self._findings_table = QTableWidget(0, 6)
-        self._findings_table.setHorizontalHeaderLabels(
-            ["Origin Agent", "Severity", "Confidence", "Category", "Title", "Evidence Refs"]
+        self._findings_table = GlassTable(
+            0,
+            6,
+            headers=[
+                "Origin Agent",
+                "Severity",
+                "Confidence",
+                "Category",
+                "Title",
+                "Evidence Refs",
+            ],
         )
-        self._findings_table.verticalHeader().setVisible(False)
-        self._findings_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._findings_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         hdr = self._findings_table.horizontalHeader()
         for col in (0, 1, 2, 3, 5):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -533,23 +536,19 @@ class InvestigationLabPage(BasePage):
         layout.setSpacing(6)
 
         ev_bar = QHBoxLayout()
-        self._evidence_filter = QLineEdit()
-        self._evidence_filter.setPlaceholderText("Filter evidence by originating agent or ID...")
+        self._evidence_filter = GlassSearchBar("Filter evidence by originating agent or ID...")
         self._evidence_filter.textChanged.connect(self._render_evidence)
         ev_bar.addWidget(self._evidence_filter, 1)
-        self._inspect_ev_btn = QPushButton("Inspect Evidence Item")
-        self._inspect_ev_btn.setObjectName("ActionButton")
+        self._inspect_ev_btn = GlassButton("Inspect Evidence Item", variant="secondary")
         self._inspect_ev_btn.clicked.connect(self._open_evidence_modal)
         ev_bar.addWidget(self._inspect_ev_btn)
         layout.addLayout(ev_bar)
 
-        self._evidence_table = QTableWidget(0, 6)
-        self._evidence_table.setHorizontalHeaderLabels(
-            ["Origin Agent", "Step", "Evidence ID", "Source Type", "Source ID", "Summary"]
+        self._evidence_table = GlassTable(
+            0,
+            6,
+            headers=["Origin Agent", "Step", "Evidence ID", "Source Type", "Source ID", "Summary"],
         )
-        self._evidence_table.verticalHeader().setVisible(False)
-        self._evidence_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._evidence_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         hdr = self._evidence_table.horizontalHeader()
         for col in (0, 1, 2, 3, 4):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -571,13 +570,17 @@ class InvestigationLabPage(BasePage):
         layout.setContentsMargins(6, 8, 6, 6)
         layout.setSpacing(6)
 
-        self._recs_table = QTableWidget(0, 5)
-        self._recs_table.setHorizontalHeaderLabels(
-            ["Severity", "Recommendation", "Policy", "Evidence Refs", "Reasoning & Next Steps"]
+        self._recs_table = GlassTable(
+            0,
+            5,
+            headers=[
+                "Severity",
+                "Recommendation",
+                "Policy",
+                "Evidence Refs",
+                "Reasoning & Next Steps",
+            ],
         )
-        self._recs_table.verticalHeader().setVisible(False)
-        self._recs_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._recs_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         hdr = self._recs_table.horizontalHeader()
         for col in (0, 2, 3):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
@@ -600,8 +603,7 @@ class InvestigationLabPage(BasePage):
         layout.setSpacing(8)
 
         filter_row = QHBoxLayout()
-        self._hist_search = QLineEdit()
-        self._hist_search.setPlaceholderText("Search investigation UID, title, focus indicator...")
+        self._hist_search = GlassSearchBar("Search investigation UID, title, focus indicator...")
         self._hist_search.textChanged.connect(lambda: self._reload_history(load_latest=False))
         filter_row.addWidget(self._hist_search, 2)
 
@@ -619,20 +621,16 @@ class InvestigationLabPage(BasePage):
         )
         filter_row.addWidget(self._hist_status_combo)
 
-        clear_hist = QPushButton("Clear Filters")
-        clear_hist.setObjectName("ActionButton")
+        clear_hist = GlassButton("Clear Filters", variant="secondary")
         clear_hist.clicked.connect(self._clear_history_filters)
         filter_row.addWidget(clear_hist)
         layout.addLayout(filter_row)
 
-        self._history_table = QTableWidget(0, 8)
-        self._history_table.setHorizontalHeaderLabels(
-            ["ID", "UID", "Started UTC", "Title", "Mode", "Status", "Steps", "Duration"]
+        self._history_table = GlassTable(
+            0,
+            8,
+            headers=["ID", "UID", "Started UTC", "Title", "Mode", "Status", "Steps", "Duration"],
         )
-        self._history_table.verticalHeader().setVisible(False)
-        self._history_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._history_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self._history_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._history_table.setSortingEnabled(True)
         hdr = self._history_table.horizontalHeader()
         for col in (0, 1, 2, 4, 5, 6, 7):
@@ -660,18 +658,14 @@ class InvestigationLabPage(BasePage):
         ctrl.addWidget(QLabel("Investigation B:"))
         self._cmp_b_combo = QComboBox()
         ctrl.addWidget(self._cmp_b_combo, 1)
-        cmp_btn = QPushButton("Compare Results")
-        cmp_btn.setObjectName("PrimaryButton")
+        cmp_btn = GlassButton("Compare Results", variant="primary", icon_name="investigation")
         cmp_btn.clicked.connect(self._compare_investigations)
         ctrl.addWidget(cmp_btn)
         layout.addLayout(ctrl)
 
-        self._cmp_table = QTableWidget(0, 3)
-        self._cmp_table.setHorizontalHeaderLabels(
-            ["Metric / Field", "Investigation A", "Investigation B"]
+        self._cmp_table = GlassTable(
+            0, 3, headers=["Metric / Field", "Investigation A", "Investigation B"]
         )
-        self._cmp_table.verticalHeader().setVisible(False)
-        self._cmp_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._cmp_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self._cmp_table, 2)
 

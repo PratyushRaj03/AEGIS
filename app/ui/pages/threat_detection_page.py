@@ -11,7 +11,6 @@ import pyqtgraph as pg
 from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDateEdit,
@@ -24,14 +23,12 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
-    QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
-    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -46,11 +43,19 @@ from app.services.ml_service import MLService
 from app.services.system_status import SystemStatusSnapshot
 from app.ui.components.chart_theme import style_plot_widget
 from app.ui.components.empty_state import EmptyStateWidget
-from app.ui.components.metric_card import MetricCard
-from app.ui.components.section_panel import SectionPanel
-from app.ui.components.status_badge import StatusBadge
+from app.ui.components.glass import (
+    GlassButton,
+    GlassDialog,
+    GlassInput,
+    GlassSearchBar,
+    GlassTable,
+    GlassToggle,
+    apply_glass_tabs,
+)
+from app.ui.components.metric_card import GlassCard
+from app.ui.components.section_panel import GlassPanel
+from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
-from app.ui.resources.icons import render_svg_icon
 from app.ui.themes.dark_theme import COLORS
 from app.workers.ingestion_workers import WorkerCoordinator
 from app.workers.ml_workers import MLInferenceWorker
@@ -69,37 +74,22 @@ def _safe_json(raw: str | None, fallback: Any) -> Any:
         return fallback
 
 
-class _FlowMetadataDialog(QDialog):
+class _FlowMetadataDialog(GlassDialog):
     """Read-only inspector for bidirectional flow metadata and canonical 24 features."""
 
     def __init__(self, bundle: dict[str, Any], parent=None) -> None:
-        super().__init__(parent)
         flow = bundle.get("flow")
         feat = bundle.get("flow_feature")
         pred = bundle.get("prediction")
-        self.setWindowTitle(
-            f"Flow Details — #{flow.id}" if flow is not None else "Flow Details"
-        )
-        self.setMinimumSize(640, 520)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
-
-        header = QLabel(
-            f"Flow #{flow.id} ({flow.src_ip}:{flow.src_port or '—'} -> "
-            f"{flow.dst_ip}:{flow.dst_port or '—'} · {flow.protocol})"
+        title = f"Flow Details — #{flow.id}" if flow is not None else "Flow Details"
+        subtitle = (
+            f"{flow.src_ip}:{flow.src_port or '—'} -> "
+            f"{flow.dst_ip}:{flow.dst_port or '—'} · {flow.protocol} · Header statistics only"
             if flow is not None
-            else "Flow metadata unavailable."
+            else "Header & directional statistics only — raw packet payloads are never persisted."
         )
-        header.setObjectName("SubHeading")
-        layout.addWidget(header)
-
-        note = QLabel(
-            "Header & directional statistics only — raw packet payloads are never persisted."
-        )
-        note.setObjectName("MutedText")
-        layout.addWidget(note)
+        super().__init__(title, subtitle=subtitle, icon_name="network", parent=parent)
+        self.setMinimumSize(640, 520)
 
         text_view = QPlainTextEdit()
         text_view.setReadOnly(True)
@@ -148,14 +138,14 @@ class _FlowMetadataDialog(QDialog):
                 ]
             )
         text_view.setPlainText("\n".join(lines))
-        layout.addWidget(text_view, 1)
+        self.body_layout.addWidget(text_view, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         btns.rejected.connect(self.reject)
-        layout.addWidget(btns)
+        self.body_layout.addWidget(btns)
 
 
-class _DetectionIncidentDialog(QDialog):
+class _DetectionIncidentDialog(GlassDialog):
     """Create a Suspected incident or link an ML detection to an existing open incident."""
 
     def __init__(
@@ -165,21 +155,16 @@ class _DetectionIncidentDialog(QDialog):
         open_incidents: list[Any],
         parent=None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Create or Link Incident from Detection")
-        self.setMinimumWidth(500)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
-
-        banner = QLabel(
-            "Guardrail: Incidents created from ML detections initialize as 'Suspected'. "
-            "Human analyst confirmation is always required."
+        super().__init__(
+            "Create or Link Incident from Detection",
+            subtitle=(
+                "Guardrail: Incidents created from ML detections initialize as 'Suspected'. "
+                "Human analyst confirmation is always required."
+            ),
+            icon_name="reports",
+            parent=parent,
         )
-        banner.setObjectName("MutedText")
-        banner.setWordWrap(True)
-        layout.addWidget(banner)
+        self.setMinimumWidth(510)
 
         form = QFormLayout()
         self.mode_combo = QComboBox()
@@ -195,9 +180,11 @@ class _DetectionIncidentDialog(QDialog):
             )
         self.existing_combo.setEnabled(False)
 
-        self.title_edit = QLineEdit(
-            f"ML Detection ({row['predicted_class']}): "
-            f"{row['src_ip']} -> {row['dst_ip']} (Flow #{row['flow_id']})"
+        self.title_edit = GlassInput(
+            text=(
+                f"ML Detection ({row['predicted_class']}): "
+                f"{row['src_ip']} -> {row['dst_ip']} (Flow #{row['flow_id']})"
+            )
         )
         self.severity_combo = QComboBox()
         for sev in ("Critical", "High", "Medium", "Low", "Informational"):
@@ -205,7 +192,7 @@ class _DetectionIncidentDialog(QDialog):
         is_attack = str(row["predicted_class"]).upper() not in ("BENIGN", "NORMAL")
         self.severity_combo.setCurrentText("Medium" if is_attack else "Low")
 
-        self.analyst_edit = QLineEdit("Local Analyst")
+        self.analyst_edit = GlassInput(text="Local Analyst")
         self.note_edit = QPlainTextEdit(
             f"Flow #{row['flow_id']} ({row['protocol']}) scored by "
             f"{row['model_name']} {row['model_version']} ({row['model_type']}) "
@@ -219,7 +206,7 @@ class _DetectionIncidentDialog(QDialog):
         form.addRow("Severity:", self.severity_combo)
         form.addRow("Analyst:", self.analyst_edit)
         form.addRow("Summary Note:", self.note_edit)
-        layout.addLayout(form)
+        self.body_layout.addLayout(form)
 
         def _toggle_mode() -> None:
             is_create = self.mode_combo.currentData() == "create"
@@ -234,7 +221,7 @@ class _DetectionIncidentDialog(QDialog):
         )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.body_layout.addWidget(buttons)
 
 
 class ThreatDetectionPage(BasePage):
@@ -262,7 +249,7 @@ class ThreatDetectionPage(BasePage):
         self._offset: int = 0
         self._selected_bundle: dict[str, Any] | None = None
         self._selected_row: dict[str, Any] | None = None
-        self._metric_cards: dict[str, MetricCard] = {}
+        self._metric_cards: dict[str, GlassCard] = {}
         self._is_populating_combos = False
 
         outer = QVBoxLayout(self)
@@ -276,7 +263,7 @@ class ThreatDetectionPage(BasePage):
         container = QWidget()
         container.setMinimumWidth(0)
         self._root_layout = QVBoxLayout(container)
-        self._root_layout.setContentsMargins(18, 16, 18, 18)
+        self._root_layout.setContentsMargins(14, 10, 14, 16)
         self._root_layout.setSpacing(12)
         scroll.setWidget(container)
 
@@ -294,54 +281,59 @@ class ThreatDetectionPage(BasePage):
     def _build_header_strip(self) -> None:
         strip = QFrame()
         strip.setObjectName("StatusStrip")
-        layout = QHBoxLayout(strip)
-        layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(10)
+        outer = QVBoxLayout(strip)
+        outer.setContentsMargins(14, 10, 14, 10)
+        outer.setSpacing(8)
 
-        self._module_badge = StatusBadge("ACTIVE · THREAT DETECTION", "live")
-        layout.addWidget(self._module_badge)
+        row1 = QHBoxLayout()
+        row1.setSpacing(10)
 
-        layout.addWidget(QLabel("Active Model:"))
+        self._module_badge = GlassBadge("ACTIVE · THREAT DETECTION", "live")
+        row1.addWidget(self._module_badge)
+
+        row1.addWidget(QLabel("Active Model:"))
         self._header_model_combo = QComboBox()
-        self._header_model_combo.setMinimumWidth(140)
+        self._header_model_combo.setMinimumWidth(160)
         self._header_model_combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        self._header_model_combo.setMinimumContentsLength(16)
+        self._header_model_combo.setMinimumContentsLength(18)
         self._header_model_combo.currentIndexChanged.connect(self._on_header_model_changed)
-        layout.addWidget(self._header_model_combo, 1)
+        row1.addWidget(self._header_model_combo, 1)
 
-        self._model_status_badge = StatusBadge("CHECKING", "standby")
-        layout.addWidget(self._model_status_badge)
+        self._model_status_badge = GlassBadge("CHECKING", "standby")
+        row1.addWidget(self._model_status_badge)
 
-        self._status_label = QLabel("Validating model registry & flow predictions...")
-        self._status_label.setObjectName("MutedText")
-        self._status_label.setWordWrap(True)
-        layout.addWidget(self._status_label, 2)
-
-        self._verify_btn = QPushButton("Verify Integrity")
-        self._verify_btn.setObjectName("ActionButton")
-        self._verify_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._verify_btn = GlassButton("Verify Integrity", variant="secondary", icon_name="check")
         self._verify_btn.clicked.connect(self._verify_selected_model)
-        layout.addWidget(self._verify_btn)
+        row1.addWidget(self._verify_btn)
 
-        self._score_btn = QPushButton("Score Persisted Flows")
-        self._score_btn.setObjectName("PrimaryButton")
-        self._score_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._score_btn.setIcon(render_svg_icon("activity", "#FFFFFF", size=14))
+        self._score_btn = GlassButton(
+            "Score Persisted Flows", variant="primary", icon_name="activity"
+        )
         self._score_btn.clicked.connect(self._run_scoring_worker)
-        layout.addWidget(self._score_btn)
+        row1.addWidget(self._score_btn)
 
-        self._cancel_btn = QPushButton("Cancel")
-        self._cancel_btn.setObjectName("DangerButton")
+        self._cancel_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
         self._cancel_btn.setVisible(False)
         self._cancel_btn.clicked.connect(self._cancel_scoring)
-        layout.addWidget(self._cancel_btn)
+        row1.addWidget(self._cancel_btn)
+        outer.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(10)
+        self._status_label = QLabel("Validating model registry & flow predictions...")
+        self._status_label.setObjectName("MutedText")
+        self._status_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        row2.addWidget(self._status_label, 1)
 
         self._progress_bar = QProgressBar()
-        self._progress_bar.setFixedWidth(120)
+        self._progress_bar.setFixedWidth(180)
         self._progress_bar.setVisible(False)
-        layout.addWidget(self._progress_bar)
+        row2.addWidget(self._progress_bar)
+        outer.addLayout(row2)
 
         self._root_layout.addWidget(strip)
 
@@ -355,7 +347,7 @@ class ThreatDetectionPage(BasePage):
             ("model", "Model Validation", "NO MODEL", "SHA-256 & aegis.flow.v1 gate", "planned"),
         )
         for idx, (key, title, val, sub, state) in enumerate(cards):
-            card = MetricCard(title, val, sub, state=state, is_demo=False)
+            card = GlassCard(title, val, sub, state=state, is_demo=False)
             self._metric_cards[key] = card
             grid.addWidget(card, 0, idx)
             grid.setColumnStretch(idx, 1)
@@ -365,7 +357,7 @@ class ThreatDetectionPage(BasePage):
         row = QHBoxLayout()
         row.setSpacing(12)
 
-        dist_panel = SectionPanel(
+        dist_panel = GlassPanel(
             "Detection Class Distribution",
             badge_text="CLASS COUNTS",
             badge_variant="info",
@@ -386,7 +378,7 @@ class ThreatDetectionPage(BasePage):
         dist_panel.add_widget(self._dist_legend)
         row.addWidget(dist_panel, 1)
 
-        timeline_panel = SectionPanel(
+        timeline_panel = GlassPanel(
             "Detection Activity Timeline",
             badge_text="TIMELINE",
             badge_variant="live",
@@ -413,7 +405,7 @@ class ThreatDetectionPage(BasePage):
         splitter.setHandleWidth(6)
 
         # Left: Filter bar + Explorer Table + Pagination
-        left_panel = SectionPanel(
+        left_panel = GlassPanel(
             "Detection Explorer",
             badge_text="FLOW PREDICTIONS",
             badge_variant="info",
@@ -421,8 +413,7 @@ class ThreatDetectionPage(BasePage):
 
         filter_row1 = QHBoxLayout()
         filter_row1.setSpacing(8)
-        self._search_edit = QLineEdit()
-        self._search_edit.setPlaceholderText("Search Flow ID, Source IP, Dest IP, Class...")
+        self._search_edit = GlassSearchBar("Search Flow ID, Source IP, Dest IP, Class...")
         self._search_edit.textChanged.connect(self._on_filter_changed)
         filter_row1.addWidget(self._search_edit, 2)
 
@@ -443,9 +434,9 @@ class ThreatDetectionPage(BasePage):
         left_panel.add_layout(filter_row1)
 
         filter_row2 = QHBoxLayout()
-        filter_row2.setSpacing(8)
-        self._suspicious_only_cb = QCheckBox("Suspicious Only")
-        self._suspicious_only_cb.stateChanged.connect(self._on_filter_changed)
+        filter_row2.setSpacing(10)
+        self._suspicious_only_cb = GlassToggle("Suspicious Only")
+        self._suspicious_only_cb.toggled.connect(lambda _c: self._on_filter_changed())
         filter_row2.addWidget(self._suspicious_only_cb)
 
         self._date_filter_cb = QCheckBox("Date Range:")
@@ -466,18 +457,15 @@ class ThreatDetectionPage(BasePage):
 
         filter_row3 = QHBoxLayout()
         filter_row3.setSpacing(8)
-        clear_btn = QPushButton("Clear Filters")
-        clear_btn.setObjectName("ActionButton")
+        clear_btn = GlassButton("Clear Filters", variant="secondary")
         clear_btn.clicked.connect(self._clear_filters)
         filter_row3.addWidget(clear_btn)
 
-        export_csv_btn = QPushButton("Export CSV")
-        export_csv_btn.setObjectName("ActionButton")
+        export_csv_btn = GlassButton("Export CSV", variant="secondary", icon_name="export")
         export_csv_btn.clicked.connect(lambda: self._export_filtered("csv"))
         filter_row3.addWidget(export_csv_btn)
 
-        export_json_btn = QPushButton("Export JSON")
-        export_json_btn.setObjectName("ActionButton")
+        export_json_btn = GlassButton("Export JSON", variant="secondary", icon_name="export")
         export_json_btn.clicked.connect(lambda: self._export_filtered("json"))
         filter_row3.addWidget(export_json_btn)
         filter_row3.addStretch(1)
@@ -494,9 +482,10 @@ class ThreatDetectionPage(BasePage):
         )
         left_panel.add_widget(self._empty_widget)
 
-        self._table = QTableWidget(0, 10)
-        self._table.setHorizontalHeaderLabels(
-            [
+        self._table = GlassTable(
+            0,
+            10,
+            headers=[
                 "Flow ID",
                 "Source IP",
                 "Destination IP",
@@ -507,15 +496,9 @@ class ThreatDetectionPage(BasePage):
                 "Score / Confidence",
                 "Model",
                 "Evaluated At",
-            ]
+            ],
         )
-        self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._table.verticalHeader().setVisible(False)
         self._table.setSortingEnabled(True)
-        self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self._table.horizontalHeader().setStretchLastSection(True)
         self._table.setMinimumHeight(300)
         self._table.itemSelectionChanged.connect(self._on_row_selected)
         left_panel.add_widget(self._table)
@@ -524,18 +507,16 @@ class ThreatDetectionPage(BasePage):
         self._page_info_lbl = QLabel("Showing 0 of 0 detections")
         self._page_info_lbl.setObjectName("MutedText")
         page_row.addWidget(self._page_info_lbl, 1)
-        self._prev_btn = QPushButton("Previous")
-        self._prev_btn.setObjectName("ActionButton")
+        self._prev_btn = GlassButton("Previous", variant="secondary")
         self._prev_btn.clicked.connect(self._prev_page)
         page_row.addWidget(self._prev_btn)
-        self._next_btn = QPushButton("Next")
-        self._next_btn.setObjectName("ActionButton")
+        self._next_btn = GlassButton("Next", variant="secondary")
         self._next_btn.clicked.connect(self._next_page)
         page_row.addWidget(self._next_btn)
         left_panel.add_layout(page_row)
 
         # Right: Detailed Inspector + Actions
-        right_panel = SectionPanel(
+        right_panel = GlassPanel(
             "Detection Inspector",
             badge_text="PROVENANCE",
             badge_variant="live",
@@ -543,38 +524,37 @@ class ThreatDetectionPage(BasePage):
 
         action_bar = QHBoxLayout()
         action_bar.setSpacing(6)
-        self._flow_btn = QPushButton("Flow Details")
-        self._flow_btn.setObjectName("ActionButton")
+        self._flow_btn = GlassButton("Flow Details", variant="secondary", icon_name="network")
         self._flow_btn.setEnabled(False)
         self._flow_btn.clicked.connect(self._open_flow_details)
         action_bar.addWidget(self._flow_btn)
 
-        self._investigate_btn = QPushButton("Start Investigation")
-        self._investigate_btn.setObjectName("PrimaryButton")
+        self._investigate_btn = GlassButton(
+            "Start Investigation", variant="primary", icon_name="investigation"
+        )
         self._investigate_btn.setEnabled(False)
         self._investigate_btn.clicked.connect(self._launch_investigation_from_detection)
         action_bar.addWidget(self._investigate_btn)
 
-        self._incident_btn = QPushButton("Create / Link Incident")
-        self._incident_btn.setObjectName("ActionButton")
+        self._incident_btn = GlassButton(
+            "Create / Link Incident", variant="secondary", icon_name="reports"
+        )
         self._incident_btn.setEnabled(False)
         self._incident_btn.clicked.connect(self._create_or_link_incident)
         action_bar.addWidget(self._incident_btn)
         right_panel.add_layout(action_bar)
 
         self._detail_tabs = QTabWidget()
+        apply_glass_tabs(self._detail_tabs)
         self._overview_view = QPlainTextEdit()
         self._overview_view.setReadOnly(True)
         self._overview_view.setPlainText("Select a detection row to inspect scores and metadata.")
         self._detail_tabs.addTab(self._overview_view, "Scores · Provenance")
 
-        self._features_table = QTableWidget(0, 3)
-        self._features_table.setHorizontalHeaderLabels(
-            ["Canonical Feature", "Flow Value", "Model Importance"]
+        self._features_table = GlassTable(
+            0, 3, headers=["Canonical Feature", "Flow Value", "Model Importance"]
         )
         self._features_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self._features_table.verticalHeader().setVisible(False)
-        self._features_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._detail_tabs.addTab(self._features_table, "Feature Drivers")
 
         self._links_view = QPlainTextEdit()
