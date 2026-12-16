@@ -13,7 +13,6 @@ from app.config.logging_config import get_logger
 from app.core.application import ApplicationContext, bootstrap_application, shutdown_application
 from app.ui.main_window import MainWindow
 from app.ui.themes.dark_theme import (
-    FONT_TEXT_FAMILY,
     apply_windows_dark_frame,
     build_dark_palette,
     build_dark_stylesheet,
@@ -34,7 +33,7 @@ def create_qt_application(argv: Sequence[str] | None = None) -> QApplication:
     app.setApplicationName("AEGIS")
     app.setOrganizationName("AEGIS Security")
     app.setStyle("Fusion")
-    app.setFont(QFont(FONT_TEXT_FAMILY, 10))
+    app.setFont(QFont("Segoe UI Variable Text", 10))
     app.setPalette(build_dark_palette())
     app.setStyleSheet(build_dark_stylesheet())
     return app

@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 
 from app.config.settings import AppSettings
 from app.services.system_status import SystemStatusSnapshot
-from app.ui.components.glass import GlassButton, GlassPanel, GlassTable, GlassToggle
+from app.ui.components.glass import GlassButton, GlassTable, GlassToggle
+from app.ui.components.section_panel import GlassPanel
 from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
 from app.ui.themes.dark_theme import prefers_reduced_motion

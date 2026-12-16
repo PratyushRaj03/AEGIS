@@ -16,7 +16,7 @@ def style_plot_widget(
 ) -> None:
     """Apply deep translucent obsidian background, subtle grid lines, and crisp typography."""
     plot.setBackground("#0B1018")
-    plot.setMinimumHeight(190)
+    plot.setMinimumHeight(200)
     plot.showGrid(x=True, y=True, alpha=0.14)
 
     plot_item = plot.getPlotItem()

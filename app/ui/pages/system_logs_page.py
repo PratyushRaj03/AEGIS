@@ -17,10 +17,10 @@ from app.services.system_status import SystemStatusService, SystemStatusSnapshot
 from app.ui.components.glass import (
     GlassButton,
     GlassInput,
-    GlassPanel,
     GlassSearchBar,
     GlassToggle,
 )
+from app.ui.components.section_panel import GlassPanel
 from app.ui.pages.base_page import BasePage
 
 

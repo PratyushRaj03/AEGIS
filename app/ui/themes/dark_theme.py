@@ -299,6 +299,11 @@ def build_dark_stylesheet() -> str:
         color: {c['text_secondary']};
     }}
 
+    QLabel#LiveAccent {{
+        color: {c['accent_emerald']};
+        font-weight: 700;
+    }}
+
     /* Floating Sidebar Navigation Pills */
     QPushButton#NavButton {{
         text-align: left;
