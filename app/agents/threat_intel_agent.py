@@ -170,7 +170,13 @@ class OptionalHttpThreatIntelAdapter(ThreatIntelAdapter):
             )
             return None
         if isinstance(data, dict) and data.get("matched"):
-            return data
+            sanitized: dict[str, Any] = {}
+            for key, val in data.items():
+                if isinstance(val, str):
+                    sanitized[str(key)] = redact_sensitive_text(val)
+                else:
+                    sanitized[str(key)] = val
+            return sanitized
         return None
 
 
@@ -382,6 +388,10 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
                 )
                 continue
 
+            if _is_private_or_reserved_ip(ind):
+                counts["internal_private_scope"] += 1
+                continue
+
             if external_adapter is not None:
                 ext_hit = external_adapter.lookup(ind)
                 if external_adapter.last_error and external_adapter.last_error not in warnings:
@@ -420,27 +430,24 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
                     )
                     continue
 
-            if _is_private_or_reserved_ip(ind):
-                counts["internal_private_scope"] += 1
-            else:
-                counts["unverified_unavailable"] += 1
-                ev_id = f"ev_ti_unverified_{idx}"
-                evidence.append(
-                    EvidenceItem(
-                        evidence_id=ev_id,
-                        source_type="threat_intel_status",
-                        source_id=ind,
-                        summary=(
-                            f"Indicator '{ind}' had 0 matches in offline store "
-                            f"({local_adapter.indicator_count} entries); status is UNAVAILABLE."
-                        ),
-                        details={
-                            "indicator": ind,
-                            "ti_status": "unverified_unavailable",
-                            "external_checked": external_adapter is not None,
-                        },
-                    )
+            counts["unverified_unavailable"] += 1
+            ev_id = f"ev_ti_unverified_{idx}"
+            evidence.append(
+                EvidenceItem(
+                    evidence_id=ev_id,
+                    source_type="threat_intel_status",
+                    source_id=ind,
+                    summary=(
+                        f"Indicator '{ind}' had 0 matches in offline store "
+                        f"({local_adapter.indicator_count} entries); status is UNAVAILABLE."
+                    ),
+                    details={
+                        "indicator": ind,
+                        "ti_status": "unverified_unavailable",
+                        "external_checked": external_adapter is not None,
+                    },
                 )
+            )
 
         if counts["unverified_unavailable"] > 0 and (
             counts["matched_local"] + counts["matched_external"] == 0

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from threading import Event
 from typing import Any, Literal
@@ -88,6 +89,82 @@ FORBIDDEN_FEATURE_TOKENS: frozenset[str] = frozenset(
 )
 
 _NORMAL_LABEL_SYNONYMS = {"benign", "normal", "0", "0.0", "legitimate"}
+
+# Semantic attack label taxonomy: alias key -> (canonical multiclass label, attack family)
+_CANONICAL_ATTACK_ALIASES: dict[str, tuple[str, str]] = {
+    "bot": ("Bot", "Botnet"),
+    "botnet": ("Bot", "Botnet"),
+    "ddos": ("DDoS", "DDoS"),
+    "dos slowloris": ("DoS slowloris", "DoS"),
+    "slowloris": ("DoS slowloris", "DoS"),
+    "dos slowhttptest": ("DoS Slowhttptest", "DoS"),
+    "slowhttptest": ("DoS Slowhttptest", "DoS"),
+    "dos hulk": ("DoS Hulk", "DoS"),
+    "hulk": ("DoS Hulk", "DoS"),
+    "dos goldeneye": ("DoS GoldenEye", "DoS"),
+    "goldeneye": ("DoS GoldenEye", "DoS"),
+    "dos": ("DoS", "DoS"),
+    "heartbleed": ("Heartbleed", "Exploitation"),
+    "portscan": ("PortScan", "Reconnaissance"),
+    "port scan": ("PortScan", "Reconnaissance"),
+    "port-scan": ("PortScan", "Reconnaissance"),
+    "ftp-patator": ("FTP-Patator", "Brute Force"),
+    "ftp patator": ("FTP-Patator", "Brute Force"),
+    "ssh-patator": ("SSH-Patator", "Brute Force"),
+    "ssh patator": ("SSH-Patator", "Brute Force"),
+    "infiltration": ("Infiltration", "Infiltration"),
+    "infilteration": ("Infiltration", "Infiltration"),
+    "web attack - brute force": ("Web Attack - Brute Force", "Web Attack"),
+    "web attack brute force": ("Web Attack - Brute Force", "Web Attack"),
+    "web attack - xss": ("Web Attack - XSS", "Web Attack"),
+    "web attack xss": ("Web Attack - XSS", "Web Attack"),
+    "web attack - sql injection": ("Web Attack - Sql Injection", "Web Attack"),
+    "web attack sql injection": ("Web Attack - Sql Injection", "Web Attack"),
+    "web attack - sqli": ("Web Attack - Sql Injection", "Web Attack"),
+    "fuzzers": ("Fuzzers", "Fuzzing"),
+    "fuzzer": ("Fuzzers", "Fuzzing"),
+    "analysis": ("Analysis", "Analysis"),
+    "backdoor": ("Backdoor", "Backdoor"),
+    "backdoors": ("Backdoors", "Backdoor"),
+    "exploits": ("Exploits", "Exploitation"),
+    "exploit": ("Exploits", "Exploitation"),
+    "generic": ("Generic", "Generic"),
+    "reconnaissance": ("Reconnaissance", "Reconnaissance"),
+    "shellcode": ("Shellcode", "Exploitation"),
+    "worms": ("Worms", "Malware"),
+    "attack": ("ATTACK", "Attack"),
+    "1": ("ATTACK", "Attack"),
+    "1.0": ("ATTACK", "Attack"),
+}
+
+ATTACK_FAMILY_MAP: dict[str, str] = {
+    "BENIGN": "BENIGN",
+    **{canon: family for canon, family in _CANONICAL_ATTACK_ALIASES.values()},
+}
+
+
+def _canonicalize_label_lookup_key(raw_text: str) -> str:
+    """Normalize Unicode dashes, replacement characters, and spacing for safe taxonomy matching."""
+    cleaned = (
+        raw_text.replace("\u0096", "-")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\u2212", "-")
+        .replace("\ufffd", "-")
+    )
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"\s*-\s*", " - ", cleaned)
+    cleaned = re.sub(r"^ftp\s*-\s*patator$", "ftp-patator", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^ssh\s*-\s*patator$", "ssh-patator", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^port\s*-\s*scan$", "port-scan", cleaned, flags=re.IGNORECASE)
+    # Collapse double spaces around Web Attack separator without erasing hyphens elsewhere
+    cleaned = re.sub(
+        r"^web\s+attack\s*-\s*(.+)$",
+        r"web attack - \1",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(r"\s+", " ", cleaned).strip().lower()
 
 _DATASET_FEATURE_SOURCE_COLUMNS: dict[str, dict[str, tuple[str, ...]]] = {
     "cicids2017": {
@@ -224,28 +301,41 @@ def validate_schema_compatibility(
 
 
 def normalize_target_label(raw_label: Any) -> str | None:
-    """Standardize benign labels to 'BENIGN' while preserving attack category names."""
+    """Standardize benign labels and recognized attack taxonomy names cleanly."""
     if raw_label is None:
         return None
-    text = str(raw_label).strip()
-    if not text or text.lower() in {"nan", "none", "unknown", "<missing>"}:
+    raw_text = re.sub(r"\s+", " ", str(raw_label)).strip()
+    if not raw_text or raw_text.lower() in {"nan", "none", "unknown", "<missing>"}:
         return None
-    if text.lower() in _NORMAL_LABEL_SYNONYMS:
+    lookup_key = _canonicalize_label_lookup_key(raw_text)
+    if lookup_key in _NORMAL_LABEL_SYNONYMS:
         return "BENIGN"
-    return text
+    canonical = _CANONICAL_ATTACK_ALIASES.get(lookup_key)
+    if canonical is not None:
+        return canonical[0]
+    return raw_text
 
 
-BINARY_ATTACK_LABEL_MAP: dict[str, str] = {
-    "BENIGN": "BENIGN",
-    "BOT": "ATTACK",
-    "DDOS": "ATTACK",
-    "ATTACK": "ATTACK",
-}
+def get_attack_family(raw_label: Any) -> str | None:
+    """Return the coarse security attack family for a label while distinguishing attack classes."""
+    canon = normalize_target_label(raw_label)
+    if canon is None:
+        return None
+    return ATTACK_FAMILY_MAP.get(canon, canon)
+
 
 DEFAULT_BINARY_MAPPING_SPEC: dict[str, str] = {
     "BENIGN": "BENIGN",
-    "Bot": "ATTACK",
-    "DDoS": "ATTACK",
+    **{
+        canon: "ATTACK"
+        for canon, _ in sorted(_CANONICAL_ATTACK_ALIASES.values(), key=lambda x: x[0])
+    },
+}
+
+BINARY_ATTACK_LABEL_MAP: dict[str, str] = {
+    "BENIGN": "BENIGN",
+    **{alias.upper(): "ATTACK" for alias in _CANONICAL_ATTACK_ALIASES},
+    **{canon.upper(): "ATTACK" for canon, _ in _CANONICAL_ATTACK_ALIASES.values()},
 }
 
 
@@ -255,24 +345,30 @@ def map_binary_attack_label(
     label_map: dict[str, str] | None = None,
     strict: bool = True,
 ) -> str | None:
-    """Map documented source labels into binary BENIGN/ATTACK without altering defaults."""
+    """Map documented source labels into binary BENIGN/ATTACK, failing loudly on unknown labels."""
     base = normalize_target_label(raw_label)
     if base is None:
         return None
 
+    source_spec = label_map or BINARY_ATTACK_LABEL_MAP
     lookup = {
-        k.strip().upper(): v.strip().upper()
-        for k, v in (label_map or BINARY_ATTACK_LABEL_MAP).items()
+        _canonicalize_label_lookup_key(k): v.strip().upper()
+        for k, v in source_spec.items()
     }
-    key = base.strip().upper()
+    key = _canonicalize_label_lookup_key(base)
     if key in lookup:
         return lookup[key]
+    raw_upper_key = base.strip().lower()
+    if raw_upper_key in lookup:
+        return lookup[raw_upper_key]
     if strict:
         raise ModelCompatibilityError(
             f"Unsupported class label '{base}' for binary cross-dataset mapping. "
             f"Supported labels: {sorted((label_map or DEFAULT_BINARY_MAPPING_SPEC).keys())}."
         )
-    return "ATTACK"
+    raise ModelCompatibilityError(
+        f"Unrecognized class label '{base}' cannot be safely mapped without explicit specification."
+    )
 
 
 def _map_row(
@@ -314,6 +410,7 @@ def prepare_dataset_frame(
     labels: list[str | None] = []
     original_labels: list[str | None] = []
     groups: list[str | None] = []
+    retained_row_indices: list[int] = []
     mapped_col_counts: dict[str, int] = {col: 0 for col in ALL_FLOW_FEATURE_COLUMNS}
 
     rows_rejected_mapping = 0
@@ -360,6 +457,7 @@ def prepare_dataset_frame(
 
         feat_dict = env.normalized_features.model_dump()
         feature_rows.append(feat_dict)
+        retained_row_indices.append(row_idx)
         for col, val in feat_dict.items():
             if val is not None:
                 mapped_col_counts[col] += 1
@@ -449,6 +547,7 @@ def prepare_dataset_frame(
         "populated_features": populated_cols,
         "unavailable_features": missing_cols,
         "feature_count": len(ALL_FLOW_FEATURE_COLUMNS),
+        "retained_row_indices": retained_row_indices,
         "preprocessing_audit": preprocessing_audit,
     }
     return x_df, y_series, group_series, schema_report

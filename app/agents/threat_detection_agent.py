@@ -5,14 +5,16 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from threading import Event
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.agents.base import AgentDraftOutput, BaseSecurityAgent, ProgressCallback
 from app.agents.llm_client import OllamaClient
 from app.agents.schemas import AgentFinding, AgentInput, AgentMetadata, EvidenceItem
 from app.core.exceptions import AgentError, MLError, ModelCompatibilityError
 from app.database.database import DatabaseManager
-from app.services.ml_service import MLService
+
+if TYPE_CHECKING:
+    from app.services.ml_service import MLService
 
 
 class ThreatDetectionAgent(BaseSecurityAgent):

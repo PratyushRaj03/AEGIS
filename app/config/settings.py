@@ -51,6 +51,7 @@ class AppSettings(BaseSettings):
     window_height: int = Field(default=840, ge=680, le=2160)
     min_window_width: int = Field(default=1080, ge=900, le=1920)
     min_window_height: int = Field(default=680, ge=600, le=1200)
+    reduced_motion: bool = False
 
     llm_enabled: bool = False
     ollama_base_url: str = Field(default="http://127.0.0.1:11434")

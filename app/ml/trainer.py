@@ -231,11 +231,13 @@ def train_ml_pipeline(
     )
 
     ts_col = next((c for c in df.columns if str(c).strip() == "Timestamp"), None)
-    timestamps_series = (
-        df[ts_col].reset_index(drop=True)
-        if ts_col is not None and len(df) == len(x_df)
-        else None
-    )
+    retained_indices = schema_report.get("retained_row_indices")
+    timestamps_series = None
+    if ts_col is not None:
+        if len(df) == len(x_df):
+            timestamps_series = df[ts_col].reset_index(drop=True)
+        elif isinstance(retained_indices, list) and len(retained_indices) == len(x_df):
+            timestamps_series = df[ts_col].iloc[retained_indices].reset_index(drop=True)
 
     splitter = LeakageSafeSplitter(
         test_size=config.test_size,
