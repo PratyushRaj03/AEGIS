@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import time
+import warnings
 from pathlib import Path
 from threading import Event
 
@@ -27,10 +30,22 @@ class BaseIngestionWorker(QObject):
     def __init__(self) -> None:
         super().__init__()
         self.cancel_event = Event()
+        self._signals_detached = False
 
     def request_cancel(self) -> None:
         """Signal cooperative cancellation to the running pipeline."""
         self.cancel_event.set()
+
+    def disconnect_external_signals(self) -> None:
+        """Detach UI/slot receivers so shutdown cannot deliver signals to destroyed widgets."""
+        if self._signals_detached:
+            return
+        self._signals_detached = True
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            for sig in (self.progress_changed, self.completed, self.cancelled, self.failed):
+                with contextlib.suppress(RuntimeError, TypeError):
+                    sig.disconnect()
 
 
 class PcapImportWorker(BaseIngestionWorker):
@@ -127,30 +142,40 @@ class WorkerCoordinator(QObject):
         return thread
 
     def cancel_all(self) -> None:
-        """Request cooperative cancellation for all running background jobs."""
-        for _thread, worker in list(self._active):
+        """Request cooperative cancellation and detach external UI slots for all workers."""
+        for _thread, worker in list(self._active) + list(self._orphaned):
             worker.request_cancel()
+            worker.disconnect_external_signals()
 
     def active_count(self) -> int:
-        """Return count of currently active worker threads."""
+        """Return count of currently active (non-orphaned) worker threads."""
         return len(self._active)
 
     def shutdown(self, timeout_ms: int = 5000) -> bool:
-        """Cancel active jobs and wait cleanly; detach timed-out threads to prevent Qt abort."""
+        """Cancel active jobs, wait up to shared timeout, and detach any stalled threads."""
         self.cancel_all()
-        all_stopped = True
-        for thread, worker in list(self._active):
+        candidates = list(self._active) + [
+            pair for pair in self._orphaned if pair not in self._active
+        ]
+        for thread, _worker in candidates:
             if thread.isRunning():
                 thread.quit()
-                if not thread.wait(timeout_ms):
-                    all_stopped = False
+
+        deadline = time.monotonic() + (max(0, int(timeout_ms)) / 1000.0)
+        still_running: list[tuple[QThread, BaseIngestionWorker]] = []
+        for thread, worker in candidates:
+            if thread.isRunning():
+                remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+                if not thread.wait(remaining_ms):
                     logger.warning(
                         "Background worker %s did not exit within %dms on shutdown; detaching.",
                         type(worker).__name__,
                         timeout_ms,
                     )
                     thread.setParent(None)
-                    self._orphaned.append((thread, worker))
+                    still_running.append((thread, worker))
+
         self._active.clear()
+        self._orphaned = still_running
         QCoreApplication.processEvents()
-        return all_stopped
+        return len(self._orphaned) == 0

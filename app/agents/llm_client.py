@@ -67,7 +67,10 @@ class OllamaClient:
         req = Request(url, headers={"Accept": "application/json"}, method="GET")
         try:
             with open_http_no_redirect(
-                req, timeout=min(self.timeout_sec, 4), urlopen_fn=urlopen
+                req,
+                timeout=min(self.timeout_sec, 4),
+                urlopen_fn=urlopen,
+                allow_private_hosts=True,
             ) as resp:
                 payload = self._read_bounded_json(resp)
         except (
@@ -143,7 +146,10 @@ class OllamaClient:
         )
         try:
             with open_http_no_redirect(
-                req, timeout=self.timeout_sec, urlopen_fn=urlopen
+                req,
+                timeout=self.timeout_sec,
+                urlopen_fn=urlopen,
+                allow_private_hosts=True,
             ) as resp:
                 parsed = self._read_bounded_json(resp)
         except (

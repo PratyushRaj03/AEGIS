@@ -6,6 +6,7 @@ import io
 import ipaddress
 import math
 import pickle
+import re
 import socket
 import urllib.request
 from typing import Any
@@ -23,13 +24,68 @@ _BLOCKED_HOST_SUFFIXES: tuple[str, ...] = (
     ".internal",
     ".localdomain",
 )
-_BLOCKED_PICKLE_MODULE_PARTS: tuple[str, ...] = (
-    ".testing",
-    ".tests",
-    "numpy.f2py",
-    "numpy.distutils",
+_BLOCKED_EXACT_HOSTS: frozenset[str] = frozenset(
+    {
+        "localhost",
+        "ip6-localhost",
+        "ip6-loopback",
+        "metadata.google.internal",
+        "metadata",
+    }
 )
-_ALLOWED_BUILTINS: frozenset[str] = frozenset({"slice", "set", "frozenset", "bytearray"})
+_DNS_LABEL_RE = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)$")
+_OBFUSCATED_INT_OR_HEX_RE = re.compile(r"^(?:0x[0-9a-fA-F]+|\d+)$")
+
+# Exact allowlist of understood scikit-learn / NumPy / joblib pickle globals verified across
+# all supported algorithms (RandomForest, ExtraTrees, HistGradientBoosting, IsolationForest)
+# and preprocessors (ColumnTransformer, SimpleImputer, StandardScaler, RobustScaler, OneHotEncoder).
+ALLOWED_PICKLE_GLOBALS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("builtins", "slice"),
+        ("joblib.numpy_pickle", "NumpyArrayWrapper"),
+        ("numpy", "dtype"),
+        ("numpy", "float64"),
+        ("numpy", "ndarray"),
+        ("numpy._core.multiarray", "_reconstruct"),
+        ("numpy._core.multiarray", "scalar"),
+        ("numpy.core.multiarray", "_reconstruct"),
+        ("numpy.core.multiarray", "scalar"),
+        ("numpy.random._pcg64", "PCG64"),
+        ("numpy.random._pickle", "__bit_generator_ctor"),
+        ("numpy.random._pickle", "__generator_ctor"),
+        ("numpy.random.bit_generator", "SeedSequence"),
+        ("numpy.random.bit_generator", "__pyx_unpickle_SeedSequence"),
+        ("sklearn._loss._loss", "CyHalfBinomialLoss"),
+        ("sklearn._loss._loss", "CyHalfMultinomialLoss"),
+        ("sklearn._loss._loss", "__pyx_unpickle_CyHalfBinomialLoss"),
+        ("sklearn._loss._loss", "__pyx_unpickle_CyHalfMultinomialLoss"),
+        ("sklearn._loss.link", "Interval"),
+        ("sklearn._loss.link", "LogitLink"),
+        ("sklearn._loss.link", "MultinomialLogit"),
+        ("sklearn._loss.loss", "HalfBinomialLoss"),
+        ("sklearn._loss.loss", "HalfMultinomialLoss"),
+        ("sklearn.compose._column_transformer", "ColumnTransformer"),
+        ("sklearn.ensemble._forest", "ExtraTreesClassifier"),
+        ("sklearn.ensemble._forest", "RandomForestClassifier"),
+        ("sklearn.ensemble._hist_gradient_boosting.binning", "_BinMapper"),
+        (
+            "sklearn.ensemble._hist_gradient_boosting.gradient_boosting",
+            "HistGradientBoostingClassifier",
+        ),
+        ("sklearn.ensemble._hist_gradient_boosting.predictor", "TreePredictor"),
+        ("sklearn.impute._base", "SimpleImputer"),
+        ("sklearn.ensemble._iforest", "IsolationForest"),
+        ("sklearn.pipeline", "Pipeline"),
+        ("sklearn.preprocessing._data", "RobustScaler"),
+        ("sklearn.preprocessing._data", "StandardScaler"),
+        ("sklearn.preprocessing._encoders", "OneHotEncoder"),
+        ("sklearn.preprocessing._label", "LabelEncoder"),
+        ("sklearn.tree._classes", "DecisionTreeClassifier"),
+        ("sklearn.tree._classes", "ExtraTreeClassifier"),
+        ("sklearn.tree._classes", "ExtraTreeRegressor"),
+        ("sklearn.tree._tree", "Tree"),
+    }
+)
 _ALLOWED_MODEL_TYPES: frozenset[str] = frozenset({"supervised", "anomaly_detection"})
 
 
@@ -45,10 +101,15 @@ def open_http_no_redirect(
     *,
     timeout: float,
     urlopen_fn: Any | None = None,
+    allow_private_hosts: bool = False,
 ):
-    """Execute an HTTP(S) request blocking redirects unless intercepted by test mocks."""
+    """Execute HTTP(S) blocking redirects and validating DNS fail-closed before socket open."""
     if urlopen_fn is not None and urlopen_fn is not urllib.request.urlopen:
         return urlopen_fn(req, timeout=timeout)
+    parsed = urlparse(req.full_url)
+    host = parsed.hostname or ""
+    if not allow_private_hosts and is_ssrf_blocked_host(host, fail_closed_on_dns_error=True):
+        raise URLError(f"Host '{host}' blocked or failed DNS resolution under SSRF policy.")
     opener = urllib.request.build_opener(NoRedirectHandler())
     return opener.open(req, timeout=timeout)
 
@@ -67,12 +128,55 @@ def _is_non_public_ip(ip_obj: ipaddress._BaseAddress) -> bool:
     )
 
 
-def is_ssrf_blocked_host(hostname: str) -> bool:
-    """Return True if hostname targets localhost, local suffixes, or non-public IP ranges."""
-    clean = hostname.strip().rstrip(".").lower()
-    if not clean:
+def _is_valid_hostname_or_ip(hostname: str) -> bool:
+    clean = hostname.strip().rstrip(".")
+    if not clean or len(clean) > 253:
+        return False
+    if any(ch.isspace() or ord(ch) < 32 or ch in {"%", "/", "\\", "@", "?"} for ch in clean):
+        return False
+    try:
+        ipaddress.ip_address(clean)
         return True
-    if clean in {"localhost", "ip6-localhost", "ip6-loopback"}:
+    except ValueError:
+        pass
+    # Block obfuscated inet_aton integer/hex/octal IPv4 forms (2130706433, 0x7f000001, 0177.1, etc.)
+    parts = clean.split(".")
+    if _OBFUSCATED_INT_OR_HEX_RE.match(clean):
+        return False
+    all_numeric = True
+    for part in parts:
+        if not part:
+            return False
+        try:
+            if part.lower().startswith("0x"):
+                int(part, 16)
+            elif part.startswith("0") and len(part) > 1:
+                int(part, 8)
+            else:
+                int(part, 10)
+        except ValueError:
+            all_numeric = False
+            break
+    if all_numeric:
+        return False
+    try:
+        ascii_host = clean.encode("idna").decode("ascii")
+    except UnicodeError:
+        return False
+    labels = ascii_host.split(".")
+    return all(bool(_DNS_LABEL_RE.match(lbl)) for lbl in labels)
+
+
+def is_ssrf_blocked_host(
+    hostname: str,
+    *,
+    fail_closed_on_dns_error: bool = True,
+) -> bool:
+    """Return True if hostname is malformed, local/private/metadata, or fails DNS checks."""
+    clean = hostname.strip().rstrip(".").lower()
+    if not _is_valid_hostname_or_ip(clean):
+        return True
+    if clean in _BLOCKED_EXACT_HOSTS:
         return True
     if any(clean.endswith(sfx) for sfx in _BLOCKED_HOST_SUFFIXES):
         return True
@@ -86,14 +190,19 @@ def is_ssrf_blocked_host(hostname: str) -> bool:
     try:
         infos = socket.getaddrinfo(clean, None, type=socket.SOCK_STREAM)
     except OSError:
-        return False
+        return fail_closed_on_dns_error
+    except Exception:
+        return True
+
+    if not infos:
+        return fail_closed_on_dns_error
 
     for info in infos:
         addr = str(info[4][0]).split("%", 1)[0]
         try:
             resolved_ip = ipaddress.ip_address(addr)
         except ValueError:
-            continue
+            return True
         if _is_non_public_ip(resolved_ip):
             return True
     return False
@@ -104,8 +213,9 @@ def validate_http_url(
     *,
     allow_private_hosts: bool,
     purpose: str = "HTTP endpoint",
+    strict_dns: bool = False,
 ) -> str:
-    """Validate an http(s) URL, rejecting embedded credentials and optionally SSRF hosts."""
+    """Validate an http(s) URL, rejecting credentials, malformed hosts, and SSRF targets."""
     cleaned = str(raw_url or "").strip()
     parsed = urlparse(cleaned)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -117,8 +227,8 @@ def validate_http_url(
             f"Security policy blocked embedded credentials in {purpose}."
         )
     hostname = parsed.hostname
-    if not hostname:
-        raise ValueError(f"Invalid {purpose}: missing hostname.")
+    if not hostname or not _is_valid_hostname_or_ip(hostname):
+        raise ValueError(f"Invalid {purpose}: malformed or missing hostname.")
     try:
         port = parsed.port
     except ValueError as exc:
@@ -126,7 +236,9 @@ def validate_http_url(
     if port is not None and not (1 <= port <= 65535):
         raise ValueError(f"Invalid port {port} in {purpose}.")
 
-    if not allow_private_hosts and is_ssrf_blocked_host(hostname):
+    if not allow_private_hosts and is_ssrf_blocked_host(
+        hostname, fail_closed_on_dns_error=strict_dns
+    ):
         raise ValueError(
             f"Security policy blocked private, loopback, or metadata host '{hostname}' "
             f"for {purpose}."
@@ -170,22 +282,10 @@ def build_indicator_lookup_url(endpoint_url: str, indicator: str) -> str:
 
 
 class RestrictedModelUnpickler(_npk.NumpyUnpickler):
-    """Restricted joblib/numpy unpickler allowing only vetted scikit-learn/numpy classes."""
+    """Restricted joblib/numpy unpickler permitting only an exact allowlist of ML globals."""
 
     def find_class(self, module: str, name: str) -> Any:
-        if any(bad in module for bad in _BLOCKED_PICKLE_MODULE_PARTS):
-            raise pickle.UnpicklingError(f"Blocked restricted module global: {module}.{name}")
-        if name in {"__import__", "eval", "exec", "compile", "open", "getattr", "system", "popen"}:
-            raise pickle.UnpicklingError(f"Blocked dangerous callable global: {module}.{name}")
-        if module == "builtins" and name in _ALLOWED_BUILTINS:
-            return super().find_class(module, name)
-        if module == "joblib.numpy_pickle" and name == "NumpyArrayWrapper":
-            return super().find_class(module, name)
-        if module == "numpy" or module.startswith("numpy."):
-            return super().find_class(module, name)
-        if module == "scipy.sparse" or module.startswith("scipy.sparse."):
-            return super().find_class(module, name)
-        if module == "sklearn" or module.startswith("sklearn."):
+        if (module, name) in ALLOWED_PICKLE_GLOBALS:
             return super().find_class(module, name)
         raise pickle.UnpicklingError(
             f"Security policy blocked untrusted pickle class '{module}.{name}'."

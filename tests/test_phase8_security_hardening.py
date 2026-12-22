@@ -6,13 +6,19 @@ import hashlib
 import io
 import json
 import os
+import socket
 import time
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import URLError
+from urllib.request import Request
 
 import joblib
+import numpy as np
 import pandas as pd
 import pytest
+from PySide6.QtWidgets import QWidget
+from sklearn.dummy import DummyClassifier
 from sqlalchemy import text
 
 from app.agents.llm_client import OllamaClient
@@ -34,7 +40,15 @@ from app.core.exceptions import (
     WorkerCancelledError,
 )
 from app.core.paths import ensure_within_directory
-from app.core.security import build_indicator_lookup_url, redact_url_for_display
+from app.core.security import (
+    ALLOWED_PICKLE_GLOBALS,
+    NoRedirectHandler,
+    build_indicator_lookup_url,
+    is_ssrf_blocked_host,
+    open_http_no_redirect,
+    redact_url_for_display,
+    validate_http_url,
+)
 from app.datasets.inspector import load_csv_dataframe
 from app.datasets.normalizer import DatasetNormalizer
 from app.ml.registry import ModelRegistry
@@ -521,3 +535,160 @@ def test_database_integrity_downgrade_guard_cleanup_resilience_and_worker_shutdo
             investigation_uid="inv_cancel_test",
             cancel_event=type("_Ev", (), {"is_set": lambda self: True})(),  # type: ignore[arg-type]
         )
+
+
+_OBSERVABLE_PROBE_CALLS: list[str] = []
+
+
+def _observable_gadget_target(tag: str) -> str:
+    _OBSERVABLE_PROBE_CALLS.append(tag)
+    return tag
+
+
+def test_audit_exact_pickle_allowlist_and_observable_gadgets(
+    isolated_context: ApplicationContext,
+    tmp_path: Path,
+) -> None:
+    """Verify exact ALLOWED_PICKLE_GLOBALS blocks non-allowlisted sklearn/numpy/test gadgets."""
+    _OBSERVABLE_PROBE_CALLS.clear()
+    assert all(isinstance(pair, tuple) and len(pair) == 2 for pair in ALLOWED_PICKLE_GLOBALS)
+    assert ("builtins", "slice") in ALLOWED_PICKLE_GLOBALS
+    assert ("builtins", "eval") not in ALLOWED_PICKLE_GLOBALS
+    assert ("numpy", "load") not in ALLOWED_PICKLE_GLOBALS
+
+    class _ObservableProbeReducer:
+        def __reduce__(self):
+            return (_observable_gadget_target, ("executed",))
+
+    class _NumpyLoadReducer:
+        def __reduce__(self):
+            return (np.load, ("/nonexistent.npy",))
+
+    class _UnexpectedSklearnReducer:
+        def __reduce__(self):
+            return (DummyClassifier, ())
+
+    for idx, evil_obj in enumerate(
+        (_ObservableProbeReducer(), _NumpyLoadReducer(), _UnexpectedSklearnReducer())
+    ):
+        gadget_path = isolated_context.paths.models_dir / f"gadget_{idx}.joblib"
+        buf = io.BytesIO()
+        joblib.dump(evil_obj, buf, compress=3)
+        raw = buf.getvalue()
+        gadget_path.write_bytes(raw)
+        sha = hashlib.sha256(raw).hexdigest()
+        with pytest.raises(ModelCompatibilityError, match="untrusted pickle class"):
+            ModelRegistry.load_and_validate(
+                gadget_path,
+                expected_sha256=sha,
+                allowed_dir=isolated_context.paths.models_dir,
+            )
+
+    # Observable gadget was NEVER invoked
+    assert _OBSERVABLE_PROBE_CALLS == []
+
+    # Exact-byte SHA-256 TOCTOU check: mismatch blocks deserialization BEFORE unpickler runs
+    df_csv = tmp_path / "toctou_train.csv"
+    make_synthetic_cicids_dataframe(48).to_csv(df_csv, index=False)
+    imp = isolated_context.dataset_service.import_csv_dataset(df_csv, dataset_key_hint="cicids2017")
+    for alg in ("random_forest", "extra_trees", "hist_gradient_boosting", "isolation_forest"):
+        res = isolated_context.ml_service.train_from_dataset_import(
+            imp["import_id"],
+            TrainingConfig(
+                model_name=f"audit_{alg}",
+                algorithm=alg,  # type: ignore[arg-type]
+                n_estimators=10,
+                max_iter=20,
+            ),
+        )
+        assert isolated_context.ml_service.validate_registered_model(res["model_id"])[
+            "validation_status"
+        ] == "validated"
+
+
+def test_audit_ssrf_obfuscated_hosts_dns_failures_and_redirects() -> None:
+    """Reject obfuscated IPs, malformed hosts, DNS failures, redirects; verify offline defaults."""
+    assert load_settings().threat_intel_external_enabled is False
+
+    for bad_url in (
+        "http://0x7f000001/lookup",
+        "http://2130706433/lookup",
+        "http://0177.0.0.1/lookup",
+        "http://0177.1/lookup",
+        "http://foo%20bar/lookup",
+        "http://bad..host/lookup",
+        "ftp://ti.example.org/feed",
+        "file:///C:/Windows/win.ini",
+        "http://[::1]/api",
+        "http://172.16.5.4/api",
+        "http://metadata.google.internal/computeMetadata/v1/",
+    ):
+        with pytest.raises(ValueError):
+            validate_http_url(bad_url, allow_private_hosts=False, purpose="TI")
+
+    # DNS failure fails CLOSED in is_ssrf_blocked_host and open_http_no_redirect
+    with patch("app.core.security.socket.getaddrinfo", side_effect=socket.gaierror("NXDOMAIN")):
+        assert is_ssrf_blocked_host("dead.invalid.org") is True
+        adapter = OptionalHttpThreatIntelAdapter("https://dead.invalid.org/lookup")
+        assert adapter.lookup("8.8.8.8") is None
+        assert adapter.last_transport_failed is True
+
+    # DNS resolving to private IPv4/IPv6 fails SSRF check
+    fake_priv = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.20.30.40", 0))]
+    with patch("app.core.security.socket.getaddrinfo", return_value=fake_priv):
+        assert is_ssrf_blocked_host("rebound.attacker.org") is True
+
+    # Mocked public DNS resolves cleanly and NoRedirectHandler rejects HTTP 302 redirects
+    fake_pub = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+    handler = NoRedirectHandler()
+    req = Request("https://public.example.org/api")
+    with pytest.raises(URLError, match="redirect"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://127.0.0.1/secret")
+
+    with (
+        patch("app.core.security.socket.getaddrinfo", return_value=fake_pub),
+        patch("app.core.security.urllib.request.build_opener") as mock_opener,
+    ):
+        mock_opener.return_value.open.side_effect = URLError(
+            "HTTP redirect (302) blocked by AEGIS security policy."
+        )
+        with pytest.raises(URLError, match="redirect"):
+            open_http_no_redirect(req, timeout=2)
+
+
+def test_audit_worker_signal_disconnect_and_repeated_shutdown(qapp) -> None:
+    """Detached stubborn workers cannot update closed widgets and repeated shutdown is safe."""
+    received_after_shutdown: list[object] = []
+
+    class _WidgetReceiver(QWidget):
+        def on_progress(self, pct: int, msg: str) -> None:
+            received_after_shutdown.append((pct, msg))
+
+        def on_completed(self, data: object) -> None:
+            received_after_shutdown.append(data)
+
+    class _LateWorker(BaseIngestionWorker):
+        def run(self) -> None:
+            time.sleep(0.08)
+            self.progress_changed.emit(99, "late")
+            self.completed.emit({"late": True})
+            self.finished.emit()
+
+    widget = _WidgetReceiver()
+    coord = WorkerCoordinator()
+    worker = _LateWorker()
+    worker.progress_changed.connect(widget.on_progress)
+    worker.completed.connect(widget.on_completed)
+
+    coord.start_worker(worker)
+    first_stop = coord.shutdown(timeout_ms=5)
+    assert first_stop is False
+    widget.deleteLater()
+    qapp.processEvents()
+
+    # Wait past worker sleep; repeated shutdown reaps detached worker cleanly
+    time.sleep(0.12)
+    second_stop = coord.shutdown(timeout_ms=1000)
+    assert second_stop is True
+    assert coord.shutdown(timeout_ms=100) is True
+    assert received_after_shutdown == []

@@ -15,7 +15,7 @@ Tracks phase completion status, verification results, commit history, and pendin
 - Implemented `app/core/security.py` (`RestrictedModelUnpickler`, URL/SSRF/redirect blocking, URL credential redaction, indicator query sanitization, `run_best_effort` cleanup helper).
 - Hardened `ModelRegistry` (TOCTOU-free buffered SHA-256 verification + `RestrictedModelUnpickler` + estimator/threshold validation), `MLService` (DB-vs-bundle cross-check, path & overwrite guards, dtype-checked CSV export neutralization), `BidirectionalFlowExtractor` ($O(\log N)$ heap eviction + memory bounds), `PcapIngestor` (`2 GB`/`5M` packet bounds), and `load_csv_dataframe` (`1 GB` cap + binary NUL rejection).
 - Strengthened `redact_sensitive_text()` / `redact_nested_value()` across logs, SQLite, Threat Intel, and `SettingsPage`; added external TI circuit breaker, finite float/strict bool parsing, `<untrusted_telemetry_evidence>` LLM framing, epistemic `system_log_line` tier fix, SQLite `busy_timeout`/`verify_integrity()`/downgrade rejection, and safe `WorkerCoordinator.shutdown()` orphan thread detachment.
-- Added `tests/test_phase8_security_hardening.py` (6 regression tests) and updated `README.md`, `CHANGELOG.md`, `docs/SECURITY.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_GUIDE.md`, and `docs/PROJECT_LOG.md`.
+- Added `tests/test_phase8_security_hardening.py` (9 security audit & reliability regression tests) and updated `README.md`, `CHANGELOG.md`, `docs/SECURITY.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_GUIDE.md`, and `docs/PROJECT_LOG.md`.
 
 ---
 

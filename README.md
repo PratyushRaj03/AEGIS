@@ -2,7 +2,7 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 8.1 Complete on `feat/phase8-security-hardening` (`main` at `3c3a7b7`)** — Security Audit & Production Hardening across filesystem paths, TOCTOU-free `RestrictedModelUnpickler` model loading, SSRF/redirect guards, CSV header/cell formula neutralization, SQLite integrity & busy-timeout guards, secret redaction, worker shutdown safety, and `99` automated tests (`93` baseline + `6` security regression tests).
+> **Current Status:** **Phase 8.1 Complete on `feat/phase8-security-hardening` (`main` at `3c3a7b7`)** — Security Audit & Production Hardening across filesystem paths, TOCTOU-free exact-allowlist `RestrictedModelUnpickler` model loading, SSRF/redirect/obfuscated-IP/DNS guards, CSV header/cell formula neutralization, SQLite integrity & busy-timeout guards, secret redaction, worker signal-detachment & shutdown safety, and `102` automated tests (`93` baseline + `9` security regression tests).
 
 ---
 

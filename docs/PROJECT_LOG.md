@@ -8,7 +8,7 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ### Audit & Hardening Implemented
 1. **Deserialization, Path Containment & ML Export Safety (`app/core/security.py`, `app/ml/registry.py`, `app/services/ml_service.py`):**
-   - Eliminated SHA-256 TOCTOU window via single-read `<= 512 MB` in-memory hashing prior to deserialization, restricted pickle globals via `RestrictedModelUnpickler` (`sklearn.*`, `numpy.*`, `scipy.sparse.*`, `NumpyArrayWrapper`, safe builtins only), validated estimator/preprocessor types, and cross-checked SQLite `TrainedModel` identity.
+   - Eliminated SHA-256 TOCTOU window via single-read `<= 512 MB` in-memory hashing prior to deserialization, restricted pickle globals via `RestrictedModelUnpickler` using the exact `ALLOWED_PICKLE_GLOBALS` allowlist (`39` understood `sklearn`/`NumPy`/`joblib`/`builtins.slice` entries under a trusted-artifacts-only policy), validated estimator/preprocessor types, and cross-checked SQLite `TrainedModel` identity.
    - Blocked protected directories and unintended overwrites in `MLService.export_detections()`, extended `_neutralize_csv_formulas()` to CSV headers, bare `\t`/`\r`, non-finite `-inf`/`-nan`, and numeric-named string columns, and enforced directory containment in `ReportService.verify_report_file_sha256()`.
 2. **SSRF, Prompt Framing, Secret Redaction & Agent Bounds (`app/config/logging_config.py`, `settings.py`, `app/agents/`, `app/orchestration/`):**
    - Blocked SSRF (`localhost`, `.local`/`.internal`, RFC1918/loopback/metadata `169.254.169.254`), HTTP 3xx redirects (`NoRedirectHandler`), embedded credentials, and `.format()` crashes across `OptionalHttpThreatIntelAdapter` and `AppSettings`.
