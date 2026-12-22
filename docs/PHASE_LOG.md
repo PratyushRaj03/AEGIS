@@ -4,9 +4,23 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 8.2: Performance & Reliability Optimization
+
+- **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase8-performance-optimization`)**
+- **Completion Date:** 2026-12-23
+- **Baseline `main`:** `b497f193de4df6c2e9b3795763b7e5c8fceb6d8e` (Phase 8.1 merged cleanly via `--no-ff`)
+
+### Deliverables & Measured Improvements (`scripts/benchmark_phase8.py`)
+- Profiled CSV ingestion, feature mapping (`cProfile`: 84% of ML preparation time in per-row Pydantic instantiation & uncached regex label cleanup), PCAP extraction/persistence, and repeated model loading.
+- Vectorized `cicids2017`/`unsw_nb15` preprocessing (`prepare_dataset_frame`), memoized label taxonomy canonicalization, avoided per-flow Pydantic copies in `extract_features_from_network_flows()`, added SHA-256-verified LRU caching in `ModelRegistry`, added shallow column copies & NumPy outlier masks in `inspector.py`/`normalizer.py`, and created 6 SQLite query indexes without altering schema `7.0.0-phase7`.
+- Observed before -> after: `ml_train_12k_sec` (`2.0024s` -> `1.0311s`), `model_load_5x_mean_ms` (`7.57 ms` -> `2.25 ms`), `inference_flows_per_sec` (`5,893.2/s` -> `7,324.0/s`), `investigation_sec` (`1.3030s` -> `1.1255s`), `csv_12k_peak_mb` (`27.91 MB` -> `26.07 MB`), and real 25k `Friday-WorkingHours-Morning` `prepare_dataset_frame` at `2.0452s` (`15.13 MB` traced peak).
+- Added `tests/test_phase8_performance.py` (3 tests) bringing full suite to `105` tests passing cleanly.
+
+---
+
 ## Phase 8.1: Security Audit & Production Hardening
 
-- **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase8-security-hardening`) — PENDING MERGE REVIEW**
+- **Status:** **COMPLETE & MERGED TO `main`** (merge commit `b497f193de4df6c2e9b3795763b7e5c8fceb6d8e`; feature branch `feat/phase8-security-hardening` preserved at `3d3b4bac50b3a49c6f171dfcd3763a5260077dca`)
 - **Completion Date:** 2026-12-16
 - **Baseline `main`:** `3c3a7b788557b5baa6bae28bd6cfd3a1de694cc2` (`7.0.0-phase7`)
 

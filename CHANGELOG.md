@@ -2,6 +2,20 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.8.2-perf] - 2026-12-23 — Phase 8.2: Performance & Reliability Optimization (`feat/phase8-performance-optimization`)
+
+### Optimized
+- **Vectorized ML Feature Preparation & Inference (`app/ml/feature_pipeline.py`):**
+  - Replaced per-row `FlowFeatureEnvelope` Pydantic allocations for structured `cicids2017` and `unsw_nb15` DataFrames with vectorized NumPy/Pandas mapping (`_prepare_structured_dataframe_fast`) preserving bit-for-bit identical values, sentinels, rounding, label validation, and preprocessing audits; added `@lru_cache` on `_canonicalize_label_lookup_key` and `_normalize_target_label_str`; optimized `extract_features_from_network_flows()` cleanly.
+- **Verified Model Bundle Cache (`app/ml/registry.py`):**
+  - Added a bounded (`maxsize=8`), lock-protected `_VERIFIED_BUNDLE_CACHE` keyed by `(resolved_path, actual_sha256)`. Every call still verifies containment, reads bytes from disk, and validates SHA-256 before cache lookup, skipping redundant `RestrictedModelUnpickler` deserialization on repeated verified loads (`7.57 ms` -> `2.25 ms` mean across 5 loads).
+- **Dataset Inspection, Normalization & SQLite Indexes (`app/datasets/inspector.py`, `normalizer.py`, `app/database/database.py`):**
+  - Replaced deep DataFrame copies on column-header cleanup in `DatasetInspector.inspect_dataframe()` with shallow copies; switched `DatasetNormalizer` outlier scans to NumPy finite masks and low-cardinality unique-value lookups for label normalization and CSV formula neutralization.
+  - Added idempotent SQLite performance indexes (`ix_network_flows_capture_first_seen`, `ix_network_flows_protocol`, `ix_flow_predictions_model_flow`, `ix_flow_predictions_predicted_class`, `ix_processing_jobs_status`, `ix_system_events_level`), raised `BATCH_SIZE` to `1000`, and consolidated `get_network_overview()` protocol counts into one single-pass SQL query.
+
+### Benchmarks & Tests
+- Added `scripts/benchmark_phase8.py` and `tests/test_phase8_performance.py` (`3` equivalence/cache/index tests; `105` total tests passing).
+
 ## [0.8.1-hardening] - 2026-12-16 — Phase 8.1: Security Audit & Production Hardening (`feat/phase8-security-hardening`)
 
 ### Security Hardening & Fixes

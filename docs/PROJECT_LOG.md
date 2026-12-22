@@ -4,6 +4,15 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-23 — Phase 8.2: Performance & Reliability Optimization (`feat/phase8-performance-optimization`)
+
+### Optimization & Benchmarking Results
+- Profiled runtime hot paths using `cProfile`, `tracemalloc`, and reproducible harness `scripts/benchmark_phase8.py`.
+- Implemented vectorized `cicids2017`/`unsw_nb15` feature mapping + `@lru_cache` label canonicalization (`app/ml/feature_pipeline.py`), verified SHA-256 LRU bundle cache (`app/ml/registry.py`), shallow column inspection (`app/datasets/inspector.py`), NumPy finite outlier & unique-value lookup normalization (`app/datasets/normalizer.py`), and 6 non-destructive SQLite indexes + single-query network overview aggregation (`app/database/database.py`).
+- Measured speedups (before -> after on isolated 12k CSV / 3k PCAP workstation suite): ML 12k training (`2.0024s` -> `1.0311s`), 5x verified model loads (`7.57 ms` -> `2.25 ms`), flow inference throughput (`5,893.2` -> `7,324.0 flows/sec`), and investigation pipeline (`1.3030s` -> `1.1255s`), with `105` passing tests and zero data divergence verified by `tests/test_phase8_performance.py`.
+
+---
+
 ## 2026-12-16 — Phase 8.1: Security Audit & Production Hardening (`feat/phase8-security-hardening`)
 
 ### Audit & Hardening Implemented
