@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, event, func, select, text
+from sqlalchemy import Engine, case, create_engine, event, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -51,7 +51,7 @@ class DatabaseManager:
     """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
     SCHEMA_VERSION = "7.0.0-phase7"
-    BATCH_SIZE = 500
+    BATCH_SIZE = 1000
 
     def __init__(self, database_path: Path) -> None:
         self.database_path = database_path.resolve()
@@ -209,6 +209,21 @@ class DatabaseManager:
                     "confidence_assessment_json": "TEXT NOT NULL DEFAULT '{}'",
                 },
             )
+            for idx_ddl in (
+                "CREATE INDEX IF NOT EXISTS ix_network_flows_capture_first_seen "
+                "ON network_flows (capture_id, first_seen DESC)",
+                "CREATE INDEX IF NOT EXISTS ix_network_flows_protocol "
+                "ON network_flows (protocol)",
+                "CREATE INDEX IF NOT EXISTS ix_flow_predictions_model_flow "
+                "ON flow_predictions (model_id, flow_id)",
+                "CREATE INDEX IF NOT EXISTS ix_flow_predictions_predicted_class "
+                "ON flow_predictions (predicted_class)",
+                "CREATE INDEX IF NOT EXISTS ix_processing_jobs_status "
+                "ON processing_jobs (status)",
+                "CREATE INDEX IF NOT EXISTS ix_system_events_level "
+                "ON system_events (level)",
+            ):
+                conn.execute(text(idx_ddl))
 
     def _seed_dataset_catalog(self, session: Session) -> None:
         for spec in SUPPORTED_DATASETS:
@@ -479,26 +494,23 @@ class DatabaseManager:
                 )
             ).one()
 
-            tcp_count = int(
-                session.scalar(
-                    select(func.count(NetworkFlow.id)).where(NetworkFlow.protocol == "TCP")
+            proto_row = session.execute(
+                select(
+                    func.coalesce(
+                        func.sum(case((NetworkFlow.protocol == "TCP", 1), else_=0)), 0
+                    ),
+                    func.coalesce(
+                        func.sum(case((NetworkFlow.protocol == "UDP", 1), else_=0)), 0
+                    ),
+                    func.coalesce(
+                        func.sum(case((NetworkFlow.protocol.notin_(("TCP", "UDP")), 1), else_=0)),
+                        0,
+                    ),
                 )
-                or 0
-            )
-            udp_count = int(
-                session.scalar(
-                    select(func.count(NetworkFlow.id)).where(NetworkFlow.protocol == "UDP")
-                )
-                or 0
-            )
-            other_count = int(
-                session.scalar(
-                    select(func.count(NetworkFlow.id)).where(
-                        NetworkFlow.protocol.notin_(("TCP", "UDP"))
-                    )
-                )
-                or 0
-            )
+            ).one()
+            tcp_count = int(proto_row[0] or 0)
+            udp_count = int(proto_row[1] or 0)
+            other_count = int(proto_row[2] or 0)
             active_jobs = int(
                 session.scalar(
                     select(func.count(ProcessingJob.id)).where(

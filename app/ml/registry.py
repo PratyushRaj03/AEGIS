@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from uuid import uuid4
 
@@ -21,6 +23,9 @@ from app.ml.feature_pipeline import validate_schema_compatibility
 from app.schemas.flow_schema import FLOW_SCHEMA_VERSION
 
 _MAX_MODEL_ARTIFACT_BYTES = 512 * 1024 * 1024
+_BUNDLE_CACHE_MAX_SIZE = 8
+_BUNDLE_CACHE_LOCK = Lock()
+_VERIFIED_BUNDLE_CACHE: OrderedDict[tuple[str, str], LoadedModelBundle] = OrderedDict()
 
 
 def compute_artifact_sha256(path: Path) -> str:
@@ -157,12 +162,18 @@ class ModelRegistry:
 
         # Single-read TOCTOU-free verification: hash the exact bytes buffered into memory
         raw_bytes = path.read_bytes()
-        if expected_sha256:
-            actual_sha = hashlib.sha256(raw_bytes).hexdigest()
-            if actual_sha != expected_sha256.strip().lower():
-                raise ModelCompatibilityError(
-                    f"Model artifact checksum mismatch for '{path.name}'."
-                )
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        if expected_sha256 and actual_sha != expected_sha256.strip().lower():
+            raise ModelCompatibilityError(
+                f"Model artifact checksum mismatch for '{path.name}'."
+            )
+
+        cache_key = (str(path), actual_sha)
+        with _BUNDLE_CACHE_LOCK:
+            cached_bundle = _VERIFIED_BUNDLE_CACHE.get(cache_key)
+            if cached_bundle is not None:
+                _VERIFIED_BUNDLE_CACHE.move_to_end(cache_key)
+                return cached_bundle
 
         payload = safe_load_model_bytes(raw_bytes, artifact_name=path.name)
 
@@ -189,7 +200,7 @@ class ModelRegistry:
         )
         validate_loaded_bundle_types(payload, artifact_name=path.name)
 
-        return LoadedModelBundle(
+        bundle = LoadedModelBundle(
             model_name=str(payload["model_name"]),
             model_version=str(payload["model_version"]),
             model_type=str(payload["model_type"]),
@@ -202,6 +213,18 @@ class ModelRegistry:
             estimator=payload["estimator"],
             label_encoder=payload.get("label_encoder"),
         )
+        with _BUNDLE_CACHE_LOCK:
+            _VERIFIED_BUNDLE_CACHE[cache_key] = bundle
+            _VERIFIED_BUNDLE_CACHE.move_to_end(cache_key)
+            while len(_VERIFIED_BUNDLE_CACHE) > _BUNDLE_CACHE_MAX_SIZE:
+                _VERIFIED_BUNDLE_CACHE.popitem(last=False)
+        return bundle
+
+    @staticmethod
+    def clear_cache() -> None:
+        """Clear verified in-memory model bundle cache."""
+        with _BUNDLE_CACHE_LOCK:
+            _VERIFIED_BUNDLE_CACHE.clear()
 
 
 def predict_with_bundle(

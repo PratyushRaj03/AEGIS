@@ -140,17 +140,17 @@ class DatasetNormalizer:
         # 4. Outlier inspection (IQR 1.5x rule — inspect and log only, never drop silently)
         outlier_counts: dict[str, int] = {}
         for col in numeric_cols:
-            series = work[col].dropna()
-            if len(series) < 4:
+            arr = work[col].to_numpy(dtype="float64", copy=False)
+            finite_arr = arr[np.isfinite(arr)]
+            if finite_arr.size < 4:
                 continue
-            q1 = float(series.quantile(0.25))
-            q3 = float(series.quantile(0.75))
-            iqr = q3 - q1
+            q1, q3 = np.quantile(finite_arr, (0.25, 0.75))
+            iqr = float(q3 - q1)
             if iqr <= 0.0:
                 continue
-            lower = q1 - 1.5 * iqr
-            upper = q3 + 1.5 * iqr
-            outliers = int(((series < lower) | (series > upper)).sum())
+            lower = float(q1) - 1.5 * iqr
+            upper = float(q3) + 1.5 * iqr
+            outliers = int(np.count_nonzero((finite_arr < lower) | (finite_arr > upper)))
             if outliers > 0:
                 outlier_counts[str(col)] = outliers
         log.append(
@@ -189,9 +189,9 @@ class DatasetNormalizer:
 
         # 6. Label normalization (preserves original label column; adds normalized_label audit col)
         if report.label_column and report.label_column in work.columns:
-            work["aegis_normalized_label"] = work[report.label_column].apply(
-                self._normalize_label_value
-            )
+            unique_raw = work[report.label_column].unique()
+            lbl_lut = {val: self._normalize_label_value(val) for val in unique_raw}
+            work["aegis_normalized_label"] = work[report.label_column].map(lbl_lut)
             log.append(
                 {
                     "step": "label_normalization",
@@ -313,7 +313,14 @@ class DatasetNormalizer:
             if not is_num_col and (
                 out[col].dtype == object or pd.api.types.is_string_dtype(out[col].dtype)
             ):
-                out[col] = out[col].map(DatasetNormalizer._neutralize_csv_value)
+                unique_vals = out[col].unique()
+                if len(unique_vals) <= 10_000:
+                    lut = {
+                        v: DatasetNormalizer._neutralize_csv_value(v) for v in unique_vals
+                    }
+                    out[col] = out[col].map(lut)
+                else:
+                    out[col] = out[col].map(DatasetNormalizer._neutralize_csv_value)
         return out
 
     @staticmethod

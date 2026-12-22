@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from functools import lru_cache
 from threading import Event
 from typing import Any, Literal
 
@@ -21,11 +22,16 @@ from app.core.exceptions import (
     WorkerCancelledError,
 )
 from app.schemas.flow_schema import (
+    _PROTOCOL_MAP,
     FLOW_SCHEMA_VERSION,
     FlowFeatureEnvelope,
+    _derive_rates,
+    _normalize_protocol,
+    _safe_non_negative_float,
+    _safe_non_negative_int,
+    _safe_port,
     map_cicids2017_row_to_standard,
     map_generic_row_to_standard,
-    map_pcap_flow_to_standard,
     map_unsw_nb15_row_to_standard,
 )
 
@@ -143,6 +149,7 @@ ATTACK_FAMILY_MAP: dict[str, str] = {
 }
 
 
+@lru_cache(maxsize=4096)
 def _canonicalize_label_lookup_key(raw_text: str) -> str:
     """Normalize Unicode dashes, replacement characters, and spacing for safe taxonomy matching."""
     cleaned = (
@@ -240,16 +247,15 @@ def _audit_raw_feature_quality(
             continue
 
         numeric = pd.to_numeric(raw_series, errors="coerce")
-        is_inf = pd.Series(np.isinf(numeric.fillna(0.0).to_numpy()), index=raw_series.index)
-        is_neg = (numeric < 0) & pd.Series(
-            np.isfinite(numeric.fillna(0.0).to_numpy()), index=raw_series.index
-        )
-        is_non_numeric = numeric.isna() & ~is_missing
+        num_arr = numeric.to_numpy(dtype="float64", copy=False)
+        is_inf_arr = np.isinf(num_arr)
+        is_neg_arr = np.isfinite(num_arr) & (num_arr < 0.0)
+        is_non_numeric = np.isnan(num_arr) & ~is_missing.to_numpy()
 
         miss_n = int(is_missing.sum())
-        inf_n = int(is_inf.sum())
-        neg_n = int(is_neg.sum())
-        inv_n = neg_n + int(is_non_numeric.sum())
+        inf_n = int(np.count_nonzero(is_inf_arr))
+        neg_n = int(np.count_nonzero(is_neg_arr))
+        inv_n = neg_n + int(np.count_nonzero(is_non_numeric))
 
         if miss_n > 0:
             missing_counts[feature_col] = miss_n
@@ -300,20 +306,27 @@ def validate_schema_compatibility(
         )
 
 
-def normalize_target_label(raw_label: Any) -> str | None:
-    """Standardize benign labels and recognized attack taxonomy names cleanly."""
-    if raw_label is None:
+@lru_cache(maxsize=4096)
+def _normalize_target_label_str(raw_text: str) -> str | None:
+    cleaned_ws = re.sub(r"\s+", " ", raw_text).strip()
+    if not cleaned_ws or cleaned_ws.lower() in {"nan", "none", "unknown", "<missing>"}:
         return None
-    raw_text = re.sub(r"\s+", " ", str(raw_label)).strip()
-    if not raw_text or raw_text.lower() in {"nan", "none", "unknown", "<missing>"}:
-        return None
-    lookup_key = _canonicalize_label_lookup_key(raw_text)
+    lookup_key = _canonicalize_label_lookup_key(cleaned_ws)
     if lookup_key in _NORMAL_LABEL_SYNONYMS:
         return "BENIGN"
     canonical = _CANONICAL_ATTACK_ALIASES.get(lookup_key)
     if canonical is not None:
         return canonical[0]
-    return raw_text
+    return cleaned_ws
+
+
+def normalize_target_label(raw_label: Any) -> str | None:
+    """Standardize benign labels and recognized attack taxonomy names cleanly."""
+    if raw_label is None:
+        return None
+    if isinstance(raw_label, float) and np.isnan(raw_label):
+        return None
+    return _normalize_target_label_str(str(raw_label))
 
 
 def get_attack_family(raw_label: Any) -> str | None:
@@ -383,6 +396,396 @@ def _map_row(
     return map_generic_row_to_standard(row, label_column=label_column)
 
 
+def _col_series(work: pd.DataFrame, col_name: str) -> pd.Series | None:
+    if col_name not in work.columns:
+        return None
+    val = work[col_name]
+    if isinstance(val, pd.DataFrame):
+        return val.iloc[:, 0]
+    return val
+
+
+def _vec_non_negative_float(series: pd.Series | None, n_rows: int) -> np.ndarray:
+    if series is None:
+        return np.full(n_rows, np.nan, dtype="float64")
+    if pd.api.types.is_numeric_dtype(series.dtype):
+        arr = series.to_numpy(dtype="float64", copy=True)
+    else:
+        arr = pd.to_numeric(series, errors="coerce").to_numpy(dtype="float64", copy=True)
+    arr[~np.isfinite(arr) | (arr < 0.0)] = np.nan
+    return arr
+
+
+def _vec_non_negative_int(series: pd.Series | None, n_rows: int) -> np.ndarray:
+    arr = _vec_non_negative_float(series, n_rows)
+    valid = np.isfinite(arr)
+    if np.any(valid):
+        arr[valid] = np.rint(arr[valid])
+    return arr
+
+
+def _vec_port(series: pd.Series | None, n_rows: int) -> np.ndarray:
+    arr = _vec_non_negative_int(series, n_rows)
+    arr[arr > 65535.0] = np.nan
+    return arr
+
+
+def _vec_protocol(series: pd.Series | None, n_rows: int) -> pd.Series:
+    if series is None:
+        return pd.Series(["UNKNOWN"] * n_rows, dtype="object")
+    unique_vals = series.unique()
+    lut: dict[Any, str] = {}
+    for val in unique_vals:
+        if val is None or (isinstance(val, float) and np.isnan(val)):
+            lut[val] = "UNKNOWN"
+            continue
+        key = str(val).strip().lower()
+        if not key or key in {"nan", "none", "<missing>"}:
+            lut[val] = "UNKNOWN"
+        else:
+            if key.endswith(".0") and key[:-2].isdigit():
+                key = key[:-2]
+            lut[val] = _PROTOCOL_MAP.get(key, key.upper())
+    return series.map(lut).fillna("UNKNOWN").astype(str)
+
+
+def _prepare_structured_dataframe_fast(
+    work: pd.DataFrame,
+    *,
+    dataset_key: str,
+    label_column: str | None,
+    require_labels: bool,
+    label_mapping_mode: Literal["preserve", "binary_attack"],
+    binary_label_map: dict[str, str] | None,
+    strict_label_map: bool,
+    cancel_event: Event | None,
+) -> tuple[pd.DataFrame, pd.Series | None, pd.Series | None, dict[str, Any]]:
+    """Vectorized schema alignment matching single-row Pydantic adapters bit-for-bit."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise WorkerCancelledError("ML preprocessing cancelled by user.")
+
+    n_rows = len(work)
+    raw_quality = _audit_raw_feature_quality(work, dataset_key=dataset_key)
+    data: dict[str, Any] = {}
+
+    if dataset_key == "cicids2017":
+        dur = _vec_non_negative_float(_col_series(work, "Flow Duration"), n_rows)
+        valid_dur = np.isfinite(dur)
+        dur[valid_dur] = np.round(dur[valid_dur] / 1_000_000.0, 6)
+
+        fwd_pkts = _vec_non_negative_int(_col_series(work, "Total Fwd Packets"), n_rows)
+        bwd_pkts = _vec_non_negative_int(_col_series(work, "Total Backward Packets"), n_rows)
+        tot_pkts = np.where(
+            np.isfinite(fwd_pkts) & np.isfinite(bwd_pkts), fwd_pkts + bwd_pkts, np.nan
+        )
+
+        fwd_bytes = _vec_non_negative_int(_col_series(work, "Total Length of Fwd Packets"), n_rows)
+        bwd_bytes = _vec_non_negative_int(_col_series(work, "Total Length of Bwd Packets"), n_rows)
+        tot_bytes = np.where(
+            np.isfinite(fwd_bytes) & np.isfinite(bwd_bytes), fwd_bytes + bwd_bytes, np.nan
+        )
+
+        pos_dur = np.isfinite(dur) & (dur > 0.0)
+        pps = np.where(
+            pos_dur, _vec_non_negative_float(_col_series(work, "Flow Packets/s"), n_rows), np.nan
+        )
+        bps = np.where(
+            pos_dur, _vec_non_negative_float(_col_series(work, "Flow Bytes/s"), n_rows), np.nan
+        )
+
+        iat_min = _vec_non_negative_float(_col_series(work, "Flow IAT Min"), n_rows)
+        iat_max = _vec_non_negative_float(_col_series(work, "Flow IAT Max"), n_rows)
+        iat_mean = _vec_non_negative_float(_col_series(work, "Flow IAT Mean"), n_rows)
+        iat_std = _vec_non_negative_float(_col_series(work, "Flow IAT Std"), n_rows)
+        for iat_arr in (iat_min, iat_max, iat_mean, iat_std):
+            m = np.isfinite(iat_arr)
+            iat_arr[m] = np.round(iat_arr[m] / 1_000_000.0, 6)
+
+        data = {
+            "protocol": _vec_protocol(_col_series(work, "Protocol"), n_rows),
+            "src_port": _vec_port(_col_series(work, "Source Port"), n_rows),
+            "dst_port": _vec_port(_col_series(work, "Destination Port"), n_rows),
+            "duration_sec": dur,
+            "fwd_packets": fwd_pkts,
+            "bwd_packets": bwd_pkts,
+            "total_packets": tot_pkts,
+            "fwd_bytes": fwd_bytes,
+            "bwd_bytes": bwd_bytes,
+            "total_bytes": tot_bytes,
+            "packets_per_sec": pps,
+            "bytes_per_sec": bps,
+            "pkt_size_min": _vec_non_negative_float(_col_series(work, "Min Packet Length"), n_rows),
+            "pkt_size_max": _vec_non_negative_float(_col_series(work, "Max Packet Length"), n_rows),
+            "pkt_size_mean": _vec_non_negative_float(
+                _col_series(work, "Packet Length Mean"), n_rows
+            ),
+            "pkt_size_std": _vec_non_negative_float(_col_series(work, "Packet Length Std"), n_rows),
+            "iat_min": iat_min,
+            "iat_max": iat_max,
+            "iat_mean": iat_mean,
+            "iat_std": iat_std,
+            "syn_flag_count": _vec_non_negative_int(_col_series(work, "SYN Flag Count"), n_rows),
+            "ack_flag_count": _vec_non_negative_int(_col_series(work, "ACK Flag Count"), n_rows),
+            "fin_flag_count": _vec_non_negative_int(_col_series(work, "FIN Flag Count"), n_rows),
+            "rst_flag_count": _vec_non_negative_int(_col_series(work, "RST Flag Count"), n_rows),
+        }
+        src_ip_s = _col_series(work, "Source IP")
+        dst_ip_s = _col_series(work, "Destination IP")
+        raw_lbl_s = _col_series(work, label_column) if label_column else _col_series(work, "Label")
+        if label_column and raw_lbl_s is None:
+            raw_lbl_s = _col_series(work, "Label")
+    else:  # unsw_nb15
+        dur = _vec_non_negative_float(_col_series(work, "dur"), n_rows)
+        fwd_pkts = _vec_non_negative_int(_col_series(work, "spkts"), n_rows)
+        bwd_pkts = _vec_non_negative_int(_col_series(work, "dpkts"), n_rows)
+        tot_pkts = np.where(
+            np.isfinite(fwd_pkts) & np.isfinite(bwd_pkts), fwd_pkts + bwd_pkts, np.nan
+        )
+        fwd_bytes = _vec_non_negative_int(_col_series(work, "sbytes"), n_rows)
+        bwd_bytes = _vec_non_negative_int(_col_series(work, "dbytes"), n_rows)
+        tot_bytes = np.where(
+            np.isfinite(fwd_bytes) & np.isfinite(bwd_bytes), fwd_bytes + bwd_bytes, np.nan
+        )
+        pos_dur = np.isfinite(dur) & (dur > 0.0)
+        safe_dur = np.where(pos_dur, dur, 1.0)
+        pps_derived = np.where(
+            pos_dur & np.isfinite(tot_pkts), np.round(tot_pkts / safe_dur, 6), np.nan
+        )
+        bps_derived = np.where(
+            pos_dur & np.isfinite(tot_bytes), np.round(tot_bytes / safe_dur, 6), np.nan
+        )
+        rate_arr = _vec_non_negative_float(_col_series(work, "rate"), n_rows)
+        pps = np.where(pos_dur, np.where(np.isfinite(rate_arr), rate_arr, pps_derived), np.nan)
+        bps = bps_derived
+
+        smean = _vec_non_negative_float(_col_series(work, "smean"), n_rows)
+        dmean = _vec_non_negative_float(_col_series(work, "dmean"), n_rows)
+        pkt_mean = np.where(
+            np.isfinite(smean) & np.isfinite(dmean),
+            np.round((smean + dmean) / 2.0, 4),
+            np.where(np.isfinite(smean), smean, dmean),
+        )
+        sinpkt = _vec_non_negative_float(_col_series(work, "sinpkt"), n_rows)
+        dinpkt = _vec_non_negative_float(_col_series(work, "dinpkt"), n_rows)
+        iat_mean = np.where(
+            np.isfinite(sinpkt) & np.isfinite(dinpkt),
+            np.round(((sinpkt / 1000.0) + (dinpkt / 1000.0)) / 2.0, 6),
+            np.where(
+                np.isfinite(sinpkt),
+                np.round(sinpkt / 1000.0, 6),
+                np.where(np.isfinite(dinpkt), np.round(dinpkt / 1000.0, 6), np.nan),
+            ),
+        )
+        nan_vec = np.full(n_rows, np.nan, dtype="float64")
+        data = {
+            "protocol": _vec_protocol(_col_series(work, "proto"), n_rows),
+            "src_port": _vec_port(_col_series(work, "sport"), n_rows),
+            "dst_port": _vec_port(_col_series(work, "dsport"), n_rows),
+            "duration_sec": dur,
+            "fwd_packets": fwd_pkts,
+            "bwd_packets": bwd_pkts,
+            "total_packets": tot_pkts,
+            "fwd_bytes": fwd_bytes,
+            "bwd_bytes": bwd_bytes,
+            "total_bytes": tot_bytes,
+            "packets_per_sec": pps,
+            "bytes_per_sec": bps,
+            "pkt_size_min": nan_vec.copy(),
+            "pkt_size_max": nan_vec.copy(),
+            "pkt_size_mean": pkt_mean,
+            "pkt_size_std": nan_vec.copy(),
+            "iat_min": nan_vec.copy(),
+            "iat_max": nan_vec.copy(),
+            "iat_mean": iat_mean,
+            "iat_std": nan_vec.copy(),
+            "syn_flag_count": nan_vec.copy(),
+            "ack_flag_count": nan_vec.copy(),
+            "fin_flag_count": nan_vec.copy(),
+            "rst_flag_count": nan_vec.copy(),
+        }
+        src_ip_s = _col_series(work, "srcip")
+        dst_ip_s = _col_series(work, "dstip")
+
+        # Exact UNSW label precedence (attack_cat -> label 0=Normal/1=Attack -> label_column)
+        ac_s = _col_series(work, "attack_cat")
+        bin_s = _col_series(work, "label")
+        if label_column and label_column not in {"attack_cat", "label"}:
+            raw_lbl_s = _col_series(work, label_column)
+        elif ac_s is not None or bin_s is not None:
+            raw_lbl_s = None  # compute combined UNSW raw labels below
+        else:
+            raw_lbl_s = None
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise WorkerCancelledError("ML preprocessing cancelled by user.")
+
+    # Resolve raw labels fast via unique-value lookup tables
+    if dataset_key == "unsw_nb15" and raw_lbl_s is None:
+        ac_s = _col_series(work, "attack_cat")
+        bin_s = _col_series(work, "label")
+        ac_str = (
+            ac_s.fillna("").astype(str).str.strip()
+            if ac_s is not None
+            else pd.Series([""] * n_rows, index=work.index)
+        )
+        ac_valid = ~ac_str.isin({"", "nan", "None"})
+        if bin_s is not None:
+            b_str = bin_s.fillna("").astype(str).str.strip()
+            b_valid = ~b_str.isin({"", "nan", "None"})
+            b_norm = np.where(b_str.isin({"0", "0.0"}), "Normal", "Attack")
+            raw_labels_arr = np.where(ac_valid, ac_str, np.where(b_valid, b_norm, None))
+        else:
+            raw_labels_arr = np.where(ac_valid, ac_str, None)
+        raw_lbl_s = pd.Series(raw_labels_arr, index=work.index, dtype="object")
+    elif raw_lbl_s is None:
+        raw_lbl_s = pd.Series([None] * n_rows, index=work.index, dtype="object")
+
+    unique_raw = raw_lbl_s.unique()
+    orig_lut: dict[Any, str | None] = {}
+    norm_lut: dict[Any, str | None] = {}
+    for val in unique_raw:
+        if val is None or (isinstance(val, float) and np.isnan(val)):
+            orig_lbl = None
+        else:
+            s_val = str(val).strip()
+            orig_lbl = (
+                normalize_target_label(s_val)
+                if s_val and s_val.lower() not in {"nan", "none", "null", "<missing>"}
+                else None
+            )
+        orig_lut[val] = orig_lbl
+        if label_mapping_mode == "binary_attack":
+            norm_lut[val] = map_binary_attack_label(
+                orig_lbl, label_map=binary_label_map, strict=strict_label_map
+            )
+        else:
+            norm_lut[val] = orig_lbl
+
+    orig_lbl_s = raw_lbl_s.map(orig_lut).astype("object")
+    norm_lbl_s = raw_lbl_s.map(norm_lut).astype("object")
+
+    keep_mask = norm_lbl_s.notna().to_numpy() if require_labels else np.ones(n_rows, dtype=bool)
+    rows_rejected_invalid_label = int(n_rows - np.count_nonzero(keep_mask))
+
+    rejection_reasons: list[str] = []
+    if rows_rejected_invalid_label > 0:
+        bad_indices = np.flatnonzero(~keep_mask)[:25]
+        raw_arr = raw_lbl_s.to_numpy()
+        for r_idx in bad_indices:
+            rejection_reasons.append(
+                f"row {int(r_idx)}: rejected due to missing/invalid label ({raw_arr[r_idx]!r})"
+            )
+
+    if not np.any(keep_mask):
+        hint = rejection_reasons[0] if rejection_reasons else "no valid rows remained"
+        raise MLError(
+            f"No valid rows remained after schema mapping and label validation ({hint})."
+        )
+
+    x_full = pd.DataFrame(data, columns=list(ALL_FLOW_FEATURE_COLUMNS))
+    for num_col in NUMERIC_FLOW_FEATURES:
+        x_full[num_col] = x_full[num_col].astype("float64")
+
+    if rows_rejected_invalid_label > 0:
+        x_df = x_full.loc[keep_mask].reset_index(drop=True)
+        y_retained = norm_lbl_s.to_numpy()[keep_mask]
+        orig_retained = orig_lbl_s.to_numpy()[keep_mask]
+        retained_row_indices = np.flatnonzero(keep_mask).tolist()
+    else:
+        x_df = x_full
+        y_retained = norm_lbl_s.to_numpy()
+        orig_retained = orig_lbl_s.to_numpy()
+        retained_row_indices = list(range(n_rows))
+
+    assert_no_forbidden_features(list(x_df.columns))
+
+    y_series: pd.Series | None = pd.Series(y_retained, name="ground_truth_label", dtype="object")
+    if not require_labels and y_series.isna().all():
+        y_series = None
+
+    class_distribution: dict[str, int] = {}
+    original_class_distribution: dict[str, int] = {}
+    valid_label_count = 0
+    if y_series is not None:
+        valid_labels = y_series.dropna().astype(str)
+        valid_label_count = int(len(valid_labels))
+        class_distribution = {str(k): int(v) for k, v in valid_labels.value_counts().items()}
+        orig_valid = pd.Series(orig_retained, dtype="object").dropna().astype(str)
+        original_class_distribution = {str(k): int(v) for k, v in orig_valid.value_counts().items()}
+
+    group_series: pd.Series | None = None
+    if src_ip_s is not None and dst_ip_s is not None:
+        src_vals = src_ip_s.fillna("").astype(str).str.strip().to_numpy()[keep_mask]
+        dst_vals = dst_ip_s.fillna("").astype(str).str.strip().to_numpy()[keep_mask]
+        has_both = (src_vals != "") & (dst_vals != "")
+        if np.any(has_both):
+            lo = np.where(src_vals <= dst_vals, src_vals, dst_vals)
+            hi = np.where(src_vals <= dst_vals, dst_vals, src_vals)
+            grp_list = [
+                f"{a}<->{b}" if ok else f"row_{idx}"
+                for idx, (a, b, ok) in enumerate(zip(lo, hi, has_both, strict=False))
+            ]
+            group_series = pd.Series(grp_list, name="endpoint_group")
+
+    rows_retained = int(len(x_df))
+    mapped_col_counts: dict[str, int] = {}
+    for col in ALL_FLOW_FEATURE_COLUMNS:
+        if col == "protocol":
+            proto_raw = (
+                _col_series(work, "Protocol")
+                if dataset_key == "cicids2017"
+                else _col_series(work, "proto")
+            )
+            if proto_raw is None:
+                mapped_col_counts[col] = 0
+            else:
+                # protocol column counts non-UNKNOWN mapped rows
+                s_vals = x_df["protocol"].to_numpy()
+                mapped_col_counts[col] = int(np.count_nonzero(s_vals != "UNKNOWN"))
+        else:
+            mapped_col_counts[col] = int(np.count_nonzero(np.isfinite(x_df[col].to_numpy())))
+
+    zero_duration_flows = int(np.count_nonzero(x_df["duration_sec"].to_numpy() == 0.0))
+    post_map_missing_per_feature = {
+        col: int(np.count_nonzero(np.isnan(x_df[col].to_numpy())))
+        for col in NUMERIC_FLOW_FEATURES
+        if int(np.count_nonzero(np.isnan(x_df[col].to_numpy()))) > 0
+    }
+    populated_cols = [c for c, cnt in mapped_col_counts.items() if cnt > 0]
+    missing_cols = [c for c, cnt in mapped_col_counts.items() if cnt == 0]
+
+    preprocessing_audit: dict[str, Any] = {
+        "schema_version": FLOW_SCHEMA_VERSION,
+        "dataset_key": dataset_key,
+        "label_mapping_mode": label_mapping_mode,
+        "original_rows": n_rows,
+        "rows_retained": rows_retained,
+        "rows_rejected": rows_rejected_invalid_label,
+        "rows_rejected_mapping": 0,
+        "rows_rejected_invalid_label": rows_rejected_invalid_label,
+        "rejection_reasons": rejection_reasons,
+        "zero_duration_flows": zero_duration_flows,
+        "valid_label_count": valid_label_count,
+        "class_distribution": class_distribution,
+        "original_class_distribution": original_class_distribution,
+        "final_feature_count": len(ALL_FLOW_FEATURE_COLUMNS),
+        **raw_quality,
+        "post_map_missing_per_feature": post_map_missing_per_feature,
+    }
+    schema_report = {
+        "schema_version": FLOW_SCHEMA_VERSION,
+        "total_mapped_rows": rows_retained,
+        "rows_dropped_missing_label": rows_rejected_invalid_label,
+        "rows_rejected_mapping": 0,
+        "populated_features": populated_cols,
+        "unavailable_features": missing_cols,
+        "feature_count": len(ALL_FLOW_FEATURE_COLUMNS),
+        "retained_row_indices": retained_row_indices,
+        "preprocessing_audit": preprocessing_audit,
+    }
+    return x_df, y_series, group_series, schema_report
+
+
 def prepare_dataset_frame(
     df: pd.DataFrame,
     *,
@@ -398,10 +801,22 @@ def prepare_dataset_frame(
     if df.empty:
         raise MLError("Cannot prepare ML features from an empty dataset.")
 
-    work = df.copy()
+    work = df.copy(deep=False)
     work.columns = [str(c).strip() for c in work.columns]
     if "aegis_normalized_label" in work.columns and label_column is None:
         label_column = "aegis_normalized_label"
+
+    if dataset_key in {"cicids2017", "unsw_nb15"}:
+        return _prepare_structured_dataframe_fast(
+            work,
+            dataset_key=dataset_key,
+            label_column=label_column,
+            require_labels=require_labels,
+            label_mapping_mode=label_mapping_mode,
+            binary_label_map=binary_label_map,
+            strict_label_map=strict_label_map,
+            cancel_event=cancel_event,
+        )
 
     original_rows = int(len(work))
     raw_quality = _audit_raw_feature_quality(work, dataset_key=dataset_key)
@@ -559,43 +974,59 @@ def extract_features_from_network_flows(flows: Sequence[Any]) -> tuple[pd.DataFr
     flow_ids: list[int] = []
 
     for flow in flows:
-        tcp_counts: dict[str, int] = {}
+        tcp_counts: dict[str, int] | None = None
         if getattr(flow, "tcp_flags", None):
+            parsed_flags: dict[str, int] = {}
             for token in str(flow.tcp_flags).split(","):
                 if ":" in token:
                     k, v = token.split(":", 1)
                     try:
-                        tcp_counts[k.strip()] = int(v.strip())
+                        parsed_flags[k.strip()] = int(v.strip())
                     except ValueError:
                         continue
+            tcp_counts = parsed_flags or None
 
-        flow_dict = {
-            "src_ip": flow.src_ip,
-            "dst_ip": flow.dst_ip,
-            "src_port": flow.src_port,
-            "dst_port": flow.dst_port,
-            "protocol": flow.protocol,
-            "first_seen": flow.first_seen,
-            "last_seen": flow.last_seen,
-            "duration_sec": flow.duration_sec,
-            "fwd_packets": flow.fwd_packets,
-            "bwd_packets": flow.bwd_packets,
-            "fwd_bytes": flow.fwd_bytes,
-            "bwd_bytes": flow.bwd_bytes,
-            "total_packets": flow.total_packets,
-            "total_bytes": flow.total_bytes,
-            "tcp_flags_counts": tcp_counts,
-            "pkt_size_min": flow.pkt_size_min,
-            "pkt_size_max": flow.pkt_size_max,
-            "pkt_size_mean": flow.pkt_size_mean,
-            "pkt_size_std": flow.pkt_size_std,
-            "iat_min": flow.iat_min,
-            "iat_max": flow.iat_max,
-            "iat_mean": flow.iat_mean,
-            "iat_std": flow.iat_std,
-        }
-        env = map_pcap_flow_to_standard(flow_dict, source_provenance=flow.source_provenance)
-        feature_rows.append(env.normalized_features.model_dump())
+        duration = _safe_non_negative_float(flow.duration_sec)
+        total_packets = _safe_non_negative_int(flow.total_packets)
+        total_bytes = _safe_non_negative_int(flow.total_bytes)
+        pps, bps = _derive_rates(duration, total_packets, total_bytes)
+
+        feature_rows.append(
+            {
+                "protocol": _normalize_protocol(flow.protocol) or "UNKNOWN",
+                "src_port": _safe_port(flow.src_port),
+                "dst_port": _safe_port(flow.dst_port),
+                "duration_sec": duration,
+                "fwd_packets": _safe_non_negative_int(flow.fwd_packets),
+                "bwd_packets": _safe_non_negative_int(flow.bwd_packets),
+                "total_packets": total_packets,
+                "fwd_bytes": _safe_non_negative_int(flow.fwd_bytes),
+                "bwd_bytes": _safe_non_negative_int(flow.bwd_bytes),
+                "total_bytes": total_bytes,
+                "packets_per_sec": pps,
+                "bytes_per_sec": bps,
+                "pkt_size_min": _safe_non_negative_float(flow.pkt_size_min),
+                "pkt_size_max": _safe_non_negative_float(flow.pkt_size_max),
+                "pkt_size_mean": _safe_non_negative_float(flow.pkt_size_mean),
+                "pkt_size_std": _safe_non_negative_float(flow.pkt_size_std),
+                "iat_min": _safe_non_negative_float(flow.iat_min),
+                "iat_max": _safe_non_negative_float(flow.iat_max),
+                "iat_mean": _safe_non_negative_float(flow.iat_mean),
+                "iat_std": _safe_non_negative_float(flow.iat_std),
+                "syn_flag_count": _safe_non_negative_int(tcp_counts.get("SYN"))
+                if tcp_counts
+                else None,
+                "ack_flag_count": _safe_non_negative_int(tcp_counts.get("ACK"))
+                if tcp_counts
+                else None,
+                "fin_flag_count": _safe_non_negative_int(tcp_counts.get("FIN"))
+                if tcp_counts
+                else None,
+                "rst_flag_count": _safe_non_negative_int(tcp_counts.get("RST"))
+                if tcp_counts
+                else None,
+            }
+        )
         flow_ids.append(int(flow.id))
 
     if not feature_rows:
