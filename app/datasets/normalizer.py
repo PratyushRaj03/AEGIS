@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -271,35 +272,48 @@ class DatasetNormalizer:
         )
 
     @staticmethod
+    def _neutralize_csv_value(val: Any) -> Any:
+        """Neutralize leading formula or control chars in CSV cells and headers."""
+        if val is None or not isinstance(val, str):
+            return val
+        if not val:
+            return val
+        formula_prefixes = ("=", "+", "@", "\t", "\r")
+        if val.startswith(formula_prefixes):
+            return f"'{val}"
+        stripped = val.lstrip()
+        if not stripped:
+            return val
+        if stripped.startswith(formula_prefixes):
+            return f"'{val}"
+        if stripped.startswith("-"):
+            try:
+                num = float(stripped)
+                if math.isfinite(num):
+                    return val
+            except ValueError:
+                pass
+            return f"'{val}"
+        return val
+
+    @staticmethod
     def _neutralize_csv_formulas(
         df: pd.DataFrame, *, numeric_cols: set[str] | list[str]
     ) -> pd.DataFrame:
-        """Neutralize leading spreadsheet formula characters in non-numeric CSV export cells."""
+        """Neutralize leading spreadsheet formula characters in non-numeric CSV cells & headers."""
         out = df.copy()
         num_set = set(numeric_cols)
-        formula_prefixes = ("=", "+", "@", "\t", "\r")
 
-        def _safe_cell(val: Any) -> Any:
-            if val is None or not isinstance(val, str):
-                return val
-            stripped = val.lstrip()
-            if not stripped:
-                return val
-            if stripped.startswith(formula_prefixes):
-                return f"'{val}"
-            if stripped.startswith("-"):
-                try:
-                    float(stripped)
-                    return val
-                except ValueError:
-                    return f"'{val}"
-            return val
+        out.columns = [
+            DatasetNormalizer._neutralize_csv_value(str(col)) for col in out.columns
+        ]
 
         for col in out.columns:
-            if col not in num_set and (
+            is_num_col = col in num_set and pd.api.types.is_numeric_dtype(out[col].dtype)
+            if not is_num_col and (
                 out[col].dtype == object or pd.api.types.is_string_dtype(out[col].dtype)
             ):
-                out[col] = out[col].map(_safe_cell)
+                out[col] = out[col].map(DatasetNormalizer._neutralize_csv_value)
         return out
 
     @staticmethod

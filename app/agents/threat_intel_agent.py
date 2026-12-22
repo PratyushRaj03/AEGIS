@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 from abc import ABC, abstractmethod
 from pathlib import Path
 from threading import Event
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlparse
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from app.agents.base import AgentDraftOutput, BaseSecurityAgent, ProgressCallback
@@ -21,13 +22,21 @@ from app.agents.schemas import (
     EvidenceItem,
     SeverityLevel,
 )
-from app.config.logging_config import get_logger, redact_sensitive_text
+from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.core.exceptions import AgentError
 from app.core.paths import ensure_within_directory
+from app.core.security import (
+    build_indicator_lookup_url,
+    open_http_no_redirect,
+    redact_url_for_display,
+    validate_http_url,
+)
 from app.database.database import DatabaseManager
 
 logger = get_logger("agents.threat_intel")
 _MAX_TI_HTTP_BYTES = 1_048_576
+_CIRCUIT_BREAKER_THRESHOLD = 3
+_RESERVED_TI_DETAIL_KEYS = frozenset({"indicator", "source_type", "evidence_id"})
 
 _VALID_SEVERITIES = {"info", "low", "medium", "high", "critical"}
 
@@ -111,8 +120,15 @@ class LocalJsonThreatIntelAdapter(ThreatIntelAdapter):
                 try:
                     net = ipaddress.ip_network(key, strict=False)
                     self._networks.append((net, item))
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    logger.warning(
+                        "Skipped malformed CIDR '%s' in %s: %s",
+                        key,
+                        self.feed_path.name,
+                        exc,
+                    )
+                    if not self.load_error:
+                        self.load_error = f"Skipped malformed CIDR entry '{key}' in local feed."
 
     @property
     def indicator_count(self) -> int:
@@ -136,56 +152,96 @@ class OptionalHttpThreatIntelAdapter(ThreatIntelAdapter):
     """Opt-in unauthenticated HTTP(S) threat intel adapter (disabled unless configured)."""
 
     def __init__(self, endpoint_url: str, *, timeout_sec: int = 5) -> None:
-        parsed = urlparse(endpoint_url.strip())
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise AgentError(
-                f"Invalid external Threat Intelligence URL '{endpoint_url}': expected http(s)://..."
+        try:
+            self.endpoint_url = validate_http_url(
+                endpoint_url,
+                allow_private_hosts=False,
+                purpose="external Threat Intelligence URL",
             )
-        self.endpoint_url = endpoint_url.strip().rstrip("/")
+        except ValueError as exc:
+            raise AgentError(str(exc)) from exc
         self.timeout_sec = max(2, min(30, int(timeout_sec)))
         self.last_error: str | None = None
+        self.last_transport_failed: bool = False
 
     @property
     def adapter_name(self) -> str:
-        return f"optional_http ({urlparse(self.endpoint_url).netloc})"
+        safe_url = redact_url_for_display(self.endpoint_url)
+        return f"optional_http ({urlparse(safe_url).netloc})"
 
     def lookup(self, indicator: str) -> dict[str, Any] | None:
         self.last_error = None
-        url = (
-            self.endpoint_url.format(indicator=quote(indicator.strip(), safe=""))
-            if "{indicator}" in self.endpoint_url
-            else f"{self.endpoint_url}?indicator={quote(indicator.strip(), safe='')}"
-        )
+        self.last_transport_failed = False
+        url = build_indicator_lookup_url(self.endpoint_url, indicator)
         req = Request(url, headers={"Accept": "application/json"}, method="GET")
         try:
-            with urlopen(req, timeout=self.timeout_sec) as resp:  # noqa: S310
+            with open_http_no_redirect(
+                req, timeout=self.timeout_sec, urlopen_fn=urlopen
+            ) as resp:
                 raw = resp.read(_MAX_TI_HTTP_BYTES + 1)
                 if len(raw) > _MAX_TI_HTTP_BYTES:
                     self.last_error = "External TI response exceeded 1 MB limit."
+                    self.last_transport_failed = True
                     return None
                 data = json.loads(raw.decode("utf-8", errors="replace"))
         except (URLError, HTTPError, TimeoutError, OSError, json.JSONDecodeError) as exc:
             self.last_error = redact_sensitive_text(
                 f"External TI lookup unreachable ({exc.__class__.__name__})"
             )
+            self.last_transport_failed = True
             return None
         if isinstance(data, dict) and data.get("matched"):
-            sanitized: dict[str, Any] = {}
-            for key, val in data.items():
-                if isinstance(val, str):
-                    sanitized[str(key)] = redact_sensitive_text(val)
-                else:
-                    sanitized[str(key)] = val
-            return sanitized
+            sanitized = redact_nested_value(data)
+            if isinstance(sanitized, dict):
+                return {
+                    k: v for k, v in sanitized.items() if k not in _RESERVED_TI_DETAIL_KEYS
+                }
         return None
 
 
-def _is_private_or_reserved_ip(value: str) -> bool:
+def _coerce_confidence(raw_value: Any, *, default: float) -> float:
+    """Safely parse and clamp untrusted TI confidence floats into [0.0, 1.0]."""
+    if isinstance(raw_value, bool) or raw_value is None:
+        return default
     try:
-        ip_obj = ipaddress.ip_address(value.strip())
+        val = float(raw_value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(val):
+        return default
+    return max(0.0, min(1.0, round(val, 4)))
+
+
+def _is_private_or_reserved_ip(value: str) -> bool:
+    cleaned = value.strip().lower()
+    if cleaned in {"localhost", "ip6-localhost", "ip6-loopback"} or cleaned.endswith(
+        (".local", ".internal", ".localhost", ".localdomain")
+    ):
+        return True
+    try:
+        if "/" in cleaned:
+            net_obj = ipaddress.ip_network(cleaned, strict=False)
+            return bool(
+                net_obj.is_private
+                or net_obj.is_loopback
+                or net_obj.is_link_local
+                or net_obj.is_multicast
+                or net_obj.is_reserved
+                or net_obj.is_unspecified
+            )
+        ip_obj = ipaddress.ip_address(cleaned)
+        if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+            ip_obj = ip_obj.ipv4_mapped
+        return bool(
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        )
     except ValueError:
         return False
-    return ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_multicast
 
 
 class ThreatIntelligenceAgent(BaseSecurityAgent):
@@ -240,12 +296,17 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
         feed_name = str(parameters.get("local_feed_file", "local_indicators.json")).strip()
         if feed_name and not feed_name.lower().endswith(".json"):
             raise AgentError("'local_feed_file' must reference a .json file.")
-        ext_enabled = bool(parameters.get("enable_external_adapter", self._external_enabled))
+        ext_enabled = self._parse_bool_param(
+            parameters, "enable_external_adapter", self._external_enabled
+        )
         ext_url = str(parameters.get("external_adapter_url", self._external_url)).strip()
         if ext_enabled and ext_url:
-            parsed = urlparse(ext_url)
-            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-                raise AgentError("External Threat Intelligence URL must use http:// or https://.")
+            try:
+                validate_http_url(
+                    ext_url, allow_private_hosts=False, purpose="external Threat Intelligence URL"
+                )
+            except ValueError as exc:
+                raise AgentError(str(exc)) from exc
 
     def _analyze(
         self,
@@ -256,13 +317,15 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
     ) -> AgentDraftOutput:
         params = agent_input.parameters
         raw_indicators = [str(x).strip() for x in params.get("indicators", []) if str(x).strip()]
-        include_flows = bool(params.get("include_flow_endpoints", True))
+        include_flows = self._parse_bool_param(params, "include_flow_endpoints", True)
         max_flow_ind = int(params.get("max_flow_indicators", 25))
         feed_name = (
             str(params.get("local_feed_file", "local_indicators.json")).strip()
             or "local_indicators.json"
         )
-        use_external = bool(params.get("enable_external_adapter", self._external_enabled))
+        use_external = self._parse_bool_param(
+            params, "enable_external_adapter", self._external_enabled
+        )
         ext_url = str(params.get("external_adapter_url", self._external_url)).strip()
 
         try:
@@ -342,27 +405,36 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
             "unverified_unavailable": 0,
         }
 
+        external_failures = 0
+        circuit_open = False
         for idx, ind in enumerate(candidates, start=1):
             self._check_cancelled(cancel_event)
             local_hit = local_adapter.lookup(ind)
             if local_hit is not None:
+                safe_local = redact_nested_value(local_hit)
+                local_meta = safe_local if isinstance(safe_local, dict) else {}
                 counts["matched_local"] += 1
-                sev_raw = str(local_hit.get("severity", "high")).lower()
+                sev_raw = str(local_meta.get("severity", "high")).lower()
                 sev: SeverityLevel = sev_raw if sev_raw in _VALID_SEVERITIES else "high"  # type: ignore[assignment]
                 ev_id = f"ev_ti_local_{idx}"
+                desc_txt = local_meta.get(
+                    "description", local_meta.get("category", "Matched")
+                )
+                extra_meta = {
+                    k: v
+                    for k, v in local_meta.items()
+                    if k not in _RESERVED_TI_DETAIL_KEYS
+                }
                 evidence.append(
                     EvidenceItem(
                         evidence_id=ev_id,
                         source_type="local_threat_intel",
                         source_id=ind,
-                        summary=(
-                            f"Local IOC match for '{ind}': "
-                            f"{local_hit.get('description', local_hit.get('category', 'Matched'))}"
-                        ),
+                        summary=f"Local IOC match for '{ind}': {desc_txt}",
                         details={
+                            **extra_meta,
                             "indicator": ind,
                             "source": local_adapter.adapter_name,
-                            **local_hit,
                         },
                     )
                 )
@@ -371,15 +443,15 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
                         finding_id=f"ti_hit_{idx}",
                         title=f"Verified Local Threat Intel Match: {ind}",
                         severity=sev,
-                        confidence=float(local_hit.get("confidence", 0.9)),
+                        confidence=_coerce_confidence(local_meta.get("confidence"), default=0.9),
                         category="verified_threat_intel_hit",
                         description=(
                             f"Matched offline store '{local_adapter.adapter_name}' for '{ind}' "
-                            f"(tag: {local_hit.get('threat_type', 'ioc')})."
+                            f"(tag: {local_meta.get('threat_type', 'ioc')})."
                         ),
                         reasoning=(
                             f"Exact/CIDR match in curated local feed; source attribution: "
-                            f"{local_hit.get('source', 'local_feed')}."
+                            f"{local_meta.get('source', 'local_feed')}."
                         ),
                         evidence_refs=[ev_id],
                         recommended_next_step="Correlate indicator across Investigation Timeline.",
@@ -392,10 +464,24 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
                 counts["internal_private_scope"] += 1
                 continue
 
-            if external_adapter is not None:
+            if external_adapter is not None and not circuit_open:
+                self._check_cancelled(cancel_event)
                 ext_hit = external_adapter.lookup(ind)
                 if external_adapter.last_error and external_adapter.last_error not in warnings:
                     warnings.append(external_adapter.last_error)
+                if external_adapter.last_transport_failed:
+                    external_failures += 1
+                    if external_failures >= _CIRCUIT_BREAKER_THRESHOLD:
+                        circuit_open = True
+                        breaker_msg = (
+                            f"External TI circuit breaker tripped after {external_failures} "
+                            "consecutive transport failures; remaining indicators handled offline."
+                        )
+                        if breaker_msg not in warnings:
+                            warnings.append(breaker_msg)
+                else:
+                    external_failures = 0
+
                 if ext_hit is not None:
                     counts["matched_external"] += 1
                     ev_id = f"ev_ti_ext_{idx}"
@@ -415,7 +501,7 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
                             finding_id=f"ti_ext_{idx}",
                             title=f"External Threat Intel Match: {ind}",
                             severity="high",
-                            confidence=float(ext_hit.get("confidence", 0.8)),
+                            confidence=_coerce_confidence(ext_hit.get("confidence"), default=0.8),
                             category="external_threat_intel_hit",
                             description=(
                                 f"Indicator '{ind}' matched external feed "
@@ -444,7 +530,7 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
                     details={
                         "indicator": ind,
                         "ti_status": "unverified_unavailable",
-                        "external_checked": external_adapter is not None,
+                        "external_checked": external_adapter is not None and not circuit_open,
                     },
                 )
             )

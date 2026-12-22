@@ -83,10 +83,14 @@ def compute_csv_sha256(file_path: Path) -> str:
     return digest.hexdigest()
 
 
+_DEFAULT_MAX_CSV_BYTES = 1 * 1024 * 1024 * 1024
+
+
 def load_csv_dataframe(
     file_path: Path,
     *,
     chunksize: int = 25_000,
+    max_file_bytes: int = _DEFAULT_MAX_CSV_BYTES,
     progress_callback: Callable[[int, int], None] | None = None,
     cancel_event: Event | None = None,
 ) -> pd.DataFrame:
@@ -96,11 +100,23 @@ def load_csv_dataframe(
         raise DatasetError(f"Dataset CSV file not found: {resolved}")
     if resolved.suffix.lower() != ".csv":
         raise DatasetError(f"Unsupported dataset format '{resolved.suffix}'. Expected .csv")
-    if resolved.stat().st_size == 0:
+    size_bytes = resolved.stat().st_size
+    if size_bytes == 0:
         raise DatasetError(f"Dataset CSV file '{resolved.name}' is empty.")
+    if max_file_bytes > 0 and size_bytes > max_file_bytes:
+        raise DatasetError(
+            f"Dataset CSV '{resolved.name}' exceeds {max_file_bytes} byte safety limit."
+        )
+
+    with resolved.open("rb") as fh:
+        head_sample = fh.read(65_536)
+    if b"\x00" in head_sample:
+        raise DatasetError(
+            f"Dataset CSV '{resolved.name}' contains binary NUL bytes and is not valid CSV text."
+        )
 
     last_error: Exception | None = None
-    for encoding in ("utf-8", "utf-8-sig", "cp1252", "latin-1"):
+    for encoding in ("utf-8", "utf-8-sig", "cp1252"):
         chunks: list[pd.DataFrame] = []
         rows_read = 0
         try:

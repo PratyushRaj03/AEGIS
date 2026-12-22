@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -53,6 +54,22 @@ class AgentInput(BaseModel):
         if not cleaned:
             raise ValueError("agent_id cannot be empty.")
         return cleaned
+
+    @field_validator("parameters")
+    @classmethod
+    def _bound_parameters_size(cls, value: dict[str, Any]) -> dict[str, Any]:
+        encoded = json.dumps(value, default=str).encode("utf-8", errors="ignore")
+        if len(encoded) > 65_536:
+            raise ValueError("Agent parameters exceed 64 KB safety limit.")
+        return value
+
+    @field_validator("context_data")
+    @classmethod
+    def _bound_context_size(cls, value: dict[str, Any]) -> dict[str, Any]:
+        encoded = json.dumps(value, default=str).encode("utf-8", errors="ignore")
+        if len(encoded) > 2_097_152:
+            raise ValueError("Agent context_data exceeds 2 MB safety limit.")
+        return value
 
 
 class AgentMetadata(BaseModel):

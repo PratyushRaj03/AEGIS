@@ -107,11 +107,18 @@ class SettingsPage(BasePage):
             if settings.threat_intel_external_enabled
             else "OFFLINE ONLY (Private IPs Protected)"
         )
+        from app.core.security import redact_url_for_display
+
         rows = [
-            ("Ollama Local LLM Runtime", settings.ollama_base_url, llm_state),
+            (
+                "Ollama Local LLM Runtime",
+                redact_url_for_display(settings.ollama_base_url),
+                llm_state,
+            ),
             (
                 "Threat Intelligence HTTP Adapter",
-                settings.threat_intel_external_url or "Local Offline Catalog Only",
+                redact_url_for_display(settings.threat_intel_external_url)
+                or "Local Offline Catalog Only",
                 ti_state,
             ),
             ("LangGraph Investigation Guardrails", "In-Process StateGraph", (

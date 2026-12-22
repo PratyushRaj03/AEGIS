@@ -12,9 +12,10 @@ from uuid import uuid4
 
 import pandas as pd
 
-from app.config.logging_config import get_logger, redact_sensitive_text
+from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.core.exceptions import MLError, ModelCompatibilityError, WorkerCancelledError
 from app.core.paths import AppPaths, ensure_within_directory
+from app.core.security import run_best_effort
 from app.database.database import DatabaseManager
 from app.datasets.inspector import load_csv_dataframe
 from app.datasets.normalizer import DatasetNormalizer
@@ -296,38 +297,87 @@ class MLService:
             }
 
         except WorkerCancelledError as exc:
-            self._database.complete_ml_experiment(
-                exp.id, status="cancelled", error_message=str(exc)
+            safe_err = redact_sensitive_text(str(exc))
+            run_best_effort(
+                logger,
+                "complete_ml_experiment(cancelled)",
+                self._database.complete_ml_experiment,
+                exp.id,
+                status="cancelled",
+                error_message=safe_err,
             )
-            self._database.update_processing_job(
-                job.id, status="cancelled", error_message=str(exc), completed=True
+            run_best_effort(
+                logger,
+                "update_processing_job(cancelled)",
+                self._database.update_processing_job,
+                job.id,
+                status="cancelled",
+                error_message=safe_err,
+                completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(ml_cancelled)",
+                self._database.record_system_event,
                 level="WARNING",
                 source="services.ml",
                 title=f"ML Training Cancelled: {config.model_name}",
-                detail=str(exc),
+                detail=safe_err,
                 is_demo=False,
             )
             raise
         except Exception as exc:
-            self._database.complete_ml_experiment(
-                exp.id, status="failed", error_message=str(exc)
+            safe_err = redact_sensitive_text(str(exc))
+            run_best_effort(
+                logger,
+                "complete_ml_experiment(failed)",
+                self._database.complete_ml_experiment,
+                exp.id,
+                status="failed",
+                error_message=safe_err,
             )
-            self._database.update_processing_job(
-                job.id, status="failed", error_message=str(exc), completed=True
+            run_best_effort(
+                logger,
+                "update_processing_job(failed)",
+                self._database.update_processing_job,
+                job.id,
+                status="failed",
+                error_message=safe_err,
+                completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(ml_failed)",
+                self._database.record_system_event,
                 level="ERROR",
                 source="services.ml",
                 title=f"ML Training Failed: {config.model_name}",
-                detail=str(exc),
+                detail=safe_err,
                 is_demo=False,
             )
-            logger.error("ML training failed for %s: %s", config.model_name, exc)
+            logger.error("ML training failed for %s: %s", config.model_name, safe_err)
             if isinstance(exc, MLError):
                 raise
-            raise MLError(str(exc)) from exc
+            raise MLError(safe_err) from exc
+
+    def _load_validated_bundle_for_record(self, model: Any):
+        """Load a registered model bundle with containment, SHA-256, and DB cross-check."""
+        bundle = ModelRegistry.load_and_validate(
+            model.artifact_path,
+            expected_sha256=model.artifact_sha256,
+            allowed_dir=self._paths.models_dir,
+        )
+        if (
+            bundle.model_name != model.model_name
+            or bundle.model_version != model.model_version
+            or bundle.model_type != model.model_type
+            or bundle.schema_version != model.schema_version
+        ):
+            raise ModelCompatibilityError(
+                f"Model metadata mismatch between SQLite record (#{model.id}) and "
+                f"serialized artifact '{Path(model.artifact_path).name}'."
+            )
+        return bundle
 
     def validate_registered_model(self, model_id: int) -> dict[str, Any]:
         """Validate model artifact integrity and schema compatibility."""
@@ -335,11 +385,7 @@ class MLService:
         if model is None:
             raise ModelCompatibilityError(f"Model #{model_id} does not exist.")
         try:
-            bundle = ModelRegistry.load_and_validate(
-                model.artifact_path,
-                expected_sha256=model.artifact_sha256,
-                allowed_dir=self._paths.models_dir,
-            )
+            bundle = self._load_validated_bundle_for_record(model)
             self._database.update_model_validation_status(
                 model.id, validation_status="validated"
             )
@@ -389,11 +435,7 @@ class MLService:
             progress_callback(15, f"Validating model {model.model_name} {model.model_version}...")
 
         try:
-            bundle = ModelRegistry.load_and_validate(
-                model.artifact_path,
-                expected_sha256=model.artifact_sha256,
-                allowed_dir=self._paths.models_dir,
-            )
+            bundle = self._load_validated_bundle_for_record(model)
             self._database.update_model_validation_status(model.id, validation_status="validated")
         except ModelCompatibilityError:
             self._database.update_model_validation_status(
@@ -582,24 +624,26 @@ class MLService:
         )
 
         try:
-            bundle = ModelRegistry.load_and_validate(
-                model.artifact_path,
-                expected_sha256=model.artifact_sha256,
-                allowed_dir=self._paths.models_dir,
-            )
+            bundle = self._load_validated_bundle_for_record(model)
 
-            in_domain_metrics = json.loads(src_exp.test_metrics_json or "{}") if src_exp else {}
+            try:
+                in_domain_metrics = (
+                    json.loads(src_exp.test_metrics_json or "{}") if src_exp else {}
+                )
+            except json.JSONDecodeError:
+                in_domain_metrics = {}
             train_dur = src_exp.train_duration_sec if src_exp else None
 
             x_src_ref = None
             y_src_ref = None
             g_src_ref = None
             if src_imp is not None and Path(src_imp.raw_file_path).exists():
+                src_path = self._resolve_safe_dataset_path(src_imp.raw_file_path)
                 if progress_callback:
                     progress_callback(
                         8, f"Loading source feature statistics ({src_imp.file_name})..."
                     )
-                df_src = load_csv_dataframe(Path(src_imp.raw_file_path), cancel_event=cancel_event)
+                df_src = load_csv_dataframe(src_path, cancel_event=cancel_event)
                 x_src_ref, y_src_ref, g_src_ref, _ = prepare_dataset_frame(
                     df_src,
                     dataset_key=src_imp.dataset_key,
@@ -844,23 +888,36 @@ class MLService:
         *,
         output_path: Path | str,
         fmt: str = "csv",
+        allow_overwrite: bool = False,
     ) -> Path:
         """Export filtered detection records cleanly with formula neutralization & redaction."""
         target_fmt = fmt.strip().lower()
         if target_fmt not in {"csv", "json"}:
             raise MLError(f"Unsupported detection export format '{fmt}'. Expected csv or json.")
-        dest = Path(output_path).expanduser().resolve()
-        if dest.suffix.lower() != f".{target_fmt}":
-            dest = dest.with_suffix(f".{target_fmt}")
+        raw_out = Path(output_path).expanduser()
+        if raw_out.suffix.lower() != f".{target_fmt}":
+            raw_out = raw_out.with_suffix(f".{target_fmt}")
+        dest = raw_out.resolve()
+
+        protected_dirs = (
+            self._paths.root_dir / "app",
+            self._paths.models_dir,
+            self._paths.threat_intel_dir,
+            self._paths.raw_datasets_dir,
+        )
+        for pdir in protected_dirs:
+            if dest.is_relative_to(pdir.resolve()):
+                raise MLError(
+                    f"Security policy blocked export inside protected directory '{pdir.name}'."
+                )
+        if dest == self._paths.database_file.resolve():
+            raise MLError("Security policy blocked overwriting the AEGIS SQLite database.")
+        if dest.exists() and not allow_overwrite:
+            raise MLError(f"Refusing to overwrite existing export file '{dest.name}'.")
+
         dest.parent.mkdir(parents=True, exist_ok=True)
 
-        sanitized_rows = [
-            {
-                str(k): redact_sensitive_text(v) if isinstance(v, str) else v
-                for k, v in row.items()
-            }
-            for row in rows
-        ]
+        sanitized_rows = [redact_nested_value(row) for row in rows]
         if target_fmt == "json":
             payload = {
                 "schema": "aegis.detections.export.v1",
@@ -890,24 +947,8 @@ class MLService:
                 ]
             )
         numeric_cols = {
-            col
-            for col in (
-                "prediction_id",
-                "flow_id",
-                "capture_id",
-                "src_port",
-                "dst_port",
-                "duration_sec",
-                "total_packets",
-                "total_bytes",
-                "model_id",
-                "experiment_id",
-                "anomaly_score",
-                "confidence_or_probability",
-                "decision_threshold",
-            )
-            if col in df.columns
+            col for col in df.columns if pd.api.types.is_numeric_dtype(df[col].dtype)
         }
         safe_df = DatasetNormalizer._neutralize_csv_formulas(df, numeric_cols=numeric_cols)
-        safe_df.to_csv(dest, index=False)
+        safe_df.to_csv(dest, index=False, encoding="utf-8")
         return dest

@@ -9,7 +9,19 @@ from typing import Any
 from app.agents.base import AgentDraftOutput, BaseSecurityAgent, ProgressCallback
 from app.agents.llm_client import OllamaClient
 from app.agents.schemas import AgentFinding, AgentInput, AgentMetadata, EvidenceItem, SeverityLevel
+from app.config.logging_config import get_logger
 from app.database.database import DatabaseManager
+
+logger = get_logger("agents.incident_response")
+
+
+def _safe_json_list(raw: str | None, *, run_id: int) -> list[Any]:
+    try:
+        parsed = json.loads(raw or "[]")
+        return parsed if isinstance(parsed, list) else []
+    except json.JSONDecodeError as exc:
+        logger.warning("Ignoring corrupt findings_json on agent_run#%s: %s", run_id, exc)
+        return []
 
 
 class IncidentResponseAgent(BaseSecurityAgent):
@@ -59,8 +71,8 @@ class IncidentResponseAgent(BaseSecurityAgent):
         if source_run_id is not None:
             row = self._database.get_agent_run(int(source_run_id))
             if row is not None:
-                parsed = json.loads(row.findings_json or "[]")
-                return (parsed if isinstance(parsed, list) else []), [
+                parsed = _safe_json_list(row.findings_json, run_id=row.id)
+                return [f for f in parsed if isinstance(f, dict)], [
                     f"agent_run#{row.id} ({row.agent_id})"
                 ]
 
@@ -71,9 +83,11 @@ class IncidentResponseAgent(BaseSecurityAgent):
         ]
         if inv_runs:
             latest = inv_runs[0]
-            parsed = json.loads(latest.findings_json or "[]")
-            if isinstance(parsed, list) and parsed:
-                return parsed, [f"agent_run#{latest.id} (investigation)"]
+            parsed = _safe_json_list(latest.findings_json, run_id=latest.id)
+            if parsed:
+                return [f for f in parsed if isinstance(f, dict)], [
+                    f"agent_run#{latest.id} (investigation)"
+                ]
 
         # Fallback: gather high/medium findings from individual completed runs
         collected: list[dict[str, Any]] = []
@@ -90,8 +104,8 @@ class IncidentResponseAgent(BaseSecurityAgent):
                 if r.status == "completed"
             ]
             if runs:
-                parsed = json.loads(runs[0].findings_json or "[]")
-                if isinstance(parsed, list) and parsed:
+                parsed = _safe_json_list(runs[0].findings_json, run_id=runs[0].id)
+                if parsed:
                     collected.extend(item for item in parsed if isinstance(item, dict))
                     sources.append(f"agent_run#{runs[0].id} ({aid})")
         return collected, sources
@@ -170,7 +184,9 @@ class IncidentResponseAgent(BaseSecurityAgent):
         progress_callback: ProgressCallback | None = None,
         cancel_event: Event | None = None,
     ) -> AgentDraftOutput:
-        include_low = bool(agent_input.parameters.get("include_low_severity", True))
+        include_low = self._parse_bool_param(
+            agent_input.parameters, "include_low_severity", True
+        )
         if progress_callback:
             progress_callback(25, "[Incident Response] Loading investigation findings...")
 

@@ -33,7 +33,7 @@ Or via module execution:
 .\.venv\Scripts\python.exe -m app.main
 ```
 
-On startup, AEGIS creates `data/aegis.db` (SQLite schema `5.0.0-phase5`), `data/raw_datasets/`, `data/processed_datasets/`, `data/captures/`, `data/models/`, `data/experiments/`, `data/threat_intel/`, and `logs/aegis.log` automatically, and recovers any orphaned interrupted background runs safely.
+On startup, AEGIS creates `data/aegis.db` (SQLite schema `7.0.0-phase7`), `data/raw_datasets/`, `data/processed_datasets/`, `data/captures/`, `data/models/`, `data/experiments/`, `data/threat_intel/`, `data/reports/`, and `logs/aegis.log` automatically, runs `PRAGMA quick_check` health verification, and recovers any orphaned interrupted background runs safely.
 
 ---
 
@@ -71,19 +71,24 @@ On startup, AEGIS creates `data/aegis.db` (SQLite schema `5.0.0-phase5`), `data/
 
 ## 4. Testing & Code Quality
 
-Run the automated test suite and linter before every commit:
+### Running the Test Suite & Quality Checks
+
+Run the automated test suite, linter, bytecode check, and dependency audit before every commit:
 
 ```powershell
-# Run Pytest unit and UI integration tests (uses synthetic offline fixtures)
+# Run Pytest unit, security hardening, and UI integration tests
 .\.venv\Scripts\pytest.exe
 
-# Run Ruff lint checks
+# Run Ruff lint checks, compile check, and pip dependency integrity
 .\.venv\Scripts\ruff.exe check .
+.\.venv\Scripts\python.exe -m compileall -q app
+.\.venv\Scripts\pip.exe check
 ```
 
-### Testing Notes
-- All automated tests use small synthetic PCAP/PCAPNG and CSV fixtures generated inside `tmp_path`; no external network access or large dataset downloads are required.
-- UI tests in `tests/test_application.py`, `tests/test_network_ui.py`, `tests/test_ui_redesign.py`, `tests/test_soc_operations_upgrade.py`, and `tests/test_liquid_glass_ui.py` run with `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`.
+### Testing & Security Notes
+- All automated tests use small synthetic PCAP/PCAPNG, CSV, and model fixtures generated inside isolated `tmp_path` directories; no user datasets, `.joblib` artifacts, or production SQLite databases are modified.
+- `tests/test_phase8_security_hardening.py` explicitly verifies path traversal/symlink containment, `RestrictedModelUnpickler` pickle gadget rejection, CSV header/cell formula neutralization, SSRF blocking, secret redaction, SQLite integrity/downgrade guards, and stubborn worker shutdown handling.
+- UI tests in `tests/test_application.py`, `tests/test_network_ui.py`, `tests/test_ui_redesign.py`, `tests/test_soc_operations_upgrade.py`, `tests/test_liquid_glass_ui.py`, and `tests/test_phase8_security_hardening.py` run with `QT_QPA_PLATFORM=offscreen` via `tests/conftest.py`.
 - Set `AEGIS_REDUCED_MOTION=1` or toggle **Reduced Motion** in **Settings** to disable Liquid Glass page cross-fade and `GlassToggle` animations globally.
 
 ---

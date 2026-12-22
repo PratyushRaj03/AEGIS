@@ -8,13 +8,14 @@ from threading import Event, Lock
 from typing import Any
 from uuid import uuid4
 
-from app.config.logging_config import get_logger, redact_sensitive_text
+from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.config.settings import AppSettings
 from app.core.exceptions import (
     InvestigationTimeoutError,
     OrchestrationError,
     WorkerCancelledError,
 )
+from app.core.security import run_best_effort
 from app.database.database import DatabaseManager
 from app.database.models.investigation import InvestigationRecord
 from app.orchestration.graph import InvestigationOrchestrator
@@ -53,13 +54,7 @@ class OrchestrationService:
 
     @classmethod
     def _redact(cls, value: Any) -> Any:
-        if isinstance(value, str):
-            return redact_sensitive_text(value)
-        if isinstance(value, list):
-            return [cls._redact(item) for item in value]
-        if isinstance(value, dict):
-            return {str(k): cls._redact(v) for k, v in value.items()}
-        return value
+        return redact_nested_value(value)
 
     def list_investigations(self, limit: int = 50) -> list[InvestigationRecord]:
         """Return persisted coordinated investigations newest first."""
@@ -147,27 +142,35 @@ class OrchestrationService:
                 inv_rec.id,
                 status=result.status,
                 steps_executed=result.steps_executed,
-                execution_sequence=[s.model_dump() for s in result.execution_sequence],
-                supervisor_decisions=[d.model_dump() for d in result.supervisor_decisions],
-                agent_results=result.agent_results,
-                evidence_refs=result.evidence_refs,
-                correlated_findings=result.correlated_findings,
-                recommendations=result.recommendations,
-                missing_evidence=result.missing_evidence,
-                consolidated_summary=result.consolidated_summary,
+                execution_sequence=self._redact(
+                    [s.model_dump() for s in result.execution_sequence]
+                ),
+                supervisor_decisions=self._redact(
+                    [d.model_dump() for d in result.supervisor_decisions]
+                ),
+                agent_results=self._redact(result.agent_results),
+                evidence_refs=self._redact(result.evidence_refs),
+                correlated_findings=self._redact(result.correlated_findings),
+                recommendations=self._redact(result.recommendations),
+                missing_evidence=self._redact(result.missing_evidence),
+                consolidated_summary=redact_sensitive_text(result.consolidated_summary),
                 model_id=result.model_id,
                 model_name=result.model_name,
                 model_version=result.model_version,
                 evaluated_flow_count=result.evaluated_flow_count,
                 suspicious_flow_count=result.suspicious_flow_count,
-                prediction_summary=result.prediction_summary,
-                epistemic_sections=result.epistemic_sections,
-                correlated_entities=result.correlated_entities,
-                confidence_assessment=result.confidence_assessment,
+                prediction_summary=self._redact(result.prediction_summary),
+                epistemic_sections=self._redact(result.epistemic_sections),
+                correlated_entities=self._redact(result.correlated_entities),
+                confidence_assessment=self._redact(result.confidence_assessment),
                 llm_used=result.llm_used,
                 llm_model=result.llm_model,
-                warnings=result.warnings,
-                error_message=result.error_message,
+                warnings=self._redact(result.warnings),
+                error_message=(
+                    redact_sensitive_text(result.error_message)
+                    if result.error_message is not None
+                    else None
+                ),
                 duration_sec=result.duration_sec,
             )
             self._database.update_processing_job(
@@ -196,19 +199,23 @@ class OrchestrationService:
                 "result": result.model_dump(),
             }
         except WorkerCancelledError as exc:
+            safe_err = redact_sensitive_text(str(exc))
             sel_m = partial_sink.get("selected_model") or {}
             built_partial = self._orchestrator.build_epistemic_and_confidence(partial_sink)
-            self._database.complete_investigation(
+            run_best_effort(
+                logger,
+                "complete_investigation(cancelled)",
+                self._database.complete_investigation,
                 inv_rec.id,
                 status="cancelled",
                 steps_executed=int(partial_sink.get("step_count", 0)),
-                execution_sequence=partial_sink.get("execution_sequence") or [],
-                supervisor_decisions=partial_sink.get("supervisor_decisions") or [],
-                agent_results=partial_sink.get("agent_results") or {},
-                evidence_refs=partial_sink.get("evidence_refs") or [],
-                correlated_findings=built_partial["consolidated_findings"],
-                recommendations=partial_sink.get("recommendations") or [],
-                missing_evidence=partial_sink.get("missing_evidence") or [],
+                execution_sequence=self._redact(partial_sink.get("execution_sequence") or []),
+                supervisor_decisions=self._redact(partial_sink.get("supervisor_decisions") or []),
+                agent_results=self._redact(partial_sink.get("agent_results") or {}),
+                evidence_refs=self._redact(partial_sink.get("evidence_refs") or []),
+                correlated_findings=self._redact(built_partial["consolidated_findings"]),
+                recommendations=self._redact(partial_sink.get("recommendations") or []),
+                missing_evidence=self._redact(partial_sink.get("missing_evidence") or []),
                 consolidated_summary=(
                     f"Investigation cancelled by analyst after "
                     f"{int(partial_sink.get('step_count', 0))} step(s)."
@@ -218,20 +225,29 @@ class OrchestrationService:
                 model_version=sel_m.get("model_version"),
                 evaluated_flow_count=built_partial["evaluated_flow_count"],
                 suspicious_flow_count=built_partial["suspicious_flow_count"],
-                prediction_summary=built_partial["prediction_summary"],
-                epistemic_sections=built_partial["epistemic_sections"],
-                correlated_entities=partial_sink.get("correlated_entities") or [],
-                confidence_assessment=built_partial["confidence_assessment"],
-                error_message=str(exc),
+                prediction_summary=self._redact(built_partial["prediction_summary"]),
+                epistemic_sections=self._redact(built_partial["epistemic_sections"]),
+                correlated_entities=self._redact(partial_sink.get("correlated_entities") or []),
+                confidence_assessment=self._redact(built_partial["confidence_assessment"]),
+                error_message=safe_err,
             )
-            self._database.update_processing_job(
-                job.id, status="cancelled", error_message=str(exc), completed=True
+            run_best_effort(
+                logger,
+                "update_processing_job(cancelled)",
+                self._database.update_processing_job,
+                job.id,
+                status="cancelled",
+                error_message=safe_err,
+                completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(inv_cancelled)",
+                self._database.record_system_event,
                 level="WARNING",
                 source="services.orchestration",
                 title=f"Investigation Cancelled: {inv_uid}",
-                detail=str(exc),
+                detail=safe_err,
                 is_demo=False,
             )
             raise
@@ -239,33 +255,45 @@ class OrchestrationService:
             msg = redact_sensitive_text(str(exc))
             sel_m = partial_sink.get("selected_model") or {}
             built_partial = self._orchestrator.build_epistemic_and_confidence(partial_sink)
-            self._database.complete_investigation(
+            run_best_effort(
+                logger,
+                "complete_investigation(timed_out)",
+                self._database.complete_investigation,
                 inv_rec.id,
                 status="timed_out",
                 steps_executed=int(partial_sink.get("step_count", 0)),
-                execution_sequence=partial_sink.get("execution_sequence") or [],
-                supervisor_decisions=partial_sink.get("supervisor_decisions") or [],
-                agent_results=partial_sink.get("agent_results") or {},
-                evidence_refs=partial_sink.get("evidence_refs") or [],
-                correlated_findings=built_partial["consolidated_findings"],
-                recommendations=partial_sink.get("recommendations") or [],
-                missing_evidence=partial_sink.get("missing_evidence") or [],
+                execution_sequence=self._redact(partial_sink.get("execution_sequence") or []),
+                supervisor_decisions=self._redact(partial_sink.get("supervisor_decisions") or []),
+                agent_results=self._redact(partial_sink.get("agent_results") or {}),
+                evidence_refs=self._redact(partial_sink.get("evidence_refs") or []),
+                correlated_findings=self._redact(built_partial["consolidated_findings"]),
+                recommendations=self._redact(partial_sink.get("recommendations") or []),
+                missing_evidence=self._redact(partial_sink.get("missing_evidence") or []),
                 consolidated_summary=f"Investigation stopped cleanly on timeout: {msg}",
                 model_id=sel_m.get("model_id"),
                 model_name=sel_m.get("model_name"),
                 model_version=sel_m.get("model_version"),
                 evaluated_flow_count=built_partial["evaluated_flow_count"],
                 suspicious_flow_count=built_partial["suspicious_flow_count"],
-                prediction_summary=built_partial["prediction_summary"],
-                epistemic_sections=built_partial["epistemic_sections"],
-                correlated_entities=partial_sink.get("correlated_entities") or [],
-                confidence_assessment=built_partial["confidence_assessment"],
+                prediction_summary=self._redact(built_partial["prediction_summary"]),
+                epistemic_sections=self._redact(built_partial["epistemic_sections"]),
+                correlated_entities=self._redact(partial_sink.get("correlated_entities") or []),
+                confidence_assessment=self._redact(built_partial["confidence_assessment"]),
                 error_message=msg,
             )
-            self._database.update_processing_job(
-                job.id, status="failed", error_message=msg, completed=True
+            run_best_effort(
+                logger,
+                "update_processing_job(timed_out)",
+                self._database.update_processing_job,
+                job.id,
+                status="failed",
+                error_message=msg,
+                completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(inv_timed_out)",
+                self._database.record_system_event,
                 level="WARNING",
                 source="services.orchestration",
                 title=f"Investigation Timed Out: {inv_uid}",
@@ -275,16 +303,28 @@ class OrchestrationService:
             raise
         except Exception as exc:
             msg = redact_sensitive_text(str(exc))
-            self._database.complete_investigation(
+            run_best_effort(
+                logger,
+                "complete_investigation(failed)",
+                self._database.complete_investigation,
                 inv_rec.id,
                 status="failed",
                 consolidated_summary="Investigation failed prior to completion.",
                 error_message=msg,
             )
-            self._database.update_processing_job(
-                job.id, status="failed", error_message=msg, completed=True
+            run_best_effort(
+                logger,
+                "update_processing_job(failed)",
+                self._database.update_processing_job,
+                job.id,
+                status="failed",
+                error_message=msg,
+                completed=True,
             )
-            self._database.record_system_event(
+            run_best_effort(
+                logger,
+                "record_system_event(inv_failed)",
+                self._database.record_system_event,
                 level="ERROR",
                 source="services.orchestration",
                 title=f"Investigation Failed: {inv_uid}",

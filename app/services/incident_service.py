@@ -7,7 +7,7 @@ import json
 from collections import defaultdict
 from typing import Any
 
-from app.config.logging_config import get_logger, redact_sensitive_text
+from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.core.exceptions import IncidentError
 from app.database.database import DatabaseManager
 from app.database.models.incident import (
@@ -43,17 +43,6 @@ def compute_canonical_sha256(payload: Any) -> str:
     """Compute a deterministic SHA-256 hex digest over canonical JSON evidence content."""
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
-
-
-def redact_nested_value(value: Any) -> Any:
-    """Recursively redact sensitive tokens, passwords, and secrets before storage/export."""
-    if isinstance(value, str):
-        return redact_sensitive_text(value)
-    if isinstance(value, list):
-        return [redact_nested_value(item) for item in value]
-    if isinstance(value, dict):
-        return {str(k): redact_nested_value(v) for k, v in value.items()}
-    return value
 
 
 class IncidentService:
@@ -307,7 +296,12 @@ class IncidentService:
             elif src_type in {"network_flow", "network_flow_group"}:
                 ev_type = "network_flow"
                 tier = "verified_facts"
-            elif src_type in {"system_log_group", "log_temporal_cluster", "security_log_entry"}:
+            elif src_type in {
+                "system_log_group",
+                "system_log_line",
+                "log_temporal_cluster",
+                "security_log_entry",
+            }:
                 ev_type = "log_record"
                 tier = "verified_facts"
             elif src_type in {"local_threat_intel", "external_threat_intel"}:
@@ -571,5 +565,11 @@ class IncidentService:
                 actor=safe_author,
                 new_value=safe_ref,
                 detail=safe_desc[:200],
+            )
+        else:
+            logger.info(
+                "Skipped duplicate manual evidence for incident #%d (ref=%s).",
+                incident_id,
+                safe_ref,
             )
         return added

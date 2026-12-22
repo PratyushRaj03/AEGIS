@@ -1177,7 +1177,9 @@ class ThreatDetectionPage(BasePage):
         if not chosen:
             return
         try:
-            out_path = self._ml.export_detections(self._rows, output_path=chosen, fmt=fmt)
+            out_path = self._ml.export_detections(
+                self._rows, output_path=chosen, fmt=fmt, allow_overwrite=True
+            )
             self._status_label.setText(f"Exported {len(self._rows)} detections to {out_path.name}")
             QMessageBox.information(
                 self,

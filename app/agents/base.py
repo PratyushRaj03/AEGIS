@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -91,7 +92,11 @@ class BaseSecurityAgent(ABC):
                         88, f"[{self.metadata.name}] Checking optional local Ollama..."
                     )
                 execution_mode, llm_used, llm_model_used, llm_note, llm_text = (
-                    self._try_llm_synthesis(draft, model=agent_input.llm_model)
+                    self._try_llm_synthesis(
+                        draft,
+                        model=agent_input.llm_model,
+                        cancel_event=cancel_event,
+                    )
                 )
                 if llm_used and llm_text:
                     draft.reasoning_steps.append(
@@ -140,13 +145,16 @@ class BaseSecurityAgent(ABC):
         draft: AgentDraftOutput,
         *,
         model: str | None = None,
+        cancel_event: Event | None = None,
     ) -> tuple[str, bool, str | None, str, str]:
+        self._check_cancelled(cancel_event)
         if self._llm_client is None:
             note = "Ollama client not configured; deterministic fallback preserved."
             draft.warnings.append(note)
             return "deterministic_fallback", False, None, note, ""
 
         health = self._llm_client.check_health()
+        self._check_cancelled(cancel_event)
         if not health.available:
             note = f"{health.detail} Returned deterministic analysis only."
             draft.warnings.append(note)
@@ -182,6 +190,7 @@ class BaseSecurityAgent(ABC):
                 structured_payload=payload,
                 model=target_model,
             )
+            self._check_cancelled(cancel_event)
             return (
                 "ollama_hybrid",
                 True,
@@ -242,6 +251,8 @@ class BaseSecurityAgent(ABC):
             parsed = float(val)
         except (TypeError, ValueError) as exc:
             raise AgentError(f"Parameter '{key}' must be numeric.") from exc
+        if not math.isfinite(parsed):
+            raise AgentError(f"Parameter '{key}' must be a finite number.")
         if exclusive_min is not None and parsed <= exclusive_min:
             raise AgentError(f"Parameter '{key}' must be > {exclusive_min}.")
         if min_val is not None and parsed < min_val:
@@ -249,6 +260,23 @@ class BaseSecurityAgent(ABC):
         if max_val is not None and parsed > max_val:
             raise AgentError(f"Parameter '{key}' must be <= {max_val}.")
         return parsed
+
+    @staticmethod
+    def _parse_bool_param(parameters: dict[str, Any], key: str, default: bool) -> bool:
+        val = parameters.get(key, default)
+        if val is None:
+            return default
+        if isinstance(val, bool):
+            return val
+        if isinstance(val, (int, float)):
+            return bool(val)
+        if isinstance(val, str):
+            norm = val.strip().lower()
+            if norm in {"1", "true", "yes", "on"}:
+                return True
+            if norm in {"0", "false", "no", "off", ""}:
+                return False
+        raise AgentError(f"Parameter '{key}' must be a boolean.")
 
     def _validate_parameters(self, parameters: dict[str, Any]) -> None:  # noqa: B027
         """Validate optional runtime parameters; override in concrete agents."""

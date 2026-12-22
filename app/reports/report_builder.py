@@ -6,8 +6,11 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+from app.config.logging_config import get_logger, redact_nested_value
 from app.incidents.schemas import EPISTEMIC_TIER_LABELS
-from app.services.incident_service import compute_canonical_sha256, redact_nested_value
+from app.services.incident_service import compute_canonical_sha256
+
+logger = get_logger("reports.builder")
 
 
 def _safe_json(raw: str | None, fallback: Any) -> Any:
@@ -15,7 +18,8 @@ def _safe_json(raw: str | None, fallback: Any) -> Any:
         return fallback
     try:
         return json.loads(raw)
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as exc:
+        logger.warning("Corrupt JSON metadata encountered during report assembly: %s", exc)
         return fallback
 
 

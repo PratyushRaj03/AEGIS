@@ -15,8 +15,12 @@ import numpy as np
 import pandas as pd
 
 from app.core.exceptions import ModelCompatibilityError
+from app.core.paths import ensure_within_directory, sanitize_filename_stem
+from app.core.security import safe_load_model_bytes, validate_loaded_bundle_types
 from app.ml.feature_pipeline import validate_schema_compatibility
 from app.schemas.flow_schema import FLOW_SCHEMA_VERSION
+
+_MAX_MODEL_ARTIFACT_BYTES = 512 * 1024 * 1024
 
 
 def compute_artifact_sha256(path: Path) -> str:
@@ -71,12 +75,19 @@ class ModelRegistry:
         """Serialize model pipeline with SHA-256 and sidecar metadata manifest."""
         validate_schema_compatibility(feature_columns, schema_version)
 
-        safe_name = "".join(
-            ch if (ch.isalnum() or ch in {"_", "-"}) else "_" for ch in model_name.strip()
+        safe_name = sanitize_filename_stem(model_name, fallback="aegis_model")
+        safe_version = sanitize_filename_stem(model_version, fallback="v1")
+        stem = f"{safe_name}_{safe_version}_{uuid4().hex[:8]}"
+        artifact_path = ensure_within_directory(
+            self.models_dir / f"{stem}.joblib",
+            self.models_dir,
+            label="model artifact destination",
         )
-        stem = f"{safe_name}_{model_version}_{uuid4().hex[:8]}"
-        artifact_path = self.models_dir / f"{stem}.joblib"
-        metadata_path = self.models_dir / f"{stem}.meta.json"
+        metadata_path = ensure_within_directory(
+            self.models_dir / f"{stem}.meta.json",
+            self.models_dir,
+            label="model metadata destination",
+        )
 
         payload = {
             "model_name": model_name,
@@ -130,28 +141,30 @@ class ModelRegistry:
         if not path.exists() or not path.is_file():
             raise ModelCompatibilityError(f"Model artifact not found: {path}")
 
+        size_bytes = path.stat().st_size
+        if size_bytes <= 0:
+            raise ModelCompatibilityError(f"Model artifact '{path.name}' is empty.")
+        if size_bytes > _MAX_MODEL_ARTIFACT_BYTES:
+            raise ModelCompatibilityError(
+                f"Model artifact '{path.name}' exceeds 512 MB safety size limit."
+            )
+
         if require_sha256 and not (expected_sha256 and expected_sha256.strip()):
             raise ModelCompatibilityError(
                 f"Missing expected SHA-256 digest for '{path.name}'; "
                 "refusing unverified joblib deserialization."
             )
 
+        # Single-read TOCTOU-free verification: hash the exact bytes buffered into memory
+        raw_bytes = path.read_bytes()
         if expected_sha256:
-            actual_sha = compute_artifact_sha256(path)
-            if actual_sha != expected_sha256:
+            actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+            if actual_sha != expected_sha256.strip().lower():
                 raise ModelCompatibilityError(
                     f"Model artifact checksum mismatch for '{path.name}'."
                 )
 
-        try:
-            payload = joblib.load(path)
-        except Exception as exc:
-            raise ModelCompatibilityError(
-                f"Failed to deserialize model artifact '{path.name}': {exc}"
-            ) from exc
-
-        if not isinstance(payload, dict):
-            raise ModelCompatibilityError(f"Invalid artifact container in '{path.name}'.")
+        payload = safe_load_model_bytes(raw_bytes, artifact_name=path.name)
 
         required = {
             "model_name",
@@ -174,6 +187,7 @@ class ModelRegistry:
             payload["feature_columns"],
             str(payload["schema_version"]),
         )
+        validate_loaded_bundle_types(payload, artifact_name=path.name)
 
         return LoadedModelBundle(
             model_name=str(payload["model_name"]),

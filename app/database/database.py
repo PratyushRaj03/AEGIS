@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -13,7 +14,7 @@ from sqlalchemy import Engine, create_engine, event, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.config.logging_config import get_logger
+from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.core.exceptions import DatabaseError
 from app.database.models.agent import AgentRunRecord
 from app.database.models.base import Base
@@ -59,9 +60,10 @@ class DatabaseManager:
             f"sqlite:///{self.database_path.as_posix()}",
             echo=False,
             future=True,
-            connect_args={"check_same_thread": False},
+            connect_args={"check_same_thread": False, "timeout": 15.0},
         )
         self._configure_sqlite_pragmas()
+        self._enable_wal_mode()
         self._session_factory = sessionmaker(
             bind=self._engine,
             autoflush=False,
@@ -74,8 +76,12 @@ class DatabaseManager:
         def _set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=15000")
             cursor.close()
+
+    def _enable_wal_mode(self) -> None:
+        with self._engine.connect() as conn:
+            conn.exec_driver_sql("PRAGMA journal_mode=WAL")
 
     @property
     def engine(self) -> Engine:
@@ -107,6 +113,29 @@ class DatabaseManager:
     ) -> None:
         """Create/upgrade tables, seed catalog metadata, and update runtime metadata."""
         try:
+            with self._engine.connect() as conn:
+                tables = {
+                    row[0]
+                    for row in conn.execute(
+                        text("SELECT name FROM sqlite_master WHERE type='table'")
+                    ).fetchall()
+                }
+                if "app_metadata" in tables:
+                    row = conn.execute(
+                        text("SELECT value FROM app_metadata WHERE key = 'schema_version'")
+                    ).fetchone()
+                    if row and isinstance(row[0], str):
+                        prior_major = str(row[0]).split(".", 1)[0]
+                        curr_major = self.SCHEMA_VERSION.split(".", 1)[0]
+                        if (
+                            prior_major.isdigit()
+                            and curr_major.isdigit()
+                            and int(prior_major) > int(curr_major)
+                        ):
+                            raise DatabaseError(
+                                f"Refusing schema downgrade from existing '{row[0]}' "
+                                f"to '{self.SCHEMA_VERSION}'."
+                            )
             Base.metadata.create_all(self._engine)
             self._run_schema_upgrades()
             with self.session_scope() as session:
@@ -135,12 +164,17 @@ class DatabaseManager:
         conn: Any, table_name: str, column_ddl: dict[str, str]
     ) -> None:
         """Safely add missing columns on existing SQLite tables without dropping data."""
+        ident_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+        if table_name not in Base.metadata.tables or not ident_re.match(table_name):
+            raise DatabaseError(f"Invalid SQLite migration table identifier: {table_name}")
         existing = {
             row[1] for row in conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
         }
         if not existing:
             return
         for col_name, col_type in column_ddl.items():
+            if not ident_re.match(col_name):
+                raise DatabaseError(f"Invalid SQLite migration column identifier: {col_name}")
             if col_name not in existing:
                 conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
 
@@ -234,8 +268,8 @@ class DatabaseManager:
                 SystemEventRecord(
                     level=level.upper(),
                     source=source,
-                    title=title,
-                    detail=detail,
+                    title=redact_sensitive_text(title),
+                    detail=redact_sensitive_text(detail),
                     is_demo=is_demo,
                 )
             )
@@ -262,8 +296,8 @@ class DatabaseManager:
         with self.session_scope() as session:
             job = ProcessingJob(
                 job_type=job_type,
-                target_name=target_name,
-                source_path=source_path,
+                target_name=redact_sensitive_text(target_name),
+                source_path=redact_sensitive_text(source_path),
                 status="running",
                 progress_pct=0,
                 items_processed=0,
@@ -299,7 +333,7 @@ class DatabaseManager:
             if items_total is not None:
                 job.items_total = items_total
             if error_message is not None:
-                job.error_message = error_message
+                job.error_message = redact_sensitive_text(error_message)
             if completed:
                 job.completed_at = datetime.now(UTC)
 
@@ -1117,12 +1151,28 @@ class DatabaseManager:
             stmt = stmt.order_by(NetworkFlow.id.desc()).limit(limit)
             return list(session.scalars(stmt).all())
 
+    def verify_integrity(self, *, quick: bool = True) -> tuple[bool, str]:
+        """Run SQLite PRAGMA quick_check or integrity_check cleanly."""
+        pragma = "PRAGMA quick_check" if quick else "PRAGMA integrity_check"
+        try:
+            with self._engine.connect() as conn:
+                rows = conn.execute(text(pragma)).fetchall()
+            messages = [str(r[0]) for r in rows if r and r[0] is not None]
+            ok = len(messages) == 1 and messages[0].lower() == "ok"
+            return ok, "; ".join(messages) or "unknown"
+        except SQLAlchemyError as exc:
+            logger.error("SQLite integrity check failed: %s", exc)
+            return False, str(exc)
+
     def health_check(self) -> bool:
-        """Verify local SQLite connectivity."""
+        """Verify local SQLite connectivity and page integrity."""
         try:
             with self._engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
-            return True
+            ok, detail = self.verify_integrity(quick=True)
+            if not ok:
+                logger.error("SQLite integrity check reported anomaly: %s", detail)
+            return ok
         except SQLAlchemyError as exc:
             logger.error("SQLite health check failed: %s", exc)
             return False
@@ -1244,18 +1294,22 @@ class DatabaseManager:
             record.llm_used = llm_used
             if llm_model is not None:
                 record.llm_model = llm_model
-            record.llm_status_note = llm_status_note
-            record.summary = summary
-            findings_list = findings or []
-            evidence_list = evidence or []
+            record.llm_status_note = redact_sensitive_text(llm_status_note)
+            record.summary = redact_sensitive_text(summary)
+            findings_list = redact_nested_value(findings or [])
+            evidence_list = redact_nested_value(evidence or [])
             record.findings_count = len(findings_list)
             record.evidence_count = len(evidence_list)
             record.findings_json = json.dumps(findings_list, default=str)
             record.evidence_json = json.dumps(evidence_list, default=str)
-            record.reasoning_json = json.dumps(reasoning_steps or [], default=str)
-            record.metrics_json = json.dumps(metrics or {}, default=str)
-            record.warnings_json = json.dumps(warnings or [], default=str)
-            record.error_message = error_message
+            record.reasoning_json = json.dumps(
+                redact_nested_value(reasoning_steps or []), default=str
+            )
+            record.metrics_json = json.dumps(redact_nested_value(metrics or {}), default=str)
+            record.warnings_json = json.dumps(redact_nested_value(warnings or []), default=str)
+            record.error_message = (
+                redact_sensitive_text(error_message) if error_message is not None else None
+            )
             record.duration_sec = duration_sec
             record.completed_at = datetime.now(UTC)
             session.flush()
@@ -2167,5 +2221,10 @@ class DatabaseManager:
             }
 
     def dispose(self) -> None:
-        """Release all pooled database connections."""
+        """Checkpoint WAL cleanly and release all pooled database connections."""
+        try:
+            with self._engine.connect() as conn:
+                conn.exec_driver_sql("PRAGMA wal_checkpoint(PASSIVE)")
+        except SQLAlchemyError:
+            pass
         self._engine.dispose()

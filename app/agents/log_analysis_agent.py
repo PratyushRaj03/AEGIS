@@ -95,7 +95,7 @@ class LogAnalysisAgent(BaseSecurityAgent):
     ) -> AgentDraftOutput:
         params = agent_input.parameters
         max_lines = int(params.get("max_lines", 1000))
-        include_db = bool(params.get("include_db_events", True))
+        include_db = self._parse_bool_param(params, "include_db_events", True)
         burst_thresh = int(params.get("failure_burst_threshold", 3))
         window_min = int(params.get("time_window_minutes", 10))
         level_filter = str(params.get("level_filter", "ALL")).strip().upper()

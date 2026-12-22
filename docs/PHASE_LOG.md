@@ -4,6 +4,21 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 8.1: Security Audit & Production Hardening
+
+- **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase8-security-hardening`) — PENDING MERGE REVIEW**
+- **Completion Date:** 2026-12-16
+- **Baseline `main`:** `3c3a7b788557b5baa6bae28bd6cfd3a1de694cc2` (`7.0.0-phase7`)
+
+### Deliverables Completed
+- Conducted comprehensive security & reliability audit across filesystem paths, ML model deserialization, SQLite persistence, PCAP/CSV inputs, LangGraph agents, Threat Intelligence adapters, secrets redaction, and PySide6 worker lifecycles.
+- Implemented `app/core/security.py` (`RestrictedModelUnpickler`, URL/SSRF/redirect blocking, URL credential redaction, indicator query sanitization, `run_best_effort` cleanup helper).
+- Hardened `ModelRegistry` (TOCTOU-free buffered SHA-256 verification + `RestrictedModelUnpickler` + estimator/threshold validation), `MLService` (DB-vs-bundle cross-check, path & overwrite guards, dtype-checked CSV export neutralization), `BidirectionalFlowExtractor` ($O(\log N)$ heap eviction + memory bounds), `PcapIngestor` (`2 GB`/`5M` packet bounds), and `load_csv_dataframe` (`1 GB` cap + binary NUL rejection).
+- Strengthened `redact_sensitive_text()` / `redact_nested_value()` across logs, SQLite, Threat Intel, and `SettingsPage`; added external TI circuit breaker, finite float/strict bool parsing, `<untrusted_telemetry_evidence>` LLM framing, epistemic `system_log_line` tier fix, SQLite `busy_timeout`/`verify_integrity()`/downgrade rejection, and safe `WorkerCoordinator.shutdown()` orphan thread detachment.
+- Added `tests/test_phase8_security_hardening.py` (9 security audit & reliability regression tests) and updated `README.md`, `CHANGELOG.md`, `docs/SECURITY.md`, `docs/ARCHITECTURE.md`, `docs/DEVELOPMENT_GUIDE.md`, and `docs/PROJECT_LOG.md`.
+
+---
+
 ## UI Milestone: Liquid Glass Desktop Redesign
 
 - **Status:** **COMPLETE & MERGED TO `main`** (merge commit `2bc4fe9f5eb6c20a847ca5018fce14ea47e0f299`; feature branch `feat/liquid-glass-ui-redesign` preserved at `d2751b2512fe93c09b9c802169351396464d469d`; legacy `feat/ios-inspired-ui-redesign` preserved at `f3627be53f861209ff1eb18bf03236e2670467a2`)

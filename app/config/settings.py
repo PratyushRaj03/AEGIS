@@ -79,6 +79,27 @@ class AppSettings(BaseSettings):
             return value.strip().lower()
         return value
 
+    @field_validator("ollama_base_url", "ai_service_url")
+    @classmethod
+    def validate_local_endpoint_url(cls, value: str) -> str:
+        """Validate local HTTP(S) service URLs without embedded credentials."""
+        from app.core.security import validate_http_url
+
+        return validate_http_url(value, allow_private_hosts=True, purpose="local service URL")
+
+    @field_validator("threat_intel_external_url")
+    @classmethod
+    def validate_external_ti_url(cls, value: str) -> str:
+        """Validate optional external TI URL when non-empty against SSRF & userinfo."""
+        cleaned = str(value or "").strip()
+        if not cleaned:
+            return ""
+        from app.core.security import validate_http_url
+
+        return validate_http_url(
+            cleaned, allow_private_hosts=False, purpose="threat_intel_external_url"
+        )
+
     def safe_summary(self) -> dict[str, str | int | bool]:
         """Return a redacted configuration summary safe for logs and UI display."""
         return {

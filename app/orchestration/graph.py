@@ -587,6 +587,13 @@ class InvestigationOrchestrator:
         def _node(state: InvestigationState) -> dict[str, Any]:
             if cancel_event is not None and cancel_event.is_set():
                 raise WorkerCancelledError("Investigation cancelled before ML inference.")
+            elapsed = time.perf_counter() - float(
+                state.get("started_monotonic", time.perf_counter())
+            )
+            if elapsed > float(state.get("timeout_sec", request.timeout_sec)):
+                raise InvestigationTimeoutError(
+                    f"Investigation timed out after {elapsed:.2f}s (limit: {request.timeout_sec}s)."
+                )
             step_num = int(state.get("step_count", 0)) + 1
             executed = list(state.get("executed_agents", []))
             if "ml_inference" not in executed:
@@ -717,6 +724,15 @@ class InvestigationOrchestrator:
         cancel_event: Event | None,
     ):
         def _node(state: InvestigationState) -> dict[str, Any]:
+            if cancel_event is not None and cancel_event.is_set():
+                raise WorkerCancelledError(f"Investigation cancelled before {agent_id}.")
+            elapsed = time.perf_counter() - float(
+                state.get("started_monotonic", time.perf_counter())
+            )
+            if elapsed > float(state.get("timeout_sec", request.timeout_sec)):
+                raise InvestigationTimeoutError(
+                    f"Investigation timed out after {elapsed:.2f}s (limit: {request.timeout_sec}s)."
+                )
             step_num = int(state.get("step_count", 0)) + 1
             executed = list(state.get("executed_agents", []))
             if agent_id not in executed:
@@ -998,8 +1014,8 @@ class InvestigationOrchestrator:
                     "source": "model_registry",
                 }
             )
-        # Only factual log/flow/checksum/matched-TI evidence may enter verified_facts;
-        # predictions ("flow_prediction"), unverified/private checks, and syntheses stay out.
+        # Only factual log/flow/checksum/matched-local-TI evidence may enter verified_facts;
+        # predictions ("flow_prediction"), unverified external TI, and syntheses stay out.
         for ev in ev_refs:
             stype = str(ev.get("source_type", ""))
             if stype in {
@@ -1007,10 +1023,10 @@ class InvestigationOrchestrator:
                 "network_flow",
                 "network_flow_group",
                 "system_log_group",
+                "system_log_line",
                 "log_temporal_cluster",
                 "security_log_entry",
                 "local_threat_intel",
-                "external_threat_intel",
             }:
                 verified_facts.append(
                     {

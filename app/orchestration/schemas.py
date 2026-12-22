@@ -88,6 +88,9 @@ class InvestigationRequest(BaseModel):
             raise ValueError(f"Unsupported agent_parameters key(s): {', '.join(unknown)}.")
         if len(json.dumps(value, default=str)) > 32_768:
             raise ValueError("agent_parameters payload exceeds 32 KB limit.")
+        ti_params = value.get("threat_intelligence")
+        if isinstance(ti_params, dict) and "indicators" in ti_params:
+            cls._clean_indicators(ti_params.get("indicators"))
         return value
 
 
