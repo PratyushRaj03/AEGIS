@@ -31,9 +31,9 @@ class AppSettings(BaseSettings):
         min_length=1,
         max_length=128,
     )
-    app_version: str = Field(default="0.7.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.8.3", min_length=1, max_length=32)
     phase_label: str = Field(
-        default="Phase 7 — Incident Investigation & Reporting", min_length=1, max_length=64
+        default="Phase 8 — Hardened Windows Workstation", min_length=1, max_length=64
     )
     environment: EnvironmentName = "development"
     debug: bool = False
@@ -119,9 +119,14 @@ class AppSettings(BaseSettings):
 
 def load_settings(env_file: Path | str | None = None) -> AppSettings:
     """Load and validate application settings, wrapping failures in ConfigurationError."""
+    from app.core.paths import is_frozen_bundle, resolve_user_data_root
+
     try:
         if env_file is not None:
             return AppSettings(_env_file=env_file)
+        if is_frozen_bundle():
+            user_env = resolve_user_data_root() / "config" / ".env"
+            return AppSettings(_env_file=user_env)
         return AppSettings()
     except ValidationError as exc:
         raise ConfigurationError(f"Invalid AEGIS configuration: {exc}") from exc

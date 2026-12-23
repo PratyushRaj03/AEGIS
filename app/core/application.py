@@ -109,6 +109,11 @@ def bootstrap_application(
     telemetry_service = TelemetryService(database=database)
     dataset_service = DatasetService(database=database, paths=paths)
     ml_service = MLService(database=database, paths=paths)
+    seed_summary = ml_service.bootstrap_builtin_models()
+    if seed_summary["seeded"] or seed_summary["errors"]:
+        logger.info("Built-in model seed summary: %s", seed_summary)
+    model_audit = ml_service.audit_persisted_models()
+    logger.debug("Model integrity audit: %s", model_audit)
     agent_service = AgentService(
         settings=settings,
         paths=paths,
