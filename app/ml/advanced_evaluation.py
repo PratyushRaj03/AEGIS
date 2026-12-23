@@ -335,7 +335,7 @@ def evaluate_model_comprehensive(
         df_target,
         dataset_key=dataset_key,
         label_column=label_column,
-        drop_invalid_labels=True,
+        require_labels=True,
         cancel_event=cancel_event,
     )
     assert_no_forbidden_features(x_target.columns)
@@ -383,7 +383,7 @@ def evaluate_model_comprehensive(
             df_reference,
             dataset_key=ref_dataset_key,
             label_column=ref_label_column,
-            drop_invalid_labels=True,
+            require_labels=True,
             cancel_event=cancel_event,
         )
         overlap_set = _row_hashes(x_ref_df[bundle.feature_columns])
@@ -460,7 +460,7 @@ def evaluate_model_comprehensive(
                 # Fit Platt calibrator strictly on first 30% calibration slice; score remaining 70%
                 cal_cut = max(20, int(len(y_true_bin) * 0.30))
                 if len(np.unique(y_true_bin[:cal_cut])) == 2:
-                    lr = LogisticRegression(C=1.0, max_iter=500, random_state=42)
+                    lr = LogisticRegression(max_iter=500, random_state=42)
                     lr.fit(raw_scores[:cal_cut].reshape(-1, 1), y_true_bin[:cal_cut])
                     calibrated_scores = lr.predict_proba(raw_scores.reshape(-1, 1))[:, 1]
                     active_probs = calibrated_scores
