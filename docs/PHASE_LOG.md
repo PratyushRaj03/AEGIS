@@ -6,18 +6,18 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ## Phase 10.10: Windows Release Acceptance & Deployment Validation (`v0.10.0`)
 
-- **Status:** **COMPLETE ON ACCEPTANCE BRANCH (`feat/phase10-windows-release-acceptance`)**
+- **Status:** **COMPLETE & MERGED TO `main` (`99cdd26065d67f40b88f5a6f77e6b327aa9028fa`)**
 - **Completion Date:** 2026-12-23
-- **Base Feature Branch:** `feat/phase10-autonomous-soc-intelligence` (`0cb820f16f4e8857dc9c31652128824b557885ef`)
-- **Summary:** Built and verified staged `AEGIS_Setup_0.10.0.exe` (`SHA-256: 6f2ab55a...`) & `AEGIS.exe` (`SHA-256: aaf205c4...`), passed isolated clean-environment lifecycle checks, verified `7 -> 9 -> 10` DB upgrade/recovery/restore, recorded performance benchmarks, confirmed Authenticode `NotSigned` SmartScreen limitation & Npcap offline replay boundary, and published `docs/PHASE10_WINDOWS_RELEASE_ACCEPTANCE.md` and `docs/RELEASE_NOTES_v0.10.0.md`.
+- **Base Feature Branch:** `feat/phase10-windows-release-acceptance` (`4f2c7cc14e4b3fa66434204618ebce4b60e96a82`, preserved)
+- **Summary:** Built and verified staged `AEGIS_Setup_0.10.0.exe` (`SHA-256: 6f2ab55a...`) & `AEGIS.exe` (`SHA-256: aaf205c4...`), passed isolated clean-environment lifecycle checks, verified `7 -> 9 -> 10` DB upgrade/recovery/restore, recorded performance benchmarks, passed integrated `main` regression suite (`125 passed`, `ruff`/`compileall`/`pip check` clean, `--self-check` exit `0`), and published `docs/PHASE10_WINDOWS_RELEASE_ACCEPTANCE.md` and `docs/RELEASE_NOTES_v0.10.0.md`.
 
 ---
 
 ## Phase 10: Autonomous SOC Intelligence, Live Telemetry, Risk & Case Automation
 
-- **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase10-autonomous-soc-intelligence`)**
+- **Status:** **COMPLETE & MERGED TO `main` (`182458b4f273f3ce7ccb0619c26c54633999aded`)**
 - **Completion Date:** 2026-12-23
-- **Baseline:** Branched from audited Phase 9 HEAD `d28bb6ced489b690208ffed9a2c08a94267ed42d` (`main` untouched at `83e93da503547722f4ad98440130b868d0125e9f`)
+- **Source Branch:** `feat/phase10-autonomous-soc-intelligence` (`0cb820f16f4e8857dc9c31652128824b557885ef`, preserved)
 
 ### Workstreams Implemented & Verified
 - **DB Schema v10 (`10.0.0-phase10`):** Added 9 Phase 10 tables plus additive `incident_evidence` review columns (`review_status`, `reviewer`) and non-destructive `rollback_phase10_schema()`.
@@ -29,9 +29,9 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ## Phase 9: Advanced Threat Intelligence, Correlation, Evaluation & Analyst UX
 
-- **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase9-advanced-threat-intelligence`)**
+- **Status:** **COMPLETE & MERGED TO `main` (`0c2afce197e0475e18b26df597b210d18a1b7c2a`)**
 - **Completion Date:** 2026-12-23
-- **Baseline `main`:** `83e93da503547722f4ad98440130b868d0125e9f` (Phase 8 merged cleanly)
+- **Source Branch:** `feat/phase9-advanced-threat-intelligence` (`d28bb6ced489b690208ffed9a2c08a94267ed42d`, preserved)
 
 ### Workstreams Implemented & Verified
 - **DB Schema v9 & Migration Safety:** Upgraded `SCHEMA_VERSION = "9.0.0-phase9"` with 6 Phase 9 tables, additive `trained_models` governance columns, pre-upgrade consistent SQLite snapshot backups (`data/backups/`), and verified `rollback_phase9_schema()` preserving all historical records.
