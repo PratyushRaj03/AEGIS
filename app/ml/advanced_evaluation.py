@@ -12,6 +12,7 @@ import pandas as pd
 from scipy.stats import ks_2samp
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss
+from sklearn.model_selection import train_test_split
 
 from app.core.exceptions import MLError, WorkerCancelledError
 from app.ml.evaluator import evaluate_supervised_split
@@ -398,6 +399,8 @@ def evaluate_model_comprehensive(
 
     calibrated_used = False
     calibration_method = "none"
+    calibration_slice_count = 0
+    eval_indices = np.arange(len(x_aligned))
     brier: float | None = None
     ece: float | None = None
     reliability_bins: list[dict[str, float | int]] = []
@@ -448,24 +451,36 @@ def evaluate_model_comprehensive(
                     break
             positive_label = bundle.target_classes[pos_idx]
             neg_label = bundle.target_classes[1 - pos_idx]
-            raw_scores = proba[:, pos_idx].astype(float)
-            y_true_bin = np.array([1 if str(v) == positive_label else 0 for v in eval_labels])
+            full_raw_scores = proba[:, pos_idx].astype(float)
+            full_y_true_bin = np.array([1 if str(v) == positive_label else 0 for v in eval_labels])
 
-            active_probs = raw_scores.copy()
             if (
                 apply_platt_calibration
-                and len(y_true_bin) >= 40
-                and len(np.unique(y_true_bin)) == 2
+                and len(full_y_true_bin) >= 40
+                and len(np.unique(full_y_true_bin)) == 2
             ):
-                # Fit Platt calibrator strictly on first 30% calibration slice; score remaining 70%
-                cal_cut = max(20, int(len(y_true_bin) * 0.30))
-                if len(np.unique(y_true_bin[:cal_cut])) == 2:
+                # Stratified disjoint holdout calibration: fit on 30%, evaluate strictly on 70%
+                cal_idx, hold_idx = train_test_split(
+                    np.arange(len(full_y_true_bin)),
+                    test_size=0.70,
+                    stratify=full_y_true_bin,
+                    random_state=42,
+                )
+                if len(np.unique(full_y_true_bin[cal_idx])) == 2:
                     lr = LogisticRegression(max_iter=500, random_state=42)
-                    lr.fit(raw_scores[:cal_cut].reshape(-1, 1), y_true_bin[:cal_cut])
-                    calibrated_scores = lr.predict_proba(raw_scores.reshape(-1, 1))[:, 1]
-                    active_probs = calibrated_scores
+                    lr.fit(full_raw_scores[cal_idx].reshape(-1, 1), full_y_true_bin[cal_idx])
+                    eval_indices = np.sort(hold_idx)
+                    calibration_slice_count = int(len(cal_idx))
+                    calibrated_scores = lr.predict_proba(
+                        full_raw_scores[eval_indices].reshape(-1, 1)
+                    )[:, 1]
                     calibrated_used = True
-                    calibration_method = "platt_sigmoid_holdout_slice"
+                    calibration_method = "platt_sigmoid_disjoint_holdout"
+
+            raw_scores = full_raw_scores[eval_indices]
+            y_true_bin = full_y_true_bin[eval_indices]
+            eval_labels_sub = eval_labels[eval_indices]
+            active_probs = calibrated_scores if calibrated_scores is not None else raw_scores
 
             brier = round(float(brier_score_loss(y_true_bin, active_probs)), 4)
             ece, reliability_bins = _binary_ece_and_bins(y_true_bin, active_probs)
@@ -475,8 +490,7 @@ def evaluate_model_comprehensive(
             preds_bin = (active_probs >= effective_thresh).astype(int)
             y_pred_labels = np.where(preds_bin == 1, positive_label, neg_label)
 
-            # Align proba column order cleanly to ["neg", "pos"]
-            y_true_ordered = np.array([0 if str(v) == neg_label else 1 for v in eval_labels])
+            y_true_ordered = np.array([0 if str(v) == neg_label else 1 for v in eval_labels_sub])
             proba_ordered = np.column_stack([1.0 - active_probs, active_probs])
             metrics = evaluate_supervised_split(
                 y_true_ordered,
@@ -485,6 +499,8 @@ def evaluate_model_comprehensive(
                 class_names=[neg_label, positive_label],
                 decision_threshold=effective_thresh,
             )
+            eval_labels = eval_labels_sub
+            x_aligned = x_aligned.iloc[eval_indices].reset_index(drop=True)
         else:
             raw_scores = proba.max(axis=1).astype(float)
             pred_indices = proba.argmax(axis=1)
@@ -532,6 +548,9 @@ def evaluate_model_comprehensive(
     leakage_audit = {
         "forbidden_features_excluded": True,
         "preprocessing_refit_on_target": False,
+        "calibration_holdout_disjoint": True,
+        "calibration_slice_count": calibration_slice_count,
+        "evaluated_holdout_count": int(len(x_aligned)),
         "exact_row_overlap_with_reference": exact_overlap_rows,
         "leakage_passed": exact_overlap_rows == 0,
         "preprocessing_audit": prep_report.get("preprocessing_audit", {}),

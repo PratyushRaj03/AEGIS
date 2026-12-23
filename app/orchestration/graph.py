@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -753,11 +754,11 @@ class InvestigationOrchestrator:
             discovered = list(state.get("discovered_indicators", []))
 
             params = dict(request.agent_parameters.get(agent_id, {}))
-            blackboard: dict[str, Any] = dict(state.get("shared_blackboard") or {})
+            blackboard: dict[str, Any] = copy.deepcopy(state.get("shared_blackboard") or {})
             blackboard["discovered_indicators"] = list(dict.fromkeys(discovered))[:40]
             blackboard["missing_evidence"] = list(missing)
             if state.get("prediction_summary"):
-                blackboard["ml_inference_summary"] = state["prediction_summary"]
+                blackboard["ml_inference_summary"] = copy.deepcopy(state["prediction_summary"])
             context_data: dict[str, Any] = {"shared_blackboard": blackboard}
 
             if agent_id == "network_monitoring" and request.capture_id is not None:
@@ -892,6 +893,7 @@ class InvestigationOrchestrator:
                     "warnings": warnings,
                     "checked_indicators": checked,
                     "discovered_indicators": discovered,
+                    "shared_blackboard": blackboard,
                     "llm_used": llm_used,
                     "llm_model": llm_model,
                 }

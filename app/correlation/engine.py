@@ -111,6 +111,24 @@ def _epoch_to_iso(epoch: float) -> str:
         return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _densest_time_window(
+    events: list[NormalizedSecurityEvent], window_sec: int
+) -> list[NormalizedSecurityEvent]:
+    """Return the densest chronological event sub-window whose span <= window_sec."""
+    if not events or window_sec <= 0:
+        return list(events)
+    ordered = sorted(events, key=lambda e: e.timestamp_epoch)
+    best_slice: list[NormalizedSecurityEvent] = []
+    left = 0
+    for right in range(len(ordered)):
+        while ordered[right].timestamp_epoch - ordered[left].timestamp_epoch > window_sec:
+            left += 1
+        span = right - left + 1
+        if span > len(best_slice):
+            best_slice = ordered[left : right + 1]
+    return best_slice
+
+
 class CorrelationEngine:
     """Deterministic sliding-window correlation engine across AEGIS stores."""
 
@@ -211,7 +229,7 @@ class CorrelationEngine:
             for tok in tokens:
                 by_indicator[tok.lower()].append(ev)
 
-        # Rule 1: Multi-source IOC coincidence (ioc_match + flow/log/investigation within window)
+        # Rule 1: Multi-source IOC coincidence (time-window overlap or active cache indicator match)
         r1 = active_rules.get("RULE_MULTI_SOURCE_IOC_COINCIDENCE")
         if r1 is not None:
             eff_win = max(window_sec, r1.window_sec)
@@ -220,22 +238,29 @@ class CorrelationEngine:
                 non_ioc = [e for e in grp if e.source_type != "ioc_match"]
                 if not ioc_evs or not non_ioc:
                     continue
-                window_hits = [
+                temporal_hits = [
                     e
                     for e in non_ioc
                     if any(abs(e.timestamp_epoch - ie.timestamp_epoch) <= eff_win for ie in ioc_evs)
-                    or e.source_type in {"pcap_flow", "investigation"}
                 ]
-                if not window_hits:
+                matched_hits = temporal_hits or [
+                    e for e in non_ioc if e.source_type in {"pcap_flow", "investigation"}
+                ]
+                if not matched_hits:
                     continue
                 combined = sorted(
-                    [*ioc_evs[:5], *window_hits[:15]],
+                    [*ioc_evs[:5], *matched_hits[:15]],
                     key=lambda x: x.timestamp_epoch,
                 )
                 srcs = sorted({e.source_type for e in combined})
                 conf = min(0.92, r1.weight * (0.75 + 0.08 * len(srcs)))
                 sev_order = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
                 max_sev = max(combined, key=lambda x: sev_order.get(x.severity, 0)).severity
+                timing_note = (
+                    f"within {eff_win}s window"
+                    if temporal_hits
+                    else "via active Threat Intelligence cache across capture timeframe"
+                )
                 _add_cluster(
                     rule=r1,
                     title=f"TI Coincidence on {tok} across {len(srcs)} source types",
@@ -244,13 +269,13 @@ class CorrelationEngine:
                     confidence=conf,
                     matched_events=combined,
                     explanation=(
-                        f"Indicator '{tok}' matched cached/local Threat Intelligence and "
-                        f"appeared in {len(window_hits)} local telemetry/investigation record(s) "
-                        f"across {', '.join(srcs)}."
+                        f"Indicator '{tok}' matched cached/local Threat Intelligence {timing_note} "
+                        f"across {len(matched_hits)} local telemetry/investigation record(s) "
+                        f"({', '.join(srcs)})."
                     ),
                 )
 
-        # Rule 2: Repeated suspicious ML or high-fanout endpoints inside window
+        # Rule 2: Repeated suspicious ML endpoints inside sliding time window
         r2 = active_rules.get("RULE_REPEATED_SUSPICIOUS_ENDPOINT")
         if r2 is not None:
             eff_win = min(window_sec, r2.window_sec) if window_sec > 0 else r2.window_sec
@@ -263,23 +288,20 @@ class CorrelationEngine:
                     and e.ml_predicted_class.upper() not in {"BENIGN", "NORMAL"}
                 ]
                 if len(susp_flows) >= max(2, r2.min_events):
-                    anchor = susp_flows[0].timestamp_epoch
-                    in_win = [
-                        e for e in susp_flows if abs(e.timestamp_epoch - anchor) <= max(60, eff_win)
-                    ]
-                    if len(in_win) >= max(2, r2.min_events):
-                        conf = min(0.88, 0.55 + 0.05 * min(len(in_win), 6))
+                    dense = _densest_time_window(susp_flows, max(60, eff_win))
+                    if len(dense) >= max(2, r2.min_events):
+                        conf = min(0.88, 0.55 + 0.05 * min(len(dense), 6))
                         _add_cluster(
                             rule=r2,
-                            title=f"Repeated ML-Flagged Flows on {tok} ({len(in_win)} events)",
+                            title=f"Repeated ML-Flagged Flows on {tok} ({len(dense)} events)",
                             indicator=tok,
-                            severity="medium" if len(in_win) < 5 else "high",
+                            severity="medium" if len(dense) < 5 else "high",
                             confidence=conf,
-                            matched_events=in_win[:20],
+                            matched_events=dense[:20],
                             explanation=(
-                                f"Endpoint '{tok}' occurred in {len(in_win)} ML-flagged flows "
-                                f"within {eff_win}s. Separate ML confidence preserved without "
-                                "implying confirmed host compromise."
+                                f"Endpoint '{tok}' occurred in {len(dense)} ML-flagged flows "
+                                f"inside a {max(60, eff_win)}s window. ML confidence preserved "
+                                "separately without implying confirmed host compromise."
                             ),
                         )
 
@@ -326,12 +348,14 @@ class CorrelationEngine:
                             ),
                         )
 
-        # Rule 4: Cross-investigation recurrence
+        # Rule 4: Cross-investigation recurrence within configured window
         r4 = active_rules.get("RULE_CROSS_INVESTIGATION_RECURRENCE")
         if r4 is not None:
+            eff_win = max(window_sec, r4.window_sec)
             for tok, grp in sorted(by_indicator.items()):
                 inv_or_ds = [e for e in grp if e.source_type in {"investigation", "csv_dataset"}]
-                distinct_refs = {e.source_ref for e in inv_or_ds}
+                window_slice = _densest_time_window(inv_or_ds, eff_win)
+                distinct_refs = {e.source_ref for e in window_slice}
                 if len(distinct_refs) >= max(2, r4.min_events):
                     _add_cluster(
                         rule=r4,
@@ -339,10 +363,10 @@ class CorrelationEngine:
                         indicator=tok,
                         severity="medium",
                         confidence=min(0.85, 0.55 + 0.08 * len(distinct_refs)),
-                        matched_events=inv_or_ds[:15],
+                        matched_events=window_slice[:15],
                         explanation=(
                             f"Indicator '{tok}' recurs across {len(distinct_refs)} independent "
-                            "investigations or dataset records."
+                            f"investigations/datasets inside a {eff_win}s window."
                         ),
                     )
 

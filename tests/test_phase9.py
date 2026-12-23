@@ -212,6 +212,11 @@ def test_phase9_ml_evaluation_calibration_drift_feedback_and_promotion(
         apply_platt_calibration=True,
     )
     assert rf_eval["calibrated_used"] is True
+    assert rf_eval["calibration_method"] == "platt_sigmoid_disjoint_holdout"
+    assert rf_eval["leakage_audit"]["calibration_holdout_disjoint"] is True
+    assert rf_eval["leakage_audit"]["calibration_slice_count"] > 0
+    assert rf_eval["sample_count"] == rf_eval["leakage_audit"]["evaluated_holdout_count"]
+    assert rf_eval["sample_count"] < 96
     assert rf_eval["decision_threshold"] == 0.40
     assert rf_eval["metrics"]["brier_score"] is not None
     assert rf_eval["drift_summary"]["drift_status"] in {
@@ -487,3 +492,65 @@ def test_phase9_ui_workbenches_render_and_interact_safely(
         qapp.processEvents()
     finally:
         window.close()
+
+
+def test_phase9_audit_sliding_window_dense_burst_correlation() -> None:
+    """Sliding window must locate dense bursts even when separated from an earlier outlier."""
+    from app.correlation.engine import CorrelationEngine, NormalizedSecurityEvent
+
+    events = [
+        NormalizedSecurityEvent(
+            event_uid="e0",
+            source_type="pcap_flow",
+            source_ref="flow#0",
+            source_hash="h0",
+            timestamp_epoch=100.0,
+            timestamp_iso="2026-01-01T00:01:40+00:00",
+            src_ip="203.0.113.77",
+            dst_ip="10.0.0.50",
+            protocol="TCP",
+            indicators=("203.0.113.77",),
+            ml_predicted_class="ATTACK",
+            ml_confidence=0.85,
+            summary="Early outlier flow",
+        ),
+        NormalizedSecurityEvent(
+            event_uid="e1",
+            source_type="pcap_flow",
+            source_ref="flow#1",
+            source_hash="h1",
+            timestamp_epoch=5000.0,
+            timestamp_iso="2026-01-01T01:23:20+00:00",
+            src_ip="203.0.113.77",
+            dst_ip="10.0.0.50",
+            protocol="TCP",
+            indicators=("203.0.113.77",),
+            ml_predicted_class="ATTACK",
+            ml_confidence=0.90,
+            summary="Burst event 1",
+        ),
+        NormalizedSecurityEvent(
+            event_uid="e2",
+            source_type="pcap_flow",
+            source_ref="flow#2",
+            source_hash="h2",
+            timestamp_epoch=5010.0,
+            timestamp_iso="2026-01-01T01:23:30+00:00",
+            src_ip="203.0.113.77",
+            dst_ip="10.0.0.50",
+            protocol="TCP",
+            indicators=("203.0.113.77",),
+            ml_predicted_class="ATTACK",
+            ml_confidence=0.92,
+            summary="Burst event 2",
+        ),
+    ]
+    out = CorrelationEngine().correlate(events, window_sec=60)
+    rep_clusters = [
+        c
+        for c in out["clusters"]
+        if c["rule_id"] == "RULE_REPEATED_SUSPICIOUS_ENDPOINT"
+        and c["primary_indicator"] == "203.0.113.77"
+    ]
+    assert len(rep_clusters) == 1
+    assert rep_clusters[0]["event_count"] == 2
