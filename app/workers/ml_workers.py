@@ -180,3 +180,54 @@ class GeneralizationAuditWorker(BaseIngestionWorker):
             self.failed.emit(str(exc))
         finally:
             self.finished.emit()
+
+
+class ModelBenchmarkWorker(BaseIngestionWorker):
+    """Runs Phase 9.1 comprehensive evaluation or multi-model benchmarking off GUI thread."""
+
+    def __init__(
+        self,
+        ml_service: MLService,
+        *,
+        dataset_import_id: int,
+        model_id: int | None = None,
+        custom_threshold: float | None = None,
+        apply_platt_calibration: bool = False,
+    ) -> None:
+        super().__init__()
+        self._ml_service = ml_service
+        self._dataset_import_id = dataset_import_id
+        self._model_id = model_id
+        self._custom_threshold = custom_threshold
+        self._apply_platt_calibration = apply_platt_calibration
+
+    @Slot()
+    def run(self) -> None:
+        """Execute single-model deep evaluation or multi-model benchmark suite."""
+        try:
+            if self._model_id is not None:
+                res = self._ml_service.evaluate_model_on_dataset_advanced(
+                    model_id=self._model_id,
+                    dataset_import_id=self._dataset_import_id,
+                    custom_threshold=self._custom_threshold,
+                    apply_platt_calibration=self._apply_platt_calibration,
+                    progress_callback=self.progress_changed.emit,
+                    cancel_event=self.cancel_event,
+                )
+            else:
+                res = self._ml_service.benchmark_all_models_on_dataset(
+                    dataset_import_id=self._dataset_import_id,
+                    custom_threshold=self._custom_threshold,
+                    apply_platt_calibration=self._apply_platt_calibration,
+                    progress_callback=self.progress_changed.emit,
+                    cancel_event=self.cancel_event,
+                )
+            self.completed.emit(res)
+        except WorkerCancelledError as exc:
+            logger.info("ModelBenchmarkWorker cancelled: %s", exc)
+            self.cancelled.emit(str(exc))
+        except Exception as exc:
+            logger.error("ModelBenchmarkWorker failed: %s", exc)
+            self.failed.emit(str(exc))
+        finally:
+            self.finished.emit()

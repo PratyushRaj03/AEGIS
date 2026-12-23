@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -35,6 +37,14 @@ from app.database.models.ml import (
     MLExperiment,
     TrainedModel,
 )
+from app.database.models.phase9 import (
+    CorrelationLinkRecord,
+    CorrelationRunRecord,
+    DetectionFeedbackRecord,
+    ModelEvaluationReportRecord,
+    ThreatIntelFeedRecord,
+    ThreatIntelIOCRecord,
+)
 from app.database.models.telemetry import (
     FlowFeature,
     NetworkCapture,
@@ -50,7 +60,7 @@ logger = get_logger("database")
 class DatabaseManager:
     """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
-    SCHEMA_VERSION = "7.0.0-phase7"
+    SCHEMA_VERSION = "9.0.0-phase9"
     BATCH_SIZE = 1000
 
     def __init__(self, database_path: Path) -> None:
@@ -109,10 +119,11 @@ class DatabaseManager:
         workspace_name: str,
         app_version: str,
         *,
-        active_phase: str = "Phase 7 — Incident Investigation & Reporting",
+        active_phase: str = "Phase 9 — Advanced Intelligence & Correlation",
     ) -> None:
         """Create/upgrade tables, seed catalog metadata, and update runtime metadata."""
         try:
+            prior_schema: str | None = None
             with self._engine.connect() as conn:
                 tables = {
                     row[0]
@@ -125,6 +136,7 @@ class DatabaseManager:
                         text("SELECT value FROM app_metadata WHERE key = 'schema_version'")
                     ).fetchone()
                     if row and isinstance(row[0], str):
+                        prior_schema = row[0]
                         prior_major = str(row[0]).split(".", 1)[0]
                         curr_major = self.SCHEMA_VERSION.split(".", 1)[0]
                         if (
@@ -136,6 +148,13 @@ class DatabaseManager:
                                 f"Refusing schema downgrade from existing '{row[0]}' "
                                 f"to '{self.SCHEMA_VERSION}'."
                             )
+            if (
+                prior_schema is not None
+                and prior_schema != self.SCHEMA_VERSION
+                and self.database_path.exists()
+                and self.database_path.stat().st_size > 0
+            ):
+                self._create_pre_upgrade_backup(prior_schema)
             Base.metadata.create_all(self._engine)
             self._run_schema_upgrades()
             with self.session_scope() as session:
@@ -207,6 +226,16 @@ class DatabaseManager:
                     "epistemic_sections_json": "TEXT NOT NULL DEFAULT '{}'",
                     "correlated_entities_json": "TEXT NOT NULL DEFAULT '[]'",
                     "confidence_assessment_json": "TEXT NOT NULL DEFAULT '{}'",
+                },
+            )
+            self._ensure_table_columns(
+                conn,
+                "trained_models",
+                {
+                    "promotion_stage": "VARCHAR(32) NOT NULL DEFAULT 'candidate'",
+                    "is_calibrated": "BOOLEAN NOT NULL DEFAULT 0",
+                    "calibration_method": "VARCHAR(32)",
+                    "custom_threshold": "REAL",
                 },
             )
             for idx_ddl in (
@@ -2231,6 +2260,497 @@ class DatabaseManager:
                 "running_jobs": running_jobs,
                 "recent_detections": recent_detections,
             }
+
+    def _create_pre_upgrade_backup(self, prior_schema: str) -> Path | None:
+        """Create a consistent SQLite backup before upgrading schema versions."""
+        try:
+            backup_dir = self.database_path.parent / "backups"
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            safe_ver = re.sub(r"[^A-Za-z0-9._-]+", "_", prior_schema)
+            stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+            dest = backup_dir / f"pre_upgrade_{safe_ver}_{stamp}.db"
+            with (
+                contextlib.closing(sqlite3.connect(self.database_path)) as src_conn,
+                contextlib.closing(sqlite3.connect(dest)) as dst_conn,
+            ):
+                src_conn.backup(dst_conn)
+            existing = sorted(backup_dir.glob("pre_upgrade_*.db"))
+            for old in existing[:-3]:
+                old.unlink(missing_ok=True)
+            return dest
+        except Exception as exc:
+            logger.warning("Pre-upgrade DB backup skipped: %s", exc)
+            return None
+
+    def rollback_phase9_schema(self, *, target_version: str = "7.0.0-phase7") -> None:
+        """Cleanly roll back Phase 9 additive tables without touching Phase 1-8 records."""
+        phase9_tables = (
+            "correlation_links",
+            "correlation_runs",
+            "threat_intel_iocs",
+            "threat_intel_feeds",
+            "detection_feedback",
+            "ml_evaluation_reports",
+        )
+        with self._engine.begin() as conn:
+            for tbl in phase9_tables:
+                conn.execute(text(f"DROP TABLE IF EXISTS {tbl}"))
+        with self.session_scope() as session:
+            self._upsert_metadata(session, "schema_version", target_version, "system")
+
+    # ------------------------------------------------------------------
+    # Phase 9: Advanced ML Evaluations, Detection Feedback, TI & Correlation
+    # ------------------------------------------------------------------
+
+    def save_model_evaluation_report(
+        self,
+        *,
+        model_id: int,
+        dataset_import_id: int | None,
+        model_name: str,
+        model_version: str,
+        dataset_name: str,
+        sample_count: int,
+        decision_threshold: float | None,
+        calibrated_used: bool,
+        calibration_method: str,
+        accuracy: float | None,
+        precision_weighted: float | None,
+        recall_weighted: float | None,
+        f1_weighted: float | None,
+        f1_macro: float | None,
+        roc_auc: float | None,
+        pr_auc: float | None,
+        brier_score: float | None,
+        ece_score: float | None,
+        drift_psi: float | None,
+        drift_status: str,
+        imbalance_ratio: float | None,
+        leakage_passed: bool,
+        metrics: dict[str, Any],
+        fp_fn_analysis: dict[str, Any],
+        drift_details: dict[str, Any],
+    ) -> ModelEvaluationReportRecord:
+        """Persist a Phase 9.1 comprehensive ML evaluation & drift report."""
+        with self.session_scope() as session:
+            rec = ModelEvaluationReportRecord(
+                model_id=model_id,
+                dataset_import_id=dataset_import_id,
+                model_name=model_name,
+                model_version=model_version,
+                dataset_name=dataset_name,
+                sample_count=sample_count,
+                decision_threshold=decision_threshold,
+                calibrated_used=calibrated_used,
+                calibration_method=calibration_method,
+                accuracy=accuracy,
+                precision_weighted=precision_weighted,
+                recall_weighted=recall_weighted,
+                f1_weighted=f1_weighted,
+                f1_macro=f1_macro,
+                roc_auc=roc_auc,
+                pr_auc=pr_auc,
+                brier_score=brier_score,
+                ece_score=ece_score,
+                drift_psi=drift_psi,
+                drift_status=drift_status,
+                imbalance_ratio=imbalance_ratio,
+                leakage_passed=leakage_passed,
+                metrics_json=json.dumps(metrics, default=str),
+                fp_fn_analysis_json=json.dumps(fp_fn_analysis, default=str),
+                drift_details_json=json.dumps(drift_details, default=str),
+            )
+            session.add(rec)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def list_model_evaluation_reports(
+        self, *, model_id: int | None = None, limit: int = 50
+    ) -> list[ModelEvaluationReportRecord]:
+        with self.session_scope() as session:
+            stmt = select(ModelEvaluationReportRecord)
+            if model_id is not None:
+                stmt = stmt.where(ModelEvaluationReportRecord.model_id == model_id)
+            stmt = stmt.order_by(ModelEvaluationReportRecord.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
+    def update_model_governance(
+        self,
+        model_id: int,
+        *,
+        promotion_stage: str | None = None,
+        custom_threshold: float | None = None,
+        is_calibrated: bool | None = None,
+        calibration_method: str | None = None,
+    ) -> TrainedModel | None:
+        """Update analyst-controlled promotion stage, calibration metadata, or custom threshold."""
+        with self.session_scope() as session:
+            model = session.get(TrainedModel, model_id)
+            if model is None:
+                return None
+            if promotion_stage is not None:
+                if promotion_stage == "production":
+                    prev_prod = session.scalars(
+                        select(TrainedModel).where(
+                            TrainedModel.model_type == model.model_type,
+                            TrainedModel.promotion_stage == "production",
+                            TrainedModel.id != model.id,
+                        )
+                    ).all()
+                    for row in prev_prod:
+                        row.promotion_stage = "archived"
+                model.promotion_stage = promotion_stage
+            if custom_threshold is not None:
+                model.custom_threshold = custom_threshold
+            if is_calibrated is not None:
+                model.is_calibrated = is_calibrated
+            if calibration_method is not None:
+                model.calibration_method = calibration_method
+            session.flush()
+            session.refresh(model)
+            return model
+
+    def record_detection_feedback(
+        self,
+        *,
+        prediction_id: int,
+        flow_id: int,
+        model_id: int,
+        verdict: str,
+        analyst_name: str = "Local Analyst",
+        notes: str = "",
+    ) -> DetectionFeedbackRecord:
+        with self.session_scope() as session:
+            rec = DetectionFeedbackRecord(
+                prediction_id=prediction_id,
+                flow_id=flow_id,
+                model_id=model_id,
+                verdict=verdict,
+                analyst_name=redact_sensitive_text(analyst_name),
+                notes=redact_sensitive_text(notes),
+            )
+            session.add(rec)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def list_detection_feedback(
+        self, *, prediction_id: int | None = None, model_id: int | None = None, limit: int = 100
+    ) -> list[DetectionFeedbackRecord]:
+        with self.session_scope() as session:
+            stmt = select(DetectionFeedbackRecord)
+            if prediction_id is not None:
+                stmt = stmt.where(DetectionFeedbackRecord.prediction_id == prediction_id)
+            if model_id is not None:
+                stmt = stmt.where(DetectionFeedbackRecord.model_id == model_id)
+            stmt = stmt.order_by(DetectionFeedbackRecord.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
+    def get_detection_feedback_summary(self, *, model_id: int | None = None) -> dict[str, int]:
+        with self.session_scope() as session:
+            stmt = select(
+                DetectionFeedbackRecord.verdict, func.count(DetectionFeedbackRecord.id)
+            )
+            if model_id is not None:
+                stmt = stmt.where(DetectionFeedbackRecord.model_id == model_id)
+            rows = session.execute(stmt.group_by(DetectionFeedbackRecord.verdict)).all()
+            return {str(v): int(c or 0) for v, c in rows}
+
+    def upsert_threat_intel_feed(
+        self,
+        *,
+        feed_key: str,
+        feed_name: str,
+        source_url: str,
+        license_terms: str,
+        ioc_types: list[str],
+        enabled: bool = True,
+        opt_in_required: bool = True,
+        cache_ttl_sec: int = 86_400,
+        last_status: str | None = None,
+        last_fetch_at: datetime | None = None,
+        error_message: str | None = None,
+        ioc_count: int | None = None,
+        feed_sha256: str | None = None,
+    ) -> ThreatIntelFeedRecord:
+        with self.session_scope() as session:
+            rec = session.scalar(
+                select(ThreatIntelFeedRecord).where(ThreatIntelFeedRecord.feed_key == feed_key)
+            )
+            if rec is None:
+                rec = ThreatIntelFeedRecord(
+                    feed_key=feed_key,
+                    feed_name=feed_name,
+                    source_url=source_url,
+                    license_terms=license_terms,
+                    ioc_types_json=json.dumps(ioc_types),
+                    enabled=enabled,
+                    opt_in_required=opt_in_required,
+                    cache_ttl_sec=cache_ttl_sec,
+                    last_status=last_status or "offline_ready",
+                    last_fetch_at=last_fetch_at,
+                    error_message=error_message,
+                    ioc_count=ioc_count or 0,
+                    feed_sha256=feed_sha256 or "",
+                )
+                session.add(rec)
+            else:
+                rec.feed_name = feed_name
+                rec.source_url = source_url
+                rec.license_terms = license_terms
+                rec.ioc_types_json = json.dumps(ioc_types)
+                rec.cache_ttl_sec = cache_ttl_sec
+                if last_status is not None:
+                    rec.last_status = last_status
+                if last_fetch_at is not None:
+                    rec.last_fetch_at = last_fetch_at
+                if error_message is not None:
+                    rec.error_message = redact_sensitive_text(error_message)
+                elif last_status == "ok":
+                    rec.error_message = None
+                if ioc_count is not None:
+                    rec.ioc_count = ioc_count
+                if feed_sha256 is not None:
+                    rec.feed_sha256 = feed_sha256
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def set_threat_intel_feed_enabled(self, feed_key: str, enabled: bool) -> None:
+        with self.session_scope() as session:
+            rec = session.scalar(
+                select(ThreatIntelFeedRecord).where(ThreatIntelFeedRecord.feed_key == feed_key)
+            )
+            if rec is not None:
+                rec.enabled = bool(enabled)
+
+    def list_threat_intel_feeds(self) -> list[ThreatIntelFeedRecord]:
+        with self.session_scope() as session:
+            return list(
+                session.scalars(
+                    select(ThreatIntelFeedRecord).order_by(ThreatIntelFeedRecord.feed_key.asc())
+                ).all()
+            )
+
+    def upsert_threat_intel_iocs(self, items: list[dict[str, Any]]) -> dict[str, int]:
+        """Insert or merge deduplicated IOCs preserving provenance, confidence, and expiry."""
+        if not items:
+            return {"inserted": 0, "updated": 0}
+        now = datetime.now(UTC)
+        inserted = 0
+        updated = 0
+        with self.session_scope() as session:
+            # Batch lookup existing keys to keep bulk imports fast
+            keys = [(str(it["ioc_type"]), str(it["canonical_value"])) for it in items]
+            unique_vals = list({v for _t, v in keys})
+            existing_map: dict[tuple[str, str], ThreatIntelIOCRecord] = {}
+            for chunk_start in range(0, len(unique_vals), 500):
+                chunk_vals = unique_vals[chunk_start : chunk_start + 500]
+                rows = session.scalars(
+                    select(ThreatIntelIOCRecord).where(
+                        ThreatIntelIOCRecord.canonical_value.in_(chunk_vals)
+                    )
+                ).all()
+                for r in rows:
+                    existing_map[(r.ioc_type, r.canonical_value)] = r
+
+            for item in items:
+                k = (str(item["ioc_type"]), str(item["canonical_value"]))
+                src = str(item.get("source_feed", "local_json"))
+                rec = existing_map.get(k)
+                if rec is None:
+                    rec = ThreatIntelIOCRecord(
+                        ioc_type=k[0],
+                        canonical_value=k[1],
+                        severity=str(item.get("severity", "medium")).lower(),
+                        confidence=float(item.get("confidence", 0.75)),
+                        source_feed=src,
+                        sources_json=json.dumps(sorted({src})),
+                        provenance_url=str(item.get("provenance_url", "")),
+                        description=redact_sensitive_text(str(item.get("description", ""))),
+                        tags_json=json.dumps(list(item.get("tags", [])), default=str),
+                        metadata_json=json.dumps(
+                            redact_nested_value(dict(item.get("metadata", {}))), default=str
+                        ),
+                        first_seen_at=now,
+                        last_seen_at=now,
+                        expires_at=item.get("expires_at"),
+                        is_active=True,
+                    )
+                    session.add(rec)
+                    existing_map[k] = rec
+                    inserted += 1
+                else:
+                    try:
+                        sources = set(json.loads(rec.sources_json or "[]"))
+                    except json.JSONDecodeError:
+                        sources = set()
+                    sources.add(src)
+                    rec.sources_json = json.dumps(sorted(sources))
+                    rec.source_feed = src
+                    rec.confidence = max(float(rec.confidence), float(item.get("confidence", 0.75)))
+                    if item.get("description"):
+                        rec.description = redact_sensitive_text(str(item["description"]))
+                    rec.last_seen_at = now
+                    if item.get("expires_at") is not None:
+                        rec.expires_at = item["expires_at"]
+                    rec.is_active = True
+                    updated += 1
+        return {"inserted": inserted, "updated": updated}
+
+    def search_threat_intel_iocs(
+        self,
+        *,
+        query: str = "",
+        ioc_type: str = "ALL",
+        source_feed: str = "ALL",
+        include_expired: bool = False,
+        limit: int = 250,
+    ) -> list[ThreatIntelIOCRecord]:
+        now = datetime.now(UTC)
+        with self.session_scope() as session:
+            stmt = select(ThreatIntelIOCRecord)
+            if not include_expired:
+                stmt = stmt.where(
+                    ThreatIntelIOCRecord.is_active.is_(True),
+                    (ThreatIntelIOCRecord.expires_at.is_(None))
+                    | (ThreatIntelIOCRecord.expires_at > now),
+                )
+            if ioc_type and ioc_type != "ALL":
+                stmt = stmt.where(ThreatIntelIOCRecord.ioc_type == ioc_type.lower())
+            if source_feed and source_feed != "ALL":
+                stmt = stmt.where(ThreatIntelIOCRecord.source_feed == source_feed)
+            q = (query or "").strip().lower()
+            if q:
+                like_q = f"%{q}%"
+                stmt = stmt.where(
+                    ThreatIntelIOCRecord.canonical_value.ilike(like_q)
+                    | ThreatIntelIOCRecord.description.ilike(like_q)
+                    | ThreatIntelIOCRecord.tags_json.ilike(like_q)
+                )
+            stmt = stmt.order_by(ThreatIntelIOCRecord.last_seen_at.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
+
+    def match_cached_iocs_bulk(self, values: list[str]) -> list[ThreatIntelIOCRecord]:
+        """Match canonical IOCs offline against non-expired SQLite cache."""
+        clean_vals = sorted({str(v).strip().lower() for v in values if str(v).strip()})
+        if not clean_vals:
+            return []
+        now = datetime.now(UTC)
+        matches: list[ThreatIntelIOCRecord] = []
+        with self.session_scope() as session:
+            for start in range(0, len(clean_vals), 400):
+                chunk = clean_vals[start : start + 400]
+                rows = session.scalars(
+                    select(ThreatIntelIOCRecord).where(
+                        ThreatIntelIOCRecord.canonical_value.in_(chunk),
+                        ThreatIntelIOCRecord.is_active.is_(True),
+                        (ThreatIntelIOCRecord.expires_at.is_(None))
+                        | (ThreatIntelIOCRecord.expires_at > now),
+                    )
+                ).all()
+                matches.extend(rows)
+        return matches
+
+    def count_active_cached_iocs(self) -> int:
+        now = datetime.now(UTC)
+        with self.session_scope() as session:
+            return int(
+                session.scalar(
+                    select(func.count(ThreatIntelIOCRecord.id)).where(
+                        ThreatIntelIOCRecord.is_active.is_(True),
+                        (ThreatIntelIOCRecord.expires_at.is_(None))
+                        | (ThreatIntelIOCRecord.expires_at > now),
+                    )
+                )
+                or 0
+            )
+
+    def purge_expired_iocs(self) -> int:
+        now = datetime.now(UTC)
+        with self.session_scope() as session:
+            rows = session.scalars(
+                select(ThreatIntelIOCRecord).where(
+                    ThreatIntelIOCRecord.expires_at.is_not(None),
+                    ThreatIntelIOCRecord.expires_at <= now,
+                    ThreatIntelIOCRecord.is_active.is_(True),
+                )
+            ).all()
+            for r in rows:
+                r.is_active = False
+            return len(rows)
+
+    def save_correlation_run(
+        self,
+        *,
+        title: str,
+        window_sec: int,
+        rules_applied: list[str],
+        events_scanned: int,
+        clusters: list[dict[str, Any]],
+        timeline: list[dict[str, Any]],
+        summary: str,
+    ) -> CorrelationRunRecord:
+        """Persist a Phase 9.3 correlation run and its deduplicated CorrelationLink rows."""
+        with self.session_scope() as session:
+            run = CorrelationRunRecord(
+                title=redact_sensitive_text(title),
+                window_sec=window_sec,
+                rules_applied_json=json.dumps(rules_applied),
+                events_scanned=events_scanned,
+                clusters_found=len(clusters),
+                timeline_count=len(timeline),
+                summary=redact_sensitive_text(summary),
+                clusters_json=json.dumps(redact_nested_value(clusters), default=str),
+                timeline_json=json.dumps(redact_nested_value(timeline), default=str),
+            )
+            session.add(run)
+            session.flush()
+            for cl in clusters:
+                session.add(
+                    CorrelationLinkRecord(
+                        correlation_run_id=run.id,
+                        cluster_uid=str(cl.get("cluster_uid", "")),
+                        rule_id=str(cl.get("rule_id", "")),
+                        rule_name=str(cl.get("rule_name", "")),
+                        title=redact_sensitive_text(str(cl.get("title", ""))),
+                        confidence=float(cl.get("correlation_confidence", 0.5)),
+                        severity=str(cl.get("severity", "medium")),
+                        primary_indicator=str(cl.get("primary_indicator", ""))[:255],
+                        source_types_json=json.dumps(cl.get("source_types", [])),
+                        evidence_refs_json=json.dumps(cl.get("evidence_refs", []), default=str),
+                        explanation=redact_sensitive_text(str(cl.get("explanation", ""))),
+                        causal_disclaimer=str(cl.get("causal_disclaimer", "")),
+                    )
+                )
+            session.flush()
+            session.refresh(run)
+            return run
+
+    def list_correlation_runs(self, limit: int = 25) -> list[CorrelationRunRecord]:
+        with self.session_scope() as session:
+            return list(
+                session.scalars(
+                    select(CorrelationRunRecord)
+                    .order_by(CorrelationRunRecord.id.desc())
+                    .limit(limit)
+                ).all()
+            )
+
+    def get_correlation_run(self, run_id: int) -> CorrelationRunRecord | None:
+        with self.session_scope() as session:
+            return session.get(CorrelationRunRecord, run_id)
+
+    def list_correlation_links(
+        self, *, correlation_run_id: int | None = None, limit: int = 100
+    ) -> list[CorrelationLinkRecord]:
+        with self.session_scope() as session:
+            stmt = select(CorrelationLinkRecord)
+            if correlation_run_id is not None:
+                stmt = stmt.where(CorrelationLinkRecord.correlation_run_id == correlation_run_id)
+            stmt = stmt.order_by(CorrelationLinkRecord.id.desc()).limit(limit)
+            return list(session.scalars(stmt).all())
 
     def dispose(self) -> None:
         """Checkpoint WAL cleanly and release all pooled database connections."""
