@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from app.services.live_monitor_service import LiveMonitorService
 from app.services.system_status import SystemStatusService, SystemStatusSnapshot
 from app.ui.components.glass import (
     GlassButton,
@@ -27,9 +28,15 @@ from app.ui.pages.base_page import BasePage
 class SystemLogsPage(BasePage):
     """Displays real structured entries from AEGIS's local rotating log file."""
 
-    def __init__(self, status_service: SystemStatusService, parent=None) -> None:
+    def __init__(
+        self,
+        status_service: SystemStatusService,
+        live_monitor_service: LiveMonitorService | None = None,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
         self._status_service = status_service
+        self._live_monitor = live_monitor_service
         self._raw_lines: list[str] = []
         self._display_cleared = False
 
@@ -100,6 +107,24 @@ class SystemLogsPage(BasePage):
 
         panel.body_layout.addLayout(filter_controls)
 
+        diag_row = QHBoxLayout()
+        diag_row.setSpacing(8)
+        self._capture_diag_label = QLabel(
+            "Capture Diagnostics: click Probe Npcap to inspect driver."
+        )
+        self._capture_diag_label.setObjectName("MonoText")
+        self._capture_diag_label.setWordWrap(True)
+        diag_row.addWidget(self._capture_diag_label, 1)
+
+        probe_btn = GlassButton("Probe Capture Driver", variant="secondary", icon_name="network")
+        probe_btn.clicked.connect(self._run_capture_diagnostics)
+        diag_row.addWidget(probe_btn)
+
+        mon_flt_btn = GlassButton("Filter Capture Logs", variant="secondary")
+        mon_flt_btn.clicked.connect(lambda: self.set_search_text("live_monitor"))
+        diag_row.addWidget(mon_flt_btn)
+        panel.body_layout.addLayout(diag_row)
+
         self._viewer = QPlainTextEdit()
         self._viewer.setObjectName("LogViewer")
         self._viewer.setReadOnly(True)
@@ -107,6 +132,19 @@ class SystemLogsPage(BasePage):
         panel.body_layout.addWidget(self._viewer, 1)
 
         layout.addWidget(panel, 1)
+
+    def _run_capture_diagnostics(self) -> None:
+        if self._live_monitor is None:
+            self._capture_diag_label.setText("Capture Diagnostics: LiveMonitorService unavailable.")
+            return
+        diag = self._live_monitor.get_diagnostics_summary()
+        active = diag.get("active_session") or {}
+        err = diag.get("last_error") or "None"
+        self._capture_diag_label.setText(
+            f"Npcap Ready={diag['npcap_available']} · Service={diag['npcap_service_state']} · "
+            f"Scapy pcap={diag['scapy_use_pcap']} · Adapters={diag['adapters_count']} · "
+            f"Active={active.get('status', 'idle')} · Last Error={err}"
+        )
 
     def _toggle_auto_refresh(self, enabled: bool) -> None:
         if enabled:
@@ -148,20 +186,14 @@ class SystemLogsPage(BasePage):
             filtered = [line for line in filtered if token in line]
         if ts_prefix:
             filtered = [
-                line
-                for line in filtered
-                if line.startswith(ts_prefix) or ts_prefix in line[:22]
+                line for line in filtered if line.startswith(ts_prefix) or ts_prefix in line[:22]
             ]
         if query:
             filtered = [line for line in filtered if query in line.lower()]
 
-        self._viewer.setPlainText(
-            "\n".join(filtered) if filtered else "No matching log entries."
-        )
+        self._viewer.setPlainText("\n".join(filtered) if filtered else "No matching log entries.")
 
     def refresh(self, snapshot: SystemStatusSnapshot) -> None:
         """Update log metadata header and reload visible lines."""
-        self._file_label.setText(
-            f"{snapshot.log_file_path}  ({snapshot.log_size_kb:.2f} KB)"
-        )
+        self._file_label.setText(f"{snapshot.log_file_path}  ({snapshot.log_size_kb:.2f} KB)")
         self.reload_from_disk()

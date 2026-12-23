@@ -77,6 +77,8 @@ def bootstrap_application(
             app_version=settings.app_version,
             active_phase=settings.phase_label,
         )
+        if not database.is_initialized:
+            raise InitializationError("Database reported uninitialized state after initialize().")
         recovered = database.recover_interrupted_runs()
         if any(recovered.values()):
             logger.warning("Recovered interrupted background runs: %s", recovered)

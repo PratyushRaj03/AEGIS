@@ -136,9 +136,7 @@ class ModelLaboratoryPage(BasePage):
         row2.setSpacing(10)
         self._status_lbl = QLabel("Ready. Train Scikit-learn classifiers or Isolation Forest.")
         self._status_lbl.setObjectName("MutedText")
-        self._status_lbl.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-        )
+        self._status_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row2.addWidget(self._status_lbl, 1)
 
         self._progress_bar = QProgressBar()
@@ -1001,6 +999,20 @@ class ModelLaboratoryPage(BasePage):
         self._run_gen_btn.setEnabled(True)
         self._cancel_btn.setEnabled(False)
         self._show_error(error_msg)
+        if "only 1 class" in error_msg.lower() or "at least 2 distinct label classes" in error_msg:
+            self._train_output_viewer.setPlainText(
+                "SUPERVISED TRAINING BLOCKED — SINGLE-CLASS DATASET\n"
+                "----------------------------------------------------\n"
+                f"Reason: {error_msg}\n\n"
+                "Next Steps:\n"
+                "  1. For benign-only baseline datasets "
+                "(e.g., Monday-WorkingHours.pcap_ISCX.csv),\n"
+                "     set Algorithm to Isolation Forest (unsupervised anomaly detection), OR\n"
+                "  2. Select a mixed benign + attack dataset capture (e.g., Friday Morning/DDoS)\n"
+                "     for supervised binary/multiclass classification."
+            )
+        else:
+            self._train_output_viewer.setPlainText(f"Training Failed:\n{error_msg}")
         self.reload_all_views()
         self.models_updated.emit()
 
@@ -1374,9 +1386,7 @@ class ModelLaboratoryPage(BasePage):
         self._cross_eval_combo.blockSignals(True)
         self._cross_eval_combo.clear()
         for ev in cross_evals:
-            self._cross_eval_combo.addItem(
-                f"#{ev.id} {ev.experiment_name} — {ev.status.upper()}"
-            )
+            self._cross_eval_combo.addItem(f"#{ev.id} {ev.experiment_name} — {ev.status.upper()}")
         self._cross_eval_combo.blockSignals(False)
         if cross_evals:
             self._on_cross_eval_selected()
@@ -1414,9 +1424,7 @@ class ModelLaboratoryPage(BasePage):
             self._gen_candidates_table.setItem(
                 r_i, 3, QTableWidgetItem(str(c.get("in_domain_f1_macro")))
             )
-            self._gen_candidates_table.setItem(
-                r_i, 4, QTableWidgetItem(str(c.get("ext_accuracy")))
-            )
+            self._gen_candidates_table.setItem(r_i, 4, QTableWidgetItem(str(c.get("ext_accuracy"))))
             self._gen_candidates_table.setItem(
                 r_i, 5, QTableWidgetItem(str(c.get("ext_attack_recall")))
             )
@@ -1426,15 +1434,9 @@ class ModelLaboratoryPage(BasePage):
             self._gen_candidates_table.setItem(
                 r_i, 7, QTableWidgetItem(str(c.get("ext_benign_fpr")))
             )
-            self._gen_candidates_table.setItem(
-                r_i, 8, QTableWidgetItem(str(c.get("ext_f1_macro")))
-            )
-            self._gen_candidates_table.setItem(
-                r_i, 9, QTableWidgetItem(str(c.get("ext_pr_auc")))
-            )
-            self._gen_candidates_table.setItem(
-                r_i, 10, QTableWidgetItem(str(c.get("ext_roc_auc")))
-            )
+            self._gen_candidates_table.setItem(r_i, 8, QTableWidgetItem(str(c.get("ext_f1_macro"))))
+            self._gen_candidates_table.setItem(r_i, 9, QTableWidgetItem(str(c.get("ext_pr_auc"))))
+            self._gen_candidates_table.setItem(r_i, 10, QTableWidgetItem(str(c.get("ext_roc_auc"))))
 
         splits = report.get("split_strategy_audits", [])
         self._gen_splits_table.setRowCount(len(splits))
@@ -1453,9 +1455,7 @@ class ModelLaboratoryPage(BasePage):
                 r_i, 4, QTableWidgetItem(str(sp.get("test_attack_count")))
             )
             self._gen_splits_table.setItem(r_i, 5, QTableWidgetItem(str(sp.get("f1_macro"))))
-            self._gen_splits_table.setItem(
-                r_i, 6, QTableWidgetItem(str(sp.get("attack_recall")))
-            )
+            self._gen_splits_table.setItem(r_i, 6, QTableWidgetItem(str(sp.get("attack_recall"))))
 
         shift_rows: list[tuple[str, dict]] = []
         for c in candidates:
@@ -1641,11 +1641,7 @@ class ModelLaboratoryPage(BasePage):
             ("anomaly_rate", "Anomaly Rate"),
             ("score_mean", "Anomaly Score Mean"),
         )
-        visible_keys = [
-            (k, lbl)
-            for k, lbl in metric_keys
-            if k in tr or k in va or k in te
-        ]
+        visible_keys = [(k, lbl) for k, lbl in metric_keys if k in tr or k in va or k in te]
         self._split_metrics_table.setRowCount(len(visible_keys))
         for r, (k, lbl) in enumerate(visible_keys):
             self._split_metrics_table.setItem(r, 0, QTableWidgetItem(lbl))
@@ -1798,9 +1794,7 @@ class ModelLaboratoryPage(BasePage):
         model_id = self._model_ids[rows[0].row()]
         try:
             info = self._ml.set_active_model(model_id)
-            self._status_lbl.setText(
-                f"Activated {info['model_name']} {info['model_version']}."
-            )
+            self._status_lbl.setText(f"Activated {info['model_name']} {info['model_version']}.")
             self._error_banner.setVisible(False)
             self.models_updated.emit()
         except Exception as exc:
@@ -1903,17 +1897,13 @@ class ModelLaboratoryPage(BasePage):
             fp_fn = json.loads(r.fp_fn_analysis_json or "{}")
             cal_txt = r.calibration_method if r.calibrated_used else f"no ({r.calibration_method})"
             brier_ece = (
-                f"{r.brier_score} / {r.ece_score}"
-                if r.brier_score is not None
-                else "uncalibrated"
+                f"{r.brier_score} / {r.ece_score}" if r.brier_score is not None else "uncalibrated"
             )
             fp_cnt = fp_fn.get("false_positives", 0)
             fn_cnt = fp_fn.get("false_negatives", 0)
             fp_fn_txt = f"FP={fp_cnt} · FN={fn_cnt}"
             psi_txt = (
-                f"{r.drift_status} ({r.drift_psi})"
-                if r.drift_psi is not None
-                else r.drift_status
+                f"{r.drift_status} ({r.drift_psi})" if r.drift_psi is not None else r.drift_status
             )
             vals = [
                 f"{r.model_name} {r.model_version}",
