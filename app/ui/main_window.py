@@ -247,6 +247,7 @@ class MainWindow(QMainWindow):
                 self.worker_coordinator,
                 ml_service=self._context.ml_service,
                 incident_service=self._context.incident_service,
+                correlation_service=self._context.correlation_service,
             )
             page.investigation_updated.connect(self.refresh_status)
             page.incident_created.connect(self.refresh_status)

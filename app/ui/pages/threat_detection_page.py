@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDateEdit,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -565,6 +566,59 @@ class ThreatDetectionPage(BasePage):
         self._links_view.setPlainText("No detection selected.")
         self._detail_tabs.addTab(self._links_view, "Evidence · Cases")
 
+        # Phase 9.5 Analyst Feedback & Threshold Preview Tab
+        fb_tab = QWidget()
+        fb_lay = QVBoxLayout(fb_tab)
+        fb_lay.setContentsMargins(6, 8, 6, 6)
+        fb_lay.setSpacing(8)
+
+        th_row = QHBoxLayout()
+        th_row.addWidget(QLabel("Preview Threshold:"))
+        self._thresh_spin = QDoubleSpinBox()
+        self._thresh_spin.setRange(0.05, 0.95)
+        self._thresh_spin.setSingleStep(0.05)
+        self._thresh_spin.setValue(0.50)
+        self._thresh_spin.valueChanged.connect(self._update_threshold_preview)
+        th_row.addWidget(self._thresh_spin)
+        self._thresh_preview_lbl = QLabel("Select a detection to preview threshold decision.")
+        self._thresh_preview_lbl.setObjectName("MutedText")
+        self._thresh_preview_lbl.setWordWrap(True)
+        th_row.addWidget(self._thresh_preview_lbl, 1)
+        fb_lay.addLayout(th_row)
+
+        verdict_row = QHBoxLayout()
+        verdict_row.addWidget(QLabel("Analyst Verdict:"))
+        self._feedback_verdict = QComboBox()
+        for label, val in (
+            ("True Positive (Confirmed Threat)", "true_positive"),
+            ("False Positive (Benign Activity)", "false_positive"),
+            ("False Negative (Missed Threat)", "false_negative"),
+            ("Verified Benign", "benign_verified"),
+            ("Needs Further Review", "needs_review"),
+        ):
+            self._feedback_verdict.addItem(label, val)
+        verdict_row.addWidget(self._feedback_verdict, 1)
+        self._submit_feedback_btn = GlassButton(
+            "Save Feedback", variant="primary", icon_name="check"
+        )
+        self._submit_feedback_btn.setEnabled(False)
+        self._submit_feedback_btn.clicked.connect(self._submit_feedback)
+        verdict_row.addWidget(self._submit_feedback_btn)
+        fb_lay.addLayout(verdict_row)
+
+        self._feedback_notes = GlassInput("Optional analyst feedback notes (stored in SQLite)...")
+        fb_lay.addWidget(self._feedback_notes)
+
+        self._feedback_summary_lbl = QLabel("Feedback Summary: loading...")
+        self._feedback_summary_lbl.setObjectName("MonoText")
+        fb_lay.addWidget(self._feedback_summary_lbl)
+
+        self._feedback_history_view = QPlainTextEdit()
+        self._feedback_history_view.setReadOnly(True)
+        self._feedback_history_view.setPlaceholderText("Recorded analyst verdicts appear here...")
+        fb_lay.addWidget(self._feedback_history_view, 1)
+        self._detail_tabs.addTab(fb_tab, "Feedback · Threshold")
+
         self._detail_tabs.setMinimumHeight(310)
         right_panel.add_widget(self._detail_tabs)
 
@@ -851,9 +905,12 @@ class ThreatDetectionPage(BasePage):
         self._flow_btn.setEnabled(False)
         self._investigate_btn.setEnabled(False)
         self._incident_btn.setEnabled(False)
+        self._submit_feedback_btn.setEnabled(False)
         self._overview_view.setPlainText("No detection selected.")
         self._features_table.setRowCount(0)
         self._links_view.setPlainText("No detection selected.")
+        self._thresh_preview_lbl.setText("Select a detection to preview threshold decision.")
+        self._feedback_history_view.setPlainText("")
 
     def _on_row_selected(self) -> None:
         selected = self._table.selectedItems()
@@ -879,7 +936,10 @@ class ThreatDetectionPage(BasePage):
         self._flow_btn.setEnabled(bundle.get("flow") is not None)
         self._investigate_btn.setEnabled(self._selected_row is not None)
         self._incident_btn.setEnabled(self._selected_row is not None)
+        self._submit_feedback_btn.setEnabled(True)
         self._render_detail_panel(bundle)
+        self._update_threshold_preview()
+        self._refresh_feedback_panel(int(pred_id))
 
     def _render_detail_panel(self, bundle: dict[str, Any]) -> None:
         pred = bundle["prediction"]
@@ -1188,3 +1248,62 @@ class ThreatDetectionPage(BasePage):
             )
         except Exception as exc:
             QMessageBox.warning(self, "Export Error", str(exc))
+
+    def _update_threshold_preview(self) -> None:
+        if not self._selected_bundle:
+            self._thresh_preview_lbl.setText("Select a detection to preview threshold decision.")
+            return
+        pred = self._selected_bundle["prediction"]
+        is_anomaly = pred.model_type in ("anomaly", "anomaly_detection")
+        raw_val = pred.anomaly_score if is_anomaly else pred.confidence_or_probability
+        if raw_val is None:
+            self._thresh_preview_lbl.setText("Numeric raw score unavailable for preview.")
+            return
+        preview_t = float(self._thresh_spin.value())
+        margin = float(raw_val) - preview_t
+        verdict = "ALERT TRIGGERED" if margin >= 0.0 else "BELOW THRESHOLD"
+        kind = "Uncalibrated Anomaly Score" if is_anomaly else "Model Probability"
+        self._thresh_preview_lbl.setText(
+            f"{verdict}: {kind} {raw_val:.4f} vs {preview_t:.2f} (margin {margin:+.4f})"
+        )
+
+    def _refresh_feedback_panel(self, prediction_id: int) -> None:
+        summary = self._ml.get_detection_feedback_summary()
+        self._feedback_summary_lbl.setText(
+            f"Feedback Totals — TP: {summary.get('true_positive', 0)} · "
+            f"FP: {summary.get('false_positive', 0)} · "
+            f"FN: {summary.get('false_negative', 0)} · "
+            f"Benign: {summary.get('benign_verified', 0)}"
+        )
+        items = self._ml.list_detection_feedback(prediction_id=prediction_id, limit=10)
+        if not items:
+            self._feedback_history_view.setPlainText(
+                "No analyst feedback recorded for this prediction yet."
+            )
+            return
+        lines = [
+            f"[{it.created_at.isoformat(timespec='seconds') if it.created_at else ''}] "
+            f"{it.verdict.upper()} by {it.analyst_name}: {it.notes or '(no notes)'}"
+            for it in items
+        ]
+        self._feedback_history_view.setPlainText("\n".join(lines))
+
+    def _submit_feedback(self) -> None:
+        if not self._selected_bundle:
+            return
+        pred = self._selected_bundle["prediction"]
+        verdict = str(self._feedback_verdict.currentData() or "needs_review")
+        notes = self._feedback_notes.text().strip()
+        try:
+            self._ml.record_detection_feedback(
+                prediction_id=pred.id,
+                verdict=verdict,
+                notes=notes,
+            )
+            self._feedback_notes.clear()
+            self._refresh_feedback_panel(pred.id)
+            self._status_label.setText(
+                f"Saved analyst feedback '{verdict}' for prediction #{pred.id}."
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Feedback Error", str(exc))
