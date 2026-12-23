@@ -5,19 +5,27 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from typing import Any
 from uuid import uuid4
 
 import pandas as pd
+from sqlalchemy import select
 
 from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.core.exceptions import MLError, ModelCompatibilityError, WorkerCancelledError
 from app.core.paths import AppPaths, ensure_within_directory
 from app.core.security import run_best_effort
 from app.database.database import DatabaseManager
+from app.database.models.phase9 import ThreatIntelIOCRecord
+from app.database.models.phase10 import (
+    CuratedTrainingSampleRecord,
+    IncidentRiskAssessmentRecord,
+    RuleMatchRecord,
+)
+from app.database.models.telemetry import FlowFeature, NetworkFlow
 from app.datasets.inspector import load_csv_dataframe
 from app.datasets.normalizer import DatasetNormalizer
 from app.ml.advanced_evaluation import evaluate_model_comprehensive
@@ -83,9 +91,7 @@ class MLService:
         """Return latest FlowPrediction mapped by flow_id."""
         return self._database.get_latest_predictions_by_flow(flow_ids=flow_ids)
 
-    def get_latest_predictions_for_model(
-        self, model_id: int, flow_ids: list[int] | None = None
-    ):
+    def get_latest_predictions_for_model(self, model_id: int, flow_ids: list[int] | None = None):
         """Return latest FlowPrediction per flow_id scoped strictly to one model_id."""
         return self._database.get_predictions_for_model(model_id, flow_ids=flow_ids)
 
@@ -383,7 +389,8 @@ class MLService:
             )
 
             existing_same_name = [
-                m for m in self._database.list_trained_models(limit=200)
+                m
+                for m in self._database.list_trained_models(limit=200)
                 if m.model_name == config.model_name
             ]
             next_version = f"v{len(existing_same_name) + 1}"
@@ -580,9 +587,7 @@ class MLService:
             raise ModelCompatibilityError(f"Model #{model_id} does not exist.")
         try:
             bundle = self._load_validated_bundle_for_record(model)
-            self._database.update_model_validation_status(
-                model.id, validation_status="validated"
-            )
+            self._database.update_model_validation_status(model.id, validation_status="validated")
             return {
                 "model_id": model.id,
                 "model_name": bundle.model_name,
@@ -722,8 +727,7 @@ class MLService:
             level="INFO",
             source="services.ml",
             title=(
-                f"Evaluated {len(existing_preds)} Flows "
-                f"({model.model_name} {model.model_version})"
+                f"Evaluated {len(existing_preds)} Flows ({model.model_name} {model.model_version})"
             ),
             detail=(
                 f"new={saved} | reused={reused_count} | suspicious={suspicious_count} | "
@@ -821,9 +825,7 @@ class MLService:
             bundle = self._load_validated_bundle_for_record(model)
 
             try:
-                in_domain_metrics = (
-                    json.loads(src_exp.test_metrics_json or "{}") if src_exp else {}
-                )
+                in_domain_metrics = json.loads(src_exp.test_metrics_json or "{}") if src_exp else {}
             except json.JSONDecodeError:
                 in_domain_metrics = {}
             train_dur = src_exp.train_duration_sec if src_exp else None
@@ -1140,9 +1142,7 @@ class MLService:
                     "predicted_at",
                 ]
             )
-        numeric_cols = {
-            col for col in df.columns if pd.api.types.is_numeric_dtype(df[col].dtype)
-        }
+        numeric_cols = {col for col in df.columns if pd.api.types.is_numeric_dtype(df[col].dtype)}
         safe_df = DatasetNormalizer._neutralize_csv_formulas(df, numeric_cols=numeric_cols)
         safe_df.to_csv(dest, index=False, encoding="utf-8")
         return dest
@@ -1407,6 +1407,8 @@ class MLService:
             "false_negative",
             "benign_verified",
             "needs_review",
+            "needs_investigation",
+            "insufficient_evidence",
         }
         clean_verdict = verdict.strip().lower()
         if clean_verdict not in allowed:
@@ -1433,3 +1435,299 @@ class MLService:
 
     def get_detection_feedback_summary(self, *, model_id: int | None = None) -> dict[str, int]:
         return self._database.get_detection_feedback_summary(model_id=model_id)
+
+    # ------------------------------------------------------------------
+    # Phase 10.6 — Complete Explainability & Controlled Curation Loop
+    # ------------------------------------------------------------------
+
+    def get_full_detection_explainability(self, prediction_id: int) -> dict[str, Any]:
+        """Assemble complete end-to-end explainability bundle for one flow prediction."""
+        bundle = self._database.get_detection_detail_bundle(prediction_id)
+        if bundle is None:
+            raise MLError(f"Detection prediction #{prediction_id} not found.")
+        pred = bundle["prediction"]
+        flow = bundle["flow"]
+        feat = bundle["flow_feature"]
+        model = bundle["model"]
+        exp = bundle["experiment"]
+
+        try:
+            probs = json.loads(pred.probabilities_json or "{}")
+        except json.JSONDecodeError:
+            probs = {}
+        top_feats: list[dict[str, Any]] = []
+        if model and getattr(model, "feature_importances_json", None):
+            try:
+                imp_map = json.loads(model.feature_importances_json or "{}")
+                if isinstance(imp_map, dict):
+                    top_feats = [
+                        {"feature": k, "importance": v}
+                        for k, v in list(imp_map.items())[:8]
+                    ]
+            except json.JSONDecodeError:
+                top_feats = []
+
+        feature_snapshot: dict[str, float] = {}
+        if feat is not None and feat.normalized_features_json:
+            try:
+                norm_map = json.loads(feat.normalized_features_json)
+            except json.JSONDecodeError:
+                norm_map = {}
+            for col in (
+                "duration_sec",
+                "total_packets",
+                "total_bytes",
+                "packets_per_sec",
+                "bytes_per_sec",
+                "pkt_size_mean",
+                "syn_flag_count",
+                "ack_flag_count",
+                "rst_flag_count",
+            ):
+                val = norm_map.get(col)
+                if isinstance(val, (int, float)):
+                    feature_snapshot[col] = round(float(val), 4)
+
+        with self._database.session_scope() as session:
+            rule_matches = list(
+                session.scalars(
+                    select(RuleMatchRecord)
+                    .where(
+                        (RuleMatchRecord.flow_id == flow.id)
+                        | (RuleMatchRecord.src_ip == flow.src_ip)
+                    )
+                    .order_by(RuleMatchRecord.id.desc())
+                    .limit(10)
+                ).all()
+            )
+            matched_iocs = list(
+                session.scalars(
+                    select(ThreatIntelIOCRecord).where(
+                        ThreatIntelIOCRecord.canonical_value.in_(
+                            [flow.src_ip.strip().lower(), flow.dst_ip.strip().lower()]
+                        ),
+                        ThreatIntelIOCRecord.is_active.is_(True),
+                    )
+                ).all()
+            )
+            latest_risk = session.scalar(
+                select(IncidentRiskAssessmentRecord)
+                .order_by(IncidentRiskAssessmentRecord.id.desc())
+                .limit(1)
+            )
+        feedback_rows = self._database.list_detection_feedback(
+            prediction_id=prediction_id, limit=10
+        )
+
+        is_cal = bool(getattr(model, "is_calibrated", False)) if model else False
+        cal_method = getattr(model, "calibration_method", None) if model else None
+        threshold_val = (
+            getattr(model, "custom_threshold", None)
+            or getattr(pred, "decision_threshold", None)
+            or 0.5
+        )
+        uncertainties: list[str] = []
+        if not is_cal:
+            uncertainties.append(
+                "Model probabilities are uncalibrated raw classifier scores "
+                "(Platt calibration not yet applied)."
+            )
+        if not matched_iocs:
+            uncertainties.append("No matching Threat Intelligence IOC cached for these endpoints.")
+        if not rule_matches:
+            uncertainties.append(
+                "No deterministic behavioral rule hit linked directly to this flow."
+            )
+
+        return {
+            "prediction_id": pred.id,
+            "flow_id": flow.id,
+            "endpoint": (
+                f"{flow.src_ip}:{flow.src_port} -> {flow.dst_ip}:{flow.dst_port} ({flow.protocol})"
+            ),
+            "predicted_class": pred.predicted_class,
+            "malicious_probability": pred.confidence_or_probability,
+            "anomaly_score": pred.anomaly_score,
+            "probabilities": probs,
+            "model_attribution": {
+                "model_id": model.id if model else pred.model_id,
+                "model_name": pred.model_name,
+                "model_version": pred.model_version,
+                "model_type": model.model_type if model else "unknown",
+                "promotion_stage": getattr(model, "promotion_stage", "candidate")
+                if model
+                else "unknown",
+                "experiment_uid": exp.experiment_uid if exp else None,
+            },
+            "calibration_and_threshold": {
+                "is_calibrated": is_cal,
+                "calibration_method": cal_method or "uncalibrated",
+                "decision_threshold": float(threshold_val),
+                "threshold_decision": (
+                    "ABOVE_THRESHOLD"
+                    if pred.confidence_or_probability is not None
+                    and float(pred.confidence_or_probability) >= float(threshold_val)
+                    else ("ANOMALY_SCORE" if pred.anomaly_score is not None else "BELOW_THRESHOLD")
+                ),
+            },
+            "top_features": top_feats,
+            "canonical_feature_values": feature_snapshot,
+            "matched_rules": [
+                {
+                    "rule_uid": rm.rule_uid,
+                    "severity": rm.severity,
+                    "explanation": rm.explanation,
+                }
+                for rm in rule_matches
+            ],
+            "matched_iocs": [
+                {
+                    "indicator": ioc.canonical_value,
+                    "source": ioc.source_feed,
+                    "threat_type": f"{ioc.ioc_type} ({ioc.severity})",
+                }
+                for ioc in matched_iocs
+            ],
+            "related_incidents_count": len(bundle["related_incidents"]),
+            "related_investigations_count": len(bundle["related_investigations"]),
+            "latest_risk_score": float(latest_risk.risk_score) if latest_risk else None,
+            "feedback_count": len(feedback_rows),
+            "uncertainty_notes": uncertainties,
+            "non_causal_warning": (
+                "Explanation attributes features used by the classifier/rules; "
+                "it does not establish root causality without human investigation."
+            ),
+        }
+
+    def queue_curation_sample(
+        self,
+        *,
+        prediction_id: int,
+        proposed_label: str,
+        analyst_verdict: str,
+        reviewer: str = "Local Analyst",
+        notes: str = "",
+    ) -> CuratedTrainingSampleRecord:
+        """Queue feedback into controlled curation; NEVER alters models automatically."""
+        bundle = self._database.get_detection_detail_bundle(prediction_id)
+        if bundle is None:
+            raise MLError(f"Detection prediction #{prediction_id} not found.")
+        pred = bundle["prediction"]
+        clean_label = str(proposed_label or "").strip()
+        if not clean_label:
+            raise MLError("proposed_label is required for curation sample.")
+
+        sample_uid = str(uuid4())
+        with self._database.session_scope() as session:
+            rec = CuratedTrainingSampleRecord(
+                sample_uid=sample_uid,
+                prediction_id=pred.id,
+                flow_id=pred.flow_id,
+                proposed_label=clean_label[:64],
+                analyst_verdict=analyst_verdict.strip().lower()[:32],
+                review_status="pending_review",
+                reviewer=reviewer.strip()[:64] or "Local Analyst",
+                notes=notes.strip(),
+            )
+            session.add(rec)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def review_curation_sample(
+        self,
+        sample_id: int,
+        *,
+        review_status: str,
+        reviewer: str = "Local Analyst",
+        notes: str | None = None,
+    ) -> CuratedTrainingSampleRecord | None:
+        """Approve or reject a queued curation sample without touching production models."""
+        if review_status not in {"pending_review", "approved_for_training", "rejected"}:
+            raise MLError(f"Unsupported curation review_status '{review_status}'.")
+        with self._database.session_scope() as session:
+            rec = session.get(CuratedTrainingSampleRecord, sample_id)
+            if rec is None:
+                return None
+            rec.review_status = review_status
+            rec.reviewer = reviewer.strip()[:64] or "Local Analyst"
+            if notes is not None:
+                rec.notes = notes.strip()
+            rec.reviewed_at = datetime.now(UTC)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def list_curation_samples(
+        self, *, review_status: str | None = None, limit: int = 100
+    ) -> list[CuratedTrainingSampleRecord]:
+        with self._database.session_scope() as session:
+            stmt = (
+                select(CuratedTrainingSampleRecord)
+                .order_by(CuratedTrainingSampleRecord.id.desc())
+                .limit(limit)
+            )
+            if review_status and review_status != "all":
+                stmt = stmt.where(CuratedTrainingSampleRecord.review_status == review_status)
+            return list(session.scalars(stmt).all())
+
+    def export_approved_curation_dataset(self, *, export_dir: Path | None = None) -> dict[str, Any]:
+        """Export explicitly analyst-approved curation samples as CSV inside datasets dir."""
+        target_dir = (export_dir or self._paths.processed_datasets_dir).resolve()
+        target_dir.mkdir(parents=True, exist_ok=True)
+        with self._database.session_scope() as session:
+            approved = list(
+                session.scalars(
+                    select(CuratedTrainingSampleRecord).where(
+                        CuratedTrainingSampleRecord.review_status == "approved_for_training"
+                    )
+                ).all()
+            )
+            if not approved:
+                raise MLError(
+                    "No analyst-approved curation samples are available for export."
+                )
+            batch_uid = str(uuid4())
+            rows: list[dict[str, Any]] = []
+            for item in approved:
+                flow = session.get(NetworkFlow, item.flow_id)
+                feat = session.scalar(
+                    select(FlowFeature).where(FlowFeature.flow_id == item.flow_id)
+                )
+                try:
+                    norm_map = json.loads(feat.normalized_features_json) if feat else {}
+                except json.JSONDecodeError:
+                    norm_map = {}
+                row = {
+                    "sample_uid": item.sample_uid,
+                    "flow_id": item.flow_id,
+                    "prediction_id": item.prediction_id,
+                    "protocol": flow.protocol if flow else "UNKNOWN",
+                    "dst_port": flow.dst_port if flow else 0,
+                    "packet_count": flow.total_packets if flow else 0,
+                    "total_bytes": flow.total_bytes if flow else 0,
+                    "duration_sec": flow.duration_sec if flow else 0.0,
+                    "packets_per_sec": norm_map.get("packets_per_sec", 0.0),
+                    "bytes_per_sec": norm_map.get("bytes_per_sec", 0.0),
+                    "proposed_label": item.proposed_label,
+                    "analyst_verdict": item.analyst_verdict,
+                    "reviewer": item.reviewer,
+                }
+                rows.append(row)
+                item.export_batch_uid = batch_uid
+
+        out_path = ensure_within_directory(
+            target_dir / f"curated_training_{batch_uid[:8]}.csv",
+            self._paths.processed_datasets_dir,
+            label="curated training dataset export",
+        )
+        pd.DataFrame(rows).to_csv(out_path, index=False)
+        return {
+            "batch_uid": batch_uid,
+            "exported_count": len(rows),
+            "file_path": str(out_path),
+            "note": (
+                "Exported curated samples require manual training invocation; "
+                "models are never modified automatically."
+            ),
+        }

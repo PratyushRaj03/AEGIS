@@ -109,6 +109,7 @@ class SystemStatusSnapshot:
     recent_detections: tuple[dict[str, Any], ...] = ()
     recent_jobs: tuple[dict[str, Any], ...] = ()
     local_ioc_count: int = 0
+    soc_analytics: dict[str, Any] = field(default_factory=dict)
 
 
 MODULES: tuple[ModuleDescriptor, ...] = (
@@ -581,9 +582,11 @@ class SystemStatusService:
         network_summary["running_jobs"] = int(posture.get("running_jobs", 0))
         threat_summary["suspected_incidents"] = int(posture.get("suspected_incidents", 0))
 
+        soc_analytics = self._collect_soc_analytics() if db_ok else {}
+
         return SystemStatusSnapshot(
             generated_at_utc=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
-            app_state="ONLINE (MILESTONE 2)",
+            app_state="ONLINE (PHASE 10 SOC)",
             ai_engine_state="READY",
             database_connected=db_ok,
             database_path=str(self._paths.database_file),
@@ -606,7 +609,130 @@ class SystemStatusService:
             recent_detections=tuple(posture.get("recent_detections", ())),
             recent_jobs=recent_jobs_tuple,
             local_ioc_count=local_ioc_count,
+            soc_analytics=soc_analytics,
         )
+
+    def _collect_soc_analytics(self) -> dict[str, Any]:
+        """Collect real Phase 10 SOC operational telemetry, risk, asset, and backlog counts."""
+        from sqlalchemy import func, select
+
+        from app.database.models.incident import IncidentEvidenceRecord
+        from app.database.models.ml import FlowPrediction
+        from app.database.models.phase9 import ThreatIntelFeedRecord, ThreatIntelIOCRecord
+        from app.database.models.phase10 import (
+            AssetEntityRecord,
+            CuratedTrainingSampleRecord,
+            DetectionRuleRecord,
+            IncidentRiskAssessmentRecord,
+            LiveCaptureSessionRecord,
+            RuleMatchRecord,
+        )
+
+        with self._database.session_scope() as session:
+            active_mon = int(
+                session.scalar(
+                    select(func.count(LiveCaptureSessionRecord.id)).where(
+                        LiveCaptureSessionRecord.status.in_(["running", "paused"])
+                    )
+                )
+                or 0
+            )
+            total_mon = int(session.scalar(select(func.count(LiveCaptureSessionRecord.id))) or 0)
+            mon_drops = int(
+                session.scalar(select(func.sum(LiveCaptureSessionRecord.packets_dropped))) or 0
+            )
+            enabled_feeds = int(
+                session.scalar(
+                    select(func.count(ThreatIntelFeedRecord.id)).where(
+                        ThreatIntelFeedRecord.enabled.is_(True)
+                    )
+                )
+                or 0
+            )
+            total_iocs = int(session.scalar(select(func.count(ThreatIntelIOCRecord.id))) or 0)
+            unreviewed_ev = int(
+                session.scalar(
+                    select(func.count(IncidentEvidenceRecord.id)).where(
+                        IncidentEvidenceRecord.review_status == "unreviewed"
+                    )
+                )
+                or 0
+            )
+            pending_curation = int(
+                session.scalar(
+                    select(func.count(CuratedTrainingSampleRecord.id)).where(
+                        CuratedTrainingSampleRecord.review_status == "pending_review"
+                    )
+                )
+                or 0
+            )
+            total_rules = int(session.scalar(select(func.count(DetectionRuleRecord.id))) or 0)
+            enabled_rules = int(
+                session.scalar(
+                    select(func.count(DetectionRuleRecord.id)).where(
+                        DetectionRuleRecord.enabled.is_(True)
+                    )
+                )
+                or 0
+            )
+            rule_matches = int(session.scalar(select(func.count(RuleMatchRecord.id))) or 0)
+            total_assets = int(session.scalar(select(func.count(AssetEntityRecord.id))) or 0)
+            unknown_assets = int(
+                session.scalar(
+                    select(func.count(AssetEntityRecord.id)).where(
+                        AssetEntityRecord.is_unknown_asset.is_(True)
+                    )
+                )
+                or 0
+            )
+            risk_rows = list(
+                session.scalars(
+                    select(IncidentRiskAssessmentRecord)
+                    .order_by(IncidentRiskAssessmentRecord.id.desc())
+                    .limit(15)
+                ).all()
+            )
+            risk_rows.reverse()
+            pred_cats = session.execute(
+                select(FlowPrediction.predicted_class, func.count(FlowPrediction.id))
+                .group_by(FlowPrediction.predicted_class)
+                .order_by(func.count(FlowPrediction.id).desc())
+                .limit(6)
+            ).all()
+
+        return {
+            "monitoring": {
+                "active_sessions": active_mon,
+                "total_sessions": total_mon,
+                "packets_dropped": mon_drops,
+            },
+            "feed_health": {
+                "enabled_feeds": enabled_feeds,
+                "total_iocs": total_iocs,
+            },
+            "backlog": {
+                "unreviewed_evidence": unreviewed_ev,
+                "pending_curation": pending_curation,
+            },
+            "rules": {
+                "total_rules": total_rules,
+                "enabled_rules": enabled_rules,
+                "rule_matches": rule_matches,
+            },
+            "assets": {
+                "total_assets": total_assets,
+                "unknown_assets": unknown_assets,
+            },
+            "risk_trend": [
+                {
+                    "label": f"{r.target_type[:3]}#{r.target_id}",
+                    "score": float(r.risk_score),
+                    "severity": r.severity,
+                }
+                for r in risk_rows
+            ],
+            "detection_categories": {str(cls_name): int(cnt or 0) for cls_name, cnt in pred_cats},
+        }
 
     @staticmethod
     def _extract_best_f1(experiments: list[Any]) -> float | None:
