@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt
-from PySide6.QtGui import QCloseEvent, QColor, QPainter, QPaintEvent, QRadialGradient, QResizeEvent
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QIcon,
+    QPainter,
+    QPaintEvent,
+    QRadialGradient,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
     QHBoxLayout,
@@ -138,7 +146,11 @@ class MainWindow(QMainWindow):
     def _configure_window(self) -> None:
         settings = self._context.settings
         self.setWindowTitle(f"{settings.app_name} — {settings.app_subtitle}")
-        self.setWindowIcon(render_svg_icon("shield", COLORS["accent_cyan"], size=32))
+        ico_path = self._context.paths.assets_dir / "icons" / "aegis.ico"
+        if ico_path.exists():
+            self.setWindowIcon(QIcon(str(ico_path)))
+        else:
+            self.setWindowIcon(render_svg_icon("shield", COLORS["accent_cyan"], size=32))
         self.setMinimumSize(settings.min_window_width, settings.min_window_height)
         self.resize(settings.window_width, settings.window_height)
         apply_windows_dark_frame(self)

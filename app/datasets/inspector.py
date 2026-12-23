@@ -169,7 +169,7 @@ class DatasetInspector:
 
         original_columns = [str(c) for c in df.columns]
         cleaned_columns = [str(c).strip() for c in df.columns]
-        work = df.copy()
+        work = df.copy(deep=False)
         work.columns = cleaned_columns
 
         detected_key = dataset_key_hint if dataset_key_hint and dataset_key_hint != "auto" else (

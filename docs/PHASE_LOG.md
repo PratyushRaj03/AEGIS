@@ -4,9 +4,37 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 8.3 & 8.4: Standalone Windows Packaging & Final Release Validation
+
+- **Status:** **COMPLETE ON FEATURE BRANCHES (`feat/phase8-windows-packaging` `4743b5f` & `feat/phase8-release-validation`)**
+- **Completion Date:** 2026-12-23
+- **Baseline:** Stacked on Phase 8.2 (`918db80`) -> `main` (`b497f19` with Phase 8.1 merged)
+
+### Deliverables & Verification Summary
+- Separated read-only PyInstaller bundle resources (`assets/`, `defaults/models/`) from per-user writable data (`%LOCALAPPDATA%\AEGIS\`) via `app/core/paths.py` and `app/config/settings.py` (`app_version="0.8.3"`).
+- Added non-destructive first-launch seeding (`MLService.bootstrap_builtin_models()`) & startup integrity verification (`audit_persisted_models()`) for all 7 built-in validated models (`packaging/builtin_models_manifest.json`), plus `--diagnostic`, `--self-check`, `--version` CLI flags, `assets/icons/aegis.ico`, and crash-log error dialog (`app/main.py`).
+- Built standalone `dist/AEGIS/AEGIS.exe` (`37,830,262` B, `SHA-256: 53ea57251c52091d815b61af610af61f64a28fce9b8bdf86e235fad0ff06473c`) and Inno Setup 6 per-user installer `dist/installer/AEGIS_Setup_0.8.3.exe` (`111,364,886` B, `SHA-256: 72bec4059bddbb77bf4f46a59027fd1c050bd4933637ac4df5a358dc77069522`).
+- Verified clean-Windows installer lifecycle (`scripts/validate_installer_lifecycle.ps1` without `.venv`/repo on `PATH`: fresh install, `--self-check` `7/7` models/`6` agents/`10` pages, live GUI boot, upgrade preservation, uninstall user-data preservation, reinstall), real CICIDS2017/PCAP E2E orchestration + verified PDF/JSON export, `108` passing tests (`tests/test_phase8_packaging.py`), `ruff check .` clean, and published `WINDOWS_INSTALL_GUIDE.md`, `USER_GUIDE.md`, and `RELEASE_NOTES_v0.8.3.md`.
+
+---
+
+## Phase 8.2: Performance & Reliability Optimization
+
+- **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase8-performance-optimization`)**
+- **Completion Date:** 2026-12-23
+- **Baseline `main`:** `b497f193de4df6c2e9b3795763b7e5c8fceb6d8e` (Phase 8.1 merged cleanly via `--no-ff`)
+
+### Deliverables & Measured Improvements (`scripts/benchmark_phase8.py`)
+- Profiled CSV ingestion, feature mapping (`cProfile`: 84% of ML preparation time in per-row Pydantic instantiation & uncached regex label cleanup), PCAP extraction/persistence, and repeated model loading.
+- Vectorized `cicids2017`/`unsw_nb15` preprocessing (`prepare_dataset_frame`), memoized label taxonomy canonicalization, avoided per-flow Pydantic copies in `extract_features_from_network_flows()`, added SHA-256-verified LRU caching in `ModelRegistry`, added shallow column copies & NumPy outlier masks in `inspector.py`/`normalizer.py`, and created 6 SQLite query indexes without altering schema `7.0.0-phase7`.
+- Observed before -> after: `ml_train_12k_sec` (`2.0024s` -> `1.0311s`), `model_load_5x_mean_ms` (`7.57 ms` -> `2.25 ms`), `inference_flows_per_sec` (`5,893.2/s` -> `7,324.0/s`), `investigation_sec` (`1.3030s` -> `1.1255s`), `csv_12k_peak_mb` (`27.91 MB` -> `26.07 MB`), and real 25k `Friday-WorkingHours-Morning` `prepare_dataset_frame` at `2.0452s` (`15.13 MB` traced peak).
+- Added `tests/test_phase8_performance.py` (3 tests) bringing full suite to `105` tests passing cleanly.
+
+---
+
 ## Phase 8.1: Security Audit & Production Hardening
 
-- **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase8-security-hardening`) — PENDING MERGE REVIEW**
+- **Status:** **COMPLETE & MERGED TO `main`** (merge commit `b497f193de4df6c2e9b3795763b7e5c8fceb6d8e`; feature branch `feat/phase8-security-hardening` preserved at `3d3b4bac50b3a49c6f171dfcd3763a5260077dca`)
 - **Completion Date:** 2026-12-16
 - **Baseline `main`:** `3c3a7b788557b5baa6bae28bd6cfd3a1de694cc2` (`7.0.0-phase7`)
 

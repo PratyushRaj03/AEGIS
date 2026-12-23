@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -22,7 +23,7 @@ from app.datasets.normalizer import DatasetNormalizer
 from app.ml.cross_dataset import evaluate_model_cross_dataset
 from app.ml.feature_pipeline import extract_features_from_network_flows, prepare_dataset_frame
 from app.ml.generalization import run_generalization_benchmark_suite
-from app.ml.registry import ModelRegistry, predict_with_bundle
+from app.ml.registry import ModelRegistry, compute_artifact_sha256, predict_with_bundle
 from app.ml.trainer import TrainingConfig, train_ml_pipeline
 from app.schemas.flow_schema import FLOW_SCHEMA_VERSION
 
@@ -115,6 +116,198 @@ class MLService:
 
         validation = self.validate_registered_model(target.id)
         return target, validation
+
+    def bootstrap_builtin_models(self) -> dict[str, int]:
+        """Seed bundled trusted default models into user data storage when missing."""
+        builtin_dir = self._paths.builtin_models_dir
+        manifest_path = builtin_dir / "builtin_models_manifest.json"
+        if not builtin_dir.is_dir() or not manifest_path.is_file():
+            return {"seeded": 0, "skipped": 0, "errors": 0}
+
+        try:
+            payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("Unable to read built-in models manifest: %s", exc)
+            return {"seeded": 0, "skipped": 0, "errors": 1}
+
+        entries = payload.get("models") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            return {"seeded": 0, "skipped": 0, "errors": 1}
+
+        existing = self._database.list_trained_models(limit=500)
+        existing_keys = {(m.model_name, m.model_version) for m in existing}
+        active_types = {
+            m.model_type for m in existing if m.is_active and m.validation_status == "validated"
+        }
+
+        seeded = 0
+        skipped = 0
+        errors = 0
+
+        for entry in entries:
+            if not isinstance(entry, dict):
+                errors += 1
+                continue
+            model_name = str(entry.get("model_name", "")).strip()
+            model_version = str(entry.get("model_version", "")).strip()
+            artifact_name = str(entry.get("artifact_filename", "")).strip()
+            metadata_name = str(entry.get("metadata_filename", "")).strip()
+            expected_sha = str(entry.get("artifact_sha256", "")).strip()
+            if not model_name or not model_version or not artifact_name or not expected_sha:
+                errors += 1
+                continue
+
+            if (model_name, model_version) in existing_keys:
+                skipped += 1
+                continue
+
+            try:
+                src_artifact = ensure_within_directory(
+                    builtin_dir / artifact_name,
+                    builtin_dir,
+                    label="built-in model artifact",
+                )
+                if not src_artifact.is_file():
+                    raise ModelCompatibilityError(
+                        f"Missing bundled artifact '{artifact_name}' in defaults/models."
+                    )
+                actual_src_sha = compute_artifact_sha256(src_artifact)
+                if actual_src_sha != expected_sha:
+                    raise ModelCompatibilityError(
+                        f"Bundled model SHA-256 mismatch for '{artifact_name}'."
+                    )
+
+                dest_artifact = ensure_within_directory(
+                    self._paths.models_dir / artifact_name,
+                    self._paths.models_dir,
+                    label="user model artifact",
+                )
+                if not dest_artifact.exists():
+                    shutil.copy2(src_artifact, dest_artifact)
+
+                dest_meta_str = ""
+                if metadata_name:
+                    src_meta = ensure_within_directory(
+                        builtin_dir / metadata_name,
+                        builtin_dir,
+                        label="built-in model metadata",
+                    )
+                    dest_meta = ensure_within_directory(
+                        self._paths.models_dir / metadata_name,
+                        self._paths.models_dir,
+                        label="user model metadata",
+                    )
+                    if src_meta.is_file() and not dest_meta.exists():
+                        shutil.copy2(src_meta, dest_meta)
+                    dest_meta_str = str(dest_meta)
+
+                exp = self._database.create_ml_experiment(
+                    dataset_import_id=None,
+                    job_id=None,
+                    model_name=model_name,
+                    model_type=str(entry.get("model_type", "supervised")),
+                    algorithm=str(entry.get("algorithm", "random_forest")),
+                    dataset_name=str(entry.get("dataset_name", "built-in")),
+                    dataset_version=str(entry.get("dataset_version", "built-in")),
+                    schema_version=str(entry.get("schema_version", FLOW_SCHEMA_VERSION)),
+                    random_seed=int(entry.get("random_seed", 42)),
+                    split_strategy=str(entry.get("split_strategy", "auto")),
+                    preprocessing_config={
+                        "source": "bundled_builtin",
+                        "fit_scope": "train_split_only",
+                    },
+                    training_config={"source": "bundled_builtin", "model_name": model_name},
+                )
+                self._database.complete_ml_experiment(
+                    exp.id,
+                    status="completed",
+                    train_duration_sec=entry.get("train_duration_sec"),
+                    eval_duration_sec=entry.get("eval_duration_sec"),
+                    dataset_rows=entry.get("dataset_rows"),
+                    feature_count=entry.get("feature_count"),
+                    class_distribution=entry.get("class_distribution"),
+                    train_metrics=entry.get("train_metrics"),
+                    val_metrics=entry.get("val_metrics"),
+                    test_metrics=entry.get("test_metrics"),
+                    feature_importance=entry.get("feature_importance"),
+                    decision_threshold=entry.get("decision_threshold"),
+                    leakage_audit=entry.get("leakage_audit"),
+                )
+                model_type = str(entry.get("model_type", "supervised"))
+                want_active = bool(entry.get("is_active", False)) and (
+                    model_type not in active_types
+                )
+                registered = self._database.register_trained_model(
+                    experiment_id=exp.id,
+                    model_name=model_name,
+                    model_type=model_type,
+                    algorithm=str(entry.get("algorithm", "random_forest")),
+                    schema_version=str(entry.get("schema_version", FLOW_SCHEMA_VERSION)),
+                    artifact_path=str(dest_artifact),
+                    artifact_sha256=expected_sha,
+                    metadata_path=dest_meta_str,
+                    dataset_name=str(entry.get("dataset_name", "built-in")),
+                    target_classes=list(entry.get("target_classes", [])),
+                    feature_columns=list(entry.get("feature_columns", [])),
+                    validation_status="validated",
+                    summary_metrics=dict(entry.get("summary_metrics", {})),
+                    set_active=want_active,
+                )
+                if registered.is_active:
+                    active_types.add(model_type)
+                existing_keys.add((registered.model_name, registered.model_version))
+                seeded += 1
+            except Exception as exc:
+                errors += 1
+                logger.warning(
+                    "Failed to seed built-in model %s %s: %s",
+                    model_name,
+                    model_version,
+                    exc,
+                )
+
+        if seeded > 0:
+            self._database.record_system_event(
+                level="INFO",
+                source="services.ml",
+                title="Built-In Models Initialized",
+                detail=f"Seeded {seeded} bundled validated model(s) into user workspace.",
+                is_demo=False,
+            )
+        return {"seeded": seeded, "skipped": skipped, "errors": errors}
+
+    def audit_persisted_models(self) -> dict[str, Any]:
+        """Verify SHA-256 and schema integrity of all persisted models without crashing."""
+        models = self.list_models(limit=500)
+        validated = 0
+        incompatible = 0
+        issues: list[str] = []
+        for model in models:
+            try:
+                self.validate_registered_model(model.id)
+                validated += 1
+            except Exception as exc:
+                incompatible += 1
+                issues.append(f"{model.model_name} {model.model_version}: {exc}")
+        if incompatible > 0:
+            logger.warning(
+                "Detected %d incompatible or missing model artifact(s): %s",
+                incompatible,
+                "; ".join(issues[:3]),
+            )
+            self._database.record_system_event(
+                level="WARNING",
+                source="services.ml",
+                title="Model Integrity Check Flagged Missing or Invalid Artifacts",
+                detail="; ".join(issues[:4]),
+                is_demo=False,
+            )
+        return {
+            "total": len(models),
+            "validated": validated,
+            "incompatible": incompatible,
+            "issues": issues,
+        }
 
     def train_from_dataset_import(
         self,

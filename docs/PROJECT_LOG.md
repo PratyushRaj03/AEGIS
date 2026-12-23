@@ -4,6 +4,30 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-23 — Phase 8.3 & 8.4: Standalone Windows Packaging & Final Release Validation (`feat/phase8-windows-packaging` / `feat/phase8-release-validation`)
+
+### Packaging, Installer & Clean-Environment Validation Results
+1. **Runtime Separation & Built-In Model Seeding (`app/core/paths.py`, `settings.py`, `ml_service.py`, `application.py`):**
+   - Implemented `is_frozen_bundle()`, `resolve_bundle_root()`, `resolve_user_data_root()` (`%LOCALAPPDATA%\AEGIS`), and `AppPaths` separation of read-only bundle defaults from per-user data/logs/config.
+   - Implemented `MLService.bootstrap_builtin_models()` (seeding all 7 validated models via sanitized `packaging/builtin_models_manifest.json` without duplicating/overwriting existing user models or selections) and `audit_persisted_models()` (degrading cleanly on missing/tampered artifacts).
+2. **Executable, Installer & Diagnostics (`app/main.py`, `main_window.py`, `packaging/`):**
+   - Added `--diagnostic`, `--self-check` (`logs/self_check.json` + stdout JSON), `--version`, `assets/icons/aegis.ico`, `AppUserModelID`, and startup crash reporting (`startup_error.log` + `QMessageBox.critical`).
+   - Built standalone `dist/AEGIS/AEGIS.exe` (`37.8 MB`, PyInstaller `6.22.3`) and `dist/installer/AEGIS_Setup_0.8.3.exe` (`111.4 MB`, Inno Setup `6.7.3` `PrivilegesRequired=lowest`) via `packaging/AEGIS.spec`, `packaging/aegis_installer.iss`, and `packaging/build_release.ps1` with `SHA256SUMS.txt`.
+3. **Verification & Documentation (`tests/test_phase8_packaging.py`, `scripts/validate_installer_lifecycle.ps1`, `docs/`):**
+   - Executed clean-Windows installer lifecycle suite (silent fresh install -> isolated `--self-check` -> GUI `--diagnostic` boot -> upgrade preserving DB & custom reports -> silent uninstall preserving `%LOCALAPPDATA%\AEGIS` -> reinstall -> clean uninstall), real CICIDS2017/PCAP E2E orchestration + SHA-256 PDF/JSON export, and `108` passing pytest tests with clean `ruff` / `compileall` / `pip check`.
+   - Published `docs/WINDOWS_INSTALL_GUIDE.md`, `docs/USER_GUIDE.md`, and `docs/RELEASE_NOTES_v0.8.3.md`.
+
+---
+
+## 2026-12-23 — Phase 8.2: Performance & Reliability Optimization (`feat/phase8-performance-optimization`)
+
+### Optimization & Benchmarking Results
+- Profiled runtime hot paths using `cProfile`, `tracemalloc`, and reproducible harness `scripts/benchmark_phase8.py`.
+- Implemented vectorized `cicids2017`/`unsw_nb15` feature mapping + `@lru_cache` label canonicalization (`app/ml/feature_pipeline.py`), verified SHA-256 LRU bundle cache (`app/ml/registry.py`), shallow column inspection (`app/datasets/inspector.py`), NumPy finite outlier & unique-value lookup normalization (`app/datasets/normalizer.py`), and 6 non-destructive SQLite indexes + single-query network overview aggregation (`app/database/database.py`).
+- Measured speedups (before -> after on isolated 12k CSV / 3k PCAP workstation suite): ML 12k training (`2.0024s` -> `1.0311s`), 5x verified model loads (`7.57 ms` -> `2.25 ms`), flow inference throughput (`5,893.2` -> `7,324.0 flows/sec`), and investigation pipeline (`1.3030s` -> `1.1255s`), with `105` passing tests and zero data divergence verified by `tests/test_phase8_performance.py`.
+
+---
+
 ## 2026-12-16 — Phase 8.1: Security Audit & Production Hardening (`feat/phase8-security-hardening`)
 
 ### Audit & Hardening Implemented
