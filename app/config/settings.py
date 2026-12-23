@@ -31,7 +31,7 @@ class AppSettings(BaseSettings):
         min_length=1,
         max_length=128,
     )
-    app_version: str = Field(default="0.10.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.10.1", min_length=1, max_length=32)
     phase_label: str = Field(
         default="Phase 10 — Autonomous SOC Intelligence", min_length=1, max_length=64
     )

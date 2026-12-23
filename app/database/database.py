@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from sqlalchemy import Engine, case, create_engine, event, func, select, text
@@ -56,6 +59,18 @@ from app.database.models.telemetry import (
 from app.datasets.catalog import SUPPORTED_DATASETS
 
 logger = get_logger("database")
+_DB_INIT_LOCKS_GUARD = Lock()
+_DB_INIT_LOCKS: dict[Path, Lock] = {}
+
+
+def _get_process_db_lock(database_path: Path) -> Lock:
+    resolved = database_path.resolve()
+    with _DB_INIT_LOCKS_GUARD:
+        lock = _DB_INIT_LOCKS.get(resolved)
+        if lock is None:
+            lock = Lock()
+            _DB_INIT_LOCKS[resolved] = lock
+        return lock
 
 
 class DatabaseManager:
@@ -67,6 +82,8 @@ class DatabaseManager:
     def __init__(self, database_path: Path) -> None:
         self.database_path = database_path.resolve()
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_thread_lock = _get_process_db_lock(self.database_path)
+        self._initialized = False
         self._engine: Engine = create_engine(
             f"sqlite:///{self.database_path.as_posix()}",
             echo=False,
@@ -74,7 +91,8 @@ class DatabaseManager:
             connect_args={"check_same_thread": False, "timeout": 15.0},
         )
         self._configure_sqlite_pragmas()
-        self._enable_wal_mode()
+        with self._acquire_init_lock():
+            self._enable_wal_mode()
         self._session_factory = sessionmaker(
             bind=self._engine,
             autoflush=False,
@@ -98,6 +116,71 @@ class DatabaseManager:
     def engine(self) -> Engine:
         """Expose the underlying SQLAlchemy engine."""
         return self._engine
+
+    @property
+    def is_initialized(self) -> bool:
+        """Return True only when the last initialize() completed without error."""
+        return self._initialized
+
+    @contextmanager
+    def _acquire_init_lock(self, timeout_sec: float = 15.0) -> Iterator[None]:
+        """Serialize SQLite DDL initialization across threads and concurrent AEGIS processes."""
+        lock_path = self.database_path.with_name(f"{self.database_path.name}.init.lock")
+        with self._init_thread_lock:
+            lock_fh = lock_path.open("a+b")
+            locked = False
+            try:
+                lock_fh.seek(0, os.SEEK_END)
+                if lock_fh.tell() == 0:
+                    lock_fh.write(b"1")
+                    lock_fh.flush()
+                deadline = time.monotonic() + timeout_sec
+                if os.name == "nt":
+                    import msvcrt
+
+                    while True:
+                        try:
+                            lock_fh.seek(0)
+                            msvcrt.locking(lock_fh.fileno(), msvcrt.LK_NBLCK, 1)
+                            locked = True
+                            break
+                        except OSError as exc:
+                            if time.monotonic() >= deadline:
+                                raise DatabaseError(
+                                    "Timed out waiting for SQLite initialization lock "
+                                    f"({lock_path.name})."
+                                ) from exc
+                            time.sleep(0.05)
+                else:
+                    import fcntl
+
+                    while True:
+                        try:
+                            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            locked = True
+                            break
+                        except OSError as exc:
+                            if time.monotonic() >= deadline:
+                                raise DatabaseError(
+                                    "Timed out waiting for SQLite initialization lock "
+                                    f"({lock_path.name})."
+                                ) from exc
+                            time.sleep(0.05)
+                yield
+            finally:
+                if locked:
+                    with contextlib.suppress(Exception):
+                        if os.name == "nt":
+                            import msvcrt
+
+                            lock_fh.seek(0)
+                            msvcrt.locking(lock_fh.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+
+                            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+                with contextlib.suppress(Exception):
+                    lock_fh.close()
 
     @contextmanager
     def session_scope(self) -> Iterator[Session]:
@@ -123,66 +206,72 @@ class DatabaseManager:
         active_phase: str = "Phase 10 — Autonomous SOC Intelligence",
     ) -> None:
         """Create/upgrade tables, seed catalog metadata, and update runtime metadata."""
+        self._initialized = False
         try:
-            prior_schema: str | None = None
-            with self._engine.connect() as conn:
-                tables = {
-                    row[0]
-                    for row in conn.execute(
-                        text("SELECT name FROM sqlite_master WHERE type='table'")
-                    ).fetchall()
-                }
-                if "app_metadata" in tables:
-                    row = conn.execute(
-                        text("SELECT value FROM app_metadata WHERE key = 'schema_version'")
-                    ).fetchone()
-                    if row and isinstance(row[0], str):
-                        prior_schema = row[0]
-                        prior_major = str(row[0]).split(".", 1)[0]
-                        curr_major = self.SCHEMA_VERSION.split(".", 1)[0]
-                        if (
-                            prior_major.isdigit()
-                            and curr_major.isdigit()
-                            and int(prior_major) > int(curr_major)
-                        ):
-                            raise DatabaseError(
-                                f"Refusing schema downgrade from existing '{row[0]}' "
-                                f"to '{self.SCHEMA_VERSION}'."
-                            )
-            if (
-                prior_schema is not None
-                and prior_schema != self.SCHEMA_VERSION
-                and self.database_path.exists()
-                and self.database_path.stat().st_size > 0
-            ):
-                self._create_pre_upgrade_backup(prior_schema)
-            Base.metadata.create_all(self._engine)
-            self._run_schema_upgrades()
-            with self.session_scope() as session:
-                self._upsert_metadata(session, "schema_version", self.SCHEMA_VERSION, "system")
-                self._upsert_metadata(session, "app_version", app_version, "system")
-                self._upsert_metadata(session, "active_workspace", workspace_name, "workspace")
-                self._upsert_metadata(session, "active_phase", active_phase, "lifecycle")
-                self._upsert_metadata(
-                    session,
-                    "last_initialized_utc",
-                    datetime.now(UTC).isoformat(timespec="seconds"),
-                    "system",
+            with self._acquire_init_lock():
+                prior_schema: str | None = None
+                with self._engine.connect() as conn:
+                    tables = {
+                        row[0]
+                        for row in conn.execute(
+                            text("SELECT name FROM sqlite_master WHERE type='table'")
+                        ).fetchall()
+                    }
+                    if "app_metadata" in tables:
+                        row = conn.execute(
+                            text("SELECT value FROM app_metadata WHERE key = 'schema_version'")
+                        ).fetchone()
+                        if row and isinstance(row[0], str):
+                            prior_schema = row[0]
+                            prior_major = str(row[0]).split(".", 1)[0]
+                            curr_major = self.SCHEMA_VERSION.split(".", 1)[0]
+                            if (
+                                prior_major.isdigit()
+                                and curr_major.isdigit()
+                                and int(prior_major) > int(curr_major)
+                            ):
+                                raise DatabaseError(
+                                    f"Refusing schema downgrade from existing '{row[0]}' "
+                                    f"to '{self.SCHEMA_VERSION}'."
+                                )
+                if (
+                    prior_schema is not None
+                    and prior_schema != self.SCHEMA_VERSION
+                    and self.database_path.exists()
+                    and self.database_path.stat().st_size > 0
+                ):
+                    self._create_pre_upgrade_backup(prior_schema)
+                Base.metadata.create_all(self._engine, checkfirst=True)
+                self._run_schema_upgrades()
+                with self.session_scope() as session:
+                    self._upsert_metadata(session, "schema_version", self.SCHEMA_VERSION, "system")
+                    self._upsert_metadata(session, "app_version", app_version, "system")
+                    self._upsert_metadata(session, "active_workspace", workspace_name, "workspace")
+                    self._upsert_metadata(session, "active_phase", active_phase, "lifecycle")
+                    self._upsert_metadata(
+                        session,
+                        "last_initialized_utc",
+                        datetime.now(UTC).isoformat(timespec="seconds"),
+                        "system",
+                    )
+                    self._seed_dataset_catalog(session)
+                self._initialized = True
+                logger.info(
+                    "SQLite database initialized (schema %s) at %s",
+                    self.SCHEMA_VERSION,
+                    self.database_path,
                 )
-                self._seed_dataset_catalog(session)
-            logger.info(
-                "SQLite database initialized (schema %s) at %s",
-                self.SCHEMA_VERSION,
-                self.database_path,
-            )
+        except DatabaseError:
+            self._initialized = False
+            logger.critical("SQLite database initialization aborted due to DatabaseError")
+            raise
         except SQLAlchemyError as exc:
+            self._initialized = False
             logger.exception("Failed to initialize SQLite database")
             raise DatabaseError(f"Failed to initialize SQLite database: {exc}") from exc
 
     @staticmethod
-    def _ensure_table_columns(
-        conn: Any, table_name: str, column_ddl: dict[str, str]
-    ) -> None:
+    def _ensure_table_columns(conn: Any, table_name: str, column_ddl: dict[str, str]) -> None:
         """Safely add missing columns on existing SQLite tables without dropping data."""
         ident_re = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
         if table_name not in Base.metadata.tables or not ident_re.match(table_name):
@@ -250,16 +339,13 @@ class DatabaseManager:
             for idx_ddl in (
                 "CREATE INDEX IF NOT EXISTS ix_network_flows_capture_first_seen "
                 "ON network_flows (capture_id, first_seen DESC)",
-                "CREATE INDEX IF NOT EXISTS ix_network_flows_protocol "
-                "ON network_flows (protocol)",
+                "CREATE INDEX IF NOT EXISTS ix_network_flows_protocol ON network_flows (protocol)",
                 "CREATE INDEX IF NOT EXISTS ix_flow_predictions_model_flow "
                 "ON flow_predictions (model_id, flow_id)",
                 "CREATE INDEX IF NOT EXISTS ix_flow_predictions_predicted_class "
                 "ON flow_predictions (predicted_class)",
-                "CREATE INDEX IF NOT EXISTS ix_processing_jobs_status "
-                "ON processing_jobs (status)",
-                "CREATE INDEX IF NOT EXISTS ix_system_events_level "
-                "ON system_events (level)",
+                "CREATE INDEX IF NOT EXISTS ix_processing_jobs_status ON processing_jobs (status)",
+                "CREATE INDEX IF NOT EXISTS ix_system_events_level ON system_events (level)",
             ):
                 conn.execute(text(idx_ddl))
 
@@ -534,12 +620,8 @@ class DatabaseManager:
 
             proto_row = session.execute(
                 select(
-                    func.coalesce(
-                        func.sum(case((NetworkFlow.protocol == "TCP", 1), else_=0)), 0
-                    ),
-                    func.coalesce(
-                        func.sum(case((NetworkFlow.protocol == "UDP", 1), else_=0)), 0
-                    ),
+                    func.coalesce(func.sum(case((NetworkFlow.protocol == "TCP", 1), else_=0)), 0),
+                    func.coalesce(func.sum(case((NetworkFlow.protocol == "UDP", 1), else_=0)), 0),
                     func.coalesce(
                         func.sum(case((NetworkFlow.protocol.notin_(("TCP", "UDP")), 1), else_=0)),
                         0,
@@ -1476,9 +1558,7 @@ class DatabaseManager:
             record.prediction_summary_json = json.dumps(prediction_summary or {}, default=str)
             record.epistemic_sections_json = json.dumps(epistemic_sections or {}, default=str)
             record.correlated_entities_json = json.dumps(correlated_entities or [], default=str)
-            record.confidence_assessment_json = json.dumps(
-                confidence_assessment or {}, default=str
-            )
+            record.confidence_assessment_json = json.dumps(confidence_assessment or {}, default=str)
             record.llm_used = llm_used
             record.llm_model = llm_model
             record.warnings_json = json.dumps(warnings or [], default=str)
@@ -2086,9 +2166,7 @@ class DatabaseManager:
                     entry["benign"] += 1
                 else:
                     entry["suspicious"] += 1
-            timeline = [
-                {"bucket": k, **v} for k, v in sorted(bucket_counts.items())[-40:]
-            ]
+            timeline = [{"bucket": k, **v} for k, v in sorted(bucket_counts.items())[-40:]]
 
             return {
                 "rows": rows_payload,
@@ -2477,9 +2555,7 @@ class DatabaseManager:
 
     def get_detection_feedback_summary(self, *, model_id: int | None = None) -> dict[str, int]:
         with self.session_scope() as session:
-            stmt = select(
-                DetectionFeedbackRecord.verdict, func.count(DetectionFeedbackRecord.id)
-            )
+            stmt = select(DetectionFeedbackRecord.verdict, func.count(DetectionFeedbackRecord.id))
             if model_id is not None:
                 stmt = stmt.where(DetectionFeedbackRecord.model_id == model_id)
             rows = session.execute(stmt.group_by(DetectionFeedbackRecord.verdict)).all()

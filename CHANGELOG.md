@@ -2,6 +2,25 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.10.1] - 2026-12-23 — Live Network Capture Diagnostic & Lifecycle Repair (`fix/live-capture-lifecycle`)
+
+### Fixed & Improved
+- **True Physical NIC Npcap Initialization & Adapter Selection (`app/telemetry/live_monitor.py`):**
+  - Imported `scapy.arch` during backend probing so `scapy_conf.use_pcap` and Npcap device descriptors populate reliably before Scapy packet capture starts.
+  - Added Windows `sc.exe query npcap` service-state inspection (`npcap_service_state`), `wpcap.dll` detection (`_find_wpcap_dll`), structured `NetworkInterfaceInfo` labels pairing human-readable names + IPv4 with internal `\Device\NPF_{...}` GUIDs, and smart ordering prioritizing active routable physical Wi-Fi/Ethernet adapters ahead of unplugged `169.254.*` Ethernet, Loopback, and virtual WAN Miniports.
+  - Replaced premature `"running"` status assignment with an explicit lifecycle state machine (`idle -> starting -> running -> paused -> running -> stopping -> stopped`, plus `failed`) backed by Scapy `AsyncSniffer(..., started_callback=...)` open verification (2.5 s timeout + worker thread exception checks) and idempotent `stop()`.
+- **Service Stale-Callback Guards & System Diagnostics (`app/services/live_monitor_service.py`, `app/ui/main_window.py`, `system_logs_page.py`):**
+  - Guarded stats callbacks by active `session_uid`, persisted `"starting"` and refreshed post-open `"running"`/`"failed"` states to SQLite, recorded structured `live_monitor` `SystemEventRecord` entries, added `get_diagnostics_summary()` + UI capture diagnostics bar in **System Logs**, and ensured `MainWindow.closeEvent()` stops active capture sessions cleanly.
+- **UI State Synchronization & Error Visibility (`app/ui/pages/network_monitor_page.py`):**
+  - Defaulted live monitor mode to `Authorized Npcap Live Sniff` (`npcap_live`) when Npcap is active (never silently running the 24-packet `pcap_replay` fixture), added `QueuedConnection` signal updates + 250 ms polling, enforced exact button enabling per state, exposed readable adapter labels with GUID `itemData`, added `Refresh Interfaces`, and surfaced explicit inline errors (`_mon_error_lbl`).
+- **Database Init Race Serialization & Fail-Fast Startup (`app/database/database.py`, `app/core/application.py`):**
+  - Added per-database inter-process OS file lock (`<db>.init.lock` via `msvcrt.locking` / `fcntl.flock`) + thread lock in `DatabaseManager.initialize()` to eliminate concurrent `sqlite3.OperationalError: table ml_experiments already exists` races during simultaneous startup without altering or deleting user data.
+  - Added `DatabaseManager.is_initialized` invariant check inside `bootstrap_application()` so genuine database initialization failures abort startup cleanly without logging foundation readiness.
+- **Single-Class Supervised ML Diagnostics (`app/ml/trainer.py`, `app/ui/pages/model_laboratory_page.py`):**
+  - Enriched single-class training errors (such as attack-free `Monday-WorkingHours.pcap_ISCX.csv` containing 529,918 `BENIGN` rows) with discovered class name/row count and guidance toward unsupervised Isolation Forest or mixed benign+attack datasets while preserving the strict `>= 2` classes rule.
+- **Verification & Separate Staged `v0.10.1` Build:**
+  - Added `tests/test_live_capture_lifecycle.py` (10 tests across Groups A–E plus real Windows Npcap loopback integration), verified live physical `Intel(R) Wi-Fi 6 AX201` packet capture, and prepared separate staged `v0.10.1` build under `dist/staging_v0.10.1/` preserving `v0.10.0`, `v0.9.0`, and `v0.8.3` artifacts untouched.
+
 ## [0.10.0-acceptance] - 2026-12-23 — Phase 10.10: Windows Release Acceptance & Deployment Validation (`feat/phase10-windows-release-acceptance`)
 
 ### Added & Verified
