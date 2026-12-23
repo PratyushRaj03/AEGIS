@@ -115,6 +115,34 @@ class IncidentResponseAgent(BaseSecurityAgent):
         category: str, severity: str, title: str, refs: list[str]
     ) -> tuple[str, SeverityLevel, str, str]:
         cat = category.lower()
+        if "contradiction_detected" in cat:
+            return (
+                f"P2 Evidence Reconciliation Required ({title})",
+                "medium",
+                (
+                    "Conflicting upstream ML/TI/feedback signals require analyst arbitration; "
+                    "automated confirmation is strictly blocked."
+                ),
+                (
+                    "1. Review cited conflicting evidence_refs side-by-side. "
+                    "2. Inspect raw flow metadata & model drift/threshold settings. "
+                    "3. Record TP/FP analyst feedback before closing or escalating."
+                ),
+            )
+        if "cross_source_correlation" in cat:
+            return (
+                f"P2 Correlated Cluster Review ({title})",
+                "high" if severity in {"high", "critical"} else "medium",
+                (
+                    "Temporal or indicator co-occurrence detected across multiple stores; "
+                    "verify whether activity shares an actual root cause."
+                ),
+                (
+                    "1. Inspect linked flow/log/TI timestamps and source hashes. "
+                    "2. Escalate to an Incident Report only if analyst verification "
+                    "confirms malicious intent."
+                ),
+            )
         if "threat_intel_hit" in cat or "cross_agent_correlation" in cat:
             return (
                 f"P1 Containment Review: Validate Corroborated Threat Indicator ({title})",
@@ -253,6 +281,8 @@ class IncidentResponseAgent(BaseSecurityAgent):
                     metadata={
                         "automation_policy": "ADVISORY_ONLY_HUMAN_APPROVAL_REQUIRED",
                         "auto_executed": False,
+                        "is_verified_incident": False,
+                        "cited_evidence_count": len(refs),
                     },
                 )
             )

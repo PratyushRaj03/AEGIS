@@ -123,20 +123,6 @@ def bootstrap_application(
         ml_service=ml_service,
         log_file=log_file,
     )
-    orchestration_service = OrchestrationService(
-        settings=settings,
-        database=database,
-        agent_service=agent_service,
-        ml_service=ml_service,
-        log_file=log_file,
-    )
-    incident_service = IncidentService(database=database)
-    report_service = ReportService(
-        settings=settings,
-        paths=paths,
-        database=database,
-        incident_service=incident_service,
-    )
     threat_intel_service = ThreatIntelService(
         database=database,
         paths=paths,
@@ -148,6 +134,21 @@ def bootstrap_application(
         paths=paths,
         threat_intel_service=threat_intel_service,
         log_file=log_file,
+    )
+    orchestration_service = OrchestrationService(
+        settings=settings,
+        database=database,
+        agent_service=agent_service,
+        ml_service=ml_service,
+        log_file=log_file,
+        correlation_service=correlation_service,
+    )
+    incident_service = IncidentService(database=database)
+    report_service = ReportService(
+        settings=settings,
+        paths=paths,
+        database=database,
+        incident_service=incident_service,
     )
     logger.info("AEGIS core services ready")
 
