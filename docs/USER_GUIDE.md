@@ -35,3 +35,12 @@ On initial launch of the installed Windows application:
 | `AEGIS.exe --version` | Prints installed AEGIS application version and phase label |
 
 Logs are written to `%LOCALAPPDATA%\AEGIS\logs\aegis.log` with automatic API-key, password, and token redaction.
+
+---
+
+## 4. Npcap, Offline Limitations & Data Recovery
+
+- **Npcap vs Offline Replay:** Real NIC sniffing (`npcap_live`) requires [Npcap](https://npcap.com/) installed on Windows. When Npcap is absent, AEGIS safely uses controlled PCAP/loopback replay (`pcap_replay`) and full offline CSV/PCAP/ML/agent analysis.
+- **Offline Intelligence:** Public threat feeds (`CISA KEV`, `URLhaus`, `ThreatFox`, `Feodo Tracker`) operate only via explicit opt-in fetch or offline snapshot import (`local_indicators.json` / local JSON/CSV snapshots).
+- **Backup & Restore:** Pre-upgrade snapshots are saved in `%LOCALAPPDATA%\AEGIS\data\backups\pre_upgrade_*.db`. To restore, close AEGIS, back up `aegis.db`, and copy the desired snapshot to `%LOCALAPPDATA%\AEGIS\data\aegis.db`.
+- **SmartScreen Notice:** Unsigned `AEGIS_Setup_0.10.0.exe` / `AEGIS.exe` installers should always be verified via `Get-FileHash` against `SHA256SUMS.txt`. See [WINDOWS_INSTALL_GUIDE.md](WINDOWS_INSTALL_GUIDE.md).
