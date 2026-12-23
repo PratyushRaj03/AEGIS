@@ -1,5 +1,7 @@
 param(
-    [string]$SetupExe = (Join-Path (Resolve-Path (Join-Path $PSScriptRoot "..")).Path "dist\installer\AEGIS_Setup_0.8.3.exe")
+    [string]$SetupExe = (Join-Path (Resolve-Path (Join-Path $PSScriptRoot "..")).Path "dist\staging_v0.10.0\installer\AEGIS_Setup_0.10.0.exe"),
+    [string]$ExpectedVersion = "0.10.0",
+    [string]$ExpectedSchema = "10.0.0-phase10"
 )
 
 $ErrorActionPreference = "Stop"
@@ -11,7 +13,8 @@ $SessionId = [guid]::NewGuid().ToString("N").Substring(0, 8)
 $SandboxRoot = Join-Path $env:TEMP "aegis_release_val_$SessionId"
 $InstallDir = Join-Path $SandboxRoot "InstallApp"
 $IsolatedLocalAppData = Join-Path $SandboxRoot "UserLocalAppData"
-New-Item -ItemType Directory -Force -Path $InstallDir, $IsolatedLocalAppData | Out-Null
+$IsolatedPrograms = Join-Path $SandboxRoot "StartMenuPrograms"
+New-Item -ItemType Directory -Force -Path $InstallDir, $IsolatedLocalAppData, $IsolatedPrograms | Out-Null
 
 function Invoke-IsolatedExe {
     param(
@@ -65,7 +68,7 @@ function Invoke-IsolatedExe {
 
 try {
     Write-Host "[1/6] Running silent fresh install to $InstallDir ..."
-    $instProc = Start-Process -FilePath $SetupExe -ArgumentList "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$InstallDir`"" -Wait -PassThru
+    $instProc = Start-Process -FilePath $SetupExe -ArgumentList "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$InstallDir`" /GROUP=`"AEGIS_Test_$SessionId`"" -Wait -PassThru
     if ($instProc.ExitCode -ne 0) { throw "Fresh install failed with exit code $($instProc.ExitCode)" }
 
     $InstalledExe = Join-Path $InstallDir "AEGIS.exe"
@@ -73,16 +76,16 @@ try {
     if (-not (Test-Path $InstalledExe)) { throw "AEGIS.exe missing after install" }
     if (-not (Test-Path $Uninstaller)) { throw "unins000.exe missing after install" }
 
-    Write-Host "[2/6] Running isolated first-launch --self-check (no .venv/repo env)..."
+    Write-Host "[2/6] Running isolated first-launch --self-check and --version (no .venv/repo env)..."
     $sc1 = Invoke-IsolatedExe -ExePath $InstalledExe -Arguments "--self-check"
     if ($sc1.ExitCode -ne 0) { throw "First self-check failed ($($sc1.ExitCode)): $($sc1.StdErr)" }
     $r1 = $sc1.StdOut | ConvertFrom-Json
-    if ($r1.status -ne "ok" -or $r1.frozen -ne $true -or $r1.models_validated -ne 7 -or $r1.agents_count -ne 6 -or $r1.modules_count -ne 10) {
+    if ($r1.status -ne "ok" -or $r1.frozen -ne $true -or $r1.app_version -ne $ExpectedVersion -or $r1.schema_version -ne $ExpectedSchema -or $r1.models_validated -ne 7 -or $r1.agents_count -ne 6 -or $r1.modules_count -ne 10) {
         throw "Unexpected self-check #1 report: $($sc1.StdOut)"
     }
     Write-Host "  First launch OK: version=$($r1.app_version) schema=$($r1.schema_version) models=$($r1.models_validated)/$($r1.models_total) root=$($r1.root_dir)"
 
-    Write-Host "[3/6] Launching actual installed GUI desktop window (4s health check)..."
+    Write-Host "[3/6] Launching actual installed GUI desktop window (4.5s health check)..."
     $guiRes = Invoke-IsolatedExe -ExePath $InstalledExe -Arguments "--diagnostic" -WaitMs 4500
     if (-not $guiRes.AliveDuringGuiWait) {
         throw "Installed GUI exited prematurely ($($guiRes.ExitCode)): $($guiRes.StdErr)"
@@ -97,18 +100,18 @@ try {
     $UserRoot = Join-Path $IsolatedLocalAppData "AEGIS"
     $UserDbPath = Join-Path $UserRoot "data\aegis.db"
     $MarkerReport = Join-Path $UserRoot "data\reports\user_preserved_report.json"
-    '{"preserved": true, "phase": "8.4"}' | Set-Content -Path $MarkerReport -Encoding UTF8
+    '{"preserved": true, "phase": "10.10"}' | Set-Content -Path $MarkerReport -Encoding UTF8
     $DbSizeBefore = (Get-Item $UserDbPath).Length
 
     Write-Host "[4/6] Running upgrade install over existing installation..."
-    $upgProc = Start-Process -FilePath $SetupExe -ArgumentList "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$InstallDir`"" -Wait -PassThru
+    $upgProc = Start-Process -FilePath $SetupExe -ArgumentList "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$InstallDir`" /GROUP=`"AEGIS_Test_$SessionId`"" -Wait -PassThru
     if ($upgProc.ExitCode -ne 0) { throw "Upgrade install failed with exit code $($upgProc.ExitCode)" }
     $scUpgrade = Invoke-IsolatedExe -ExePath $InstalledExe -Arguments "--self-check"
     $rUpg = $scUpgrade.StdOut | ConvertFrom-Json
     if ($rUpg.models_total -ne 7 -or $rUpg.models_validated -ne 7 -or -not (Test-Path $MarkerReport)) {
         throw "Upgrade verification failed: models=$($rUpg.models_total), marker=$(Test-Path $MarkerReport)"
     }
-    Write-Host "  Upgrade OK: DB & user report preserved; 7/7 built-in models intact without duplicates"
+    Write-Host "  Upgrade OK: DB ($DbSizeBefore bytes) & user report preserved; 7/7 built-in models intact"
 
     Write-Host "[5/6] Running silent uninstall and verifying user data preservation..."
     $uninstProc = Start-Process -FilePath $Uninstaller -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
@@ -121,7 +124,7 @@ try {
     Write-Host "  Uninstall OK: program binaries removed; user DB ($DbSizeBefore bytes) and reports preserved"
 
     Write-Host "[6/6] Reinstalling and verifying historical data & models load cleanly..."
-    $reinstProc = Start-Process -FilePath $SetupExe -ArgumentList "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$InstallDir`"" -Wait -PassThru
+    $reinstProc = Start-Process -FilePath $SetupExe -ArgumentList "/SP- /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$InstallDir`" /GROUP=`"AEGIS_Test_$SessionId`"" -Wait -PassThru
     if ($reinstProc.ExitCode -ne 0) { throw "Reinstall failed with exit code $($reinstProc.ExitCode)" }
     $scRe = Invoke-IsolatedExe -ExePath $InstalledExe -Arguments "--self-check"
     $rRe = $scRe.StdOut | ConvertFrom-Json
@@ -130,7 +133,6 @@ try {
     }
     Write-Host "  Reinstall OK: preserved user workspace + 7/7 validated models loaded cleanly"
 
-    # Clean up sandbox installation nicely
     Start-Process -FilePath $Uninstaller -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait | Out-Null
     Write-Host "ALL_INSTALLER_LIFECYCLE_CHECKS_PASSED"
 }

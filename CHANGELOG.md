@@ -2,6 +2,14 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.10.0-acceptance] - 2026-12-23 — Phase 10.10: Windows Release Acceptance & Deployment Validation (`feat/phase10-windows-release-acceptance`)
+
+### Added & Verified
+- Parameterized `packaging/aegis_installer.iss`, `packaging/build_release.ps1`, and `scripts/validate_installer_lifecycle.ps1` for staged `v0.10.0` releases under `dist/staging_v0.10.0/` preserving `v0.8.3` & `v0.9.0` builds cleanly.
+- Built per-user `AEGIS_Setup_0.10.0.exe` (`111,553,595` B), standalone `AEGIS.exe` (`38,018,516` B), and `SHA256SUMS.txt`; passed isolated 6-step clean install -> `--self-check` -> GUI boot -> upgrade -> uninstall preservation -> reinstall check (`ALL_INSTALLER_LIFECYCLE_CHECKS_PASSED`).
+- Added `tests/test_phase10_release_acceptance.py` verifying `7.0.0-phase7 -> 9.0.0-phase9 -> 10.0.0-phase10` DB upgrades, crash recovery, backup restoration, sustained bounded queue overflow (`468/500` dropped), SSRF/TLS/feed/secret-redaction guards, and PDF/JSON exports.
+- Published `docs/PHASE10_WINDOWS_RELEASE_ACCEPTANCE.md`, `docs/RELEASE_NOTES_v0.10.0.md`, and updated `docs/WINDOWS_INSTALL_GUIDE.md` & workstation documentation.
+
 ## [0.10.0] - 2026-12-23 — Phase 10: Autonomous SOC Intelligence (`feat/phase10-autonomous-soc-intelligence`)
 
 ### Added

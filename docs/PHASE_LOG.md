@@ -4,6 +4,15 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 10.10: Windows Release Acceptance & Deployment Validation (`v0.10.0`)
+
+- **Status:** **COMPLETE ON ACCEPTANCE BRANCH (`feat/phase10-windows-release-acceptance`)**
+- **Completion Date:** 2026-12-23
+- **Base Feature Branch:** `feat/phase10-autonomous-soc-intelligence` (`0cb820f16f4e8857dc9c31652128824b557885ef`)
+- **Summary:** Built and verified staged `AEGIS_Setup_0.10.0.exe` (`SHA-256: 6f2ab55a...`) & `AEGIS.exe` (`SHA-256: aaf205c4...`), passed isolated clean-environment lifecycle checks, verified `7 -> 9 -> 10` DB upgrade/recovery/restore, recorded performance benchmarks, confirmed Authenticode `NotSigned` SmartScreen limitation & Npcap offline replay boundary, and published `docs/PHASE10_WINDOWS_RELEASE_ACCEPTANCE.md` and `docs/RELEASE_NOTES_v0.10.0.md`.
+
+---
+
 ## Phase 10: Autonomous SOC Intelligence, Live Telemetry, Risk & Case Automation
 
 - **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase10-autonomous-soc-intelligence`)**

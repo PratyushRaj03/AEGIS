@@ -1,4 +1,6 @@
 param(
+    [string]$Version = "0.10.0",
+    [string]$StagingRoot = "dist\staging_v0.10.0",
     [switch]$SkipInstaller
 )
 
@@ -6,26 +8,28 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $PyInstaller = Join-Path $RepoRoot ".venv\Scripts\pyinstaller.exe"
 $SpecFile = Join-Path $PSScriptRoot "AEGIS.spec"
-$DistAppDir = Join-Path $RepoRoot "dist\AEGIS"
+$ResolvedDistParent = Join-Path $RepoRoot $StagingRoot
+$WorkRoot = Join-Path $RepoRoot ("build\staging_v" + $Version)
+$DistAppDir = Join-Path $ResolvedDistParent "AEGIS"
 $DistExe = Join-Path $DistAppDir "AEGIS.exe"
-$InstallerOutDir = Join-Path $RepoRoot "dist\installer"
+$InstallerOutDir = Join-Path $ResolvedDistParent "installer"
 
 if (-not (Test-Path $PyInstaller)) {
     throw "PyInstaller not found at $PyInstaller"
 }
 
-Write-Host "Cleaning previous build directories..."
-Remove-Item -Recurse -Force (Join-Path $RepoRoot "build\AEGIS") -ErrorAction SilentlyContinue
+Write-Host "Cleaning staging build directories under $ResolvedDistParent ..."
+Remove-Item -Recurse -Force $WorkRoot -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force $DistAppDir -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force -Path $InstallerOutDir | Out-Null
+New-Item -ItemType Directory -Force -Path $ResolvedDistParent, $InstallerOutDir | Out-Null
 
-Write-Host "Building standalone Windows executable via PyInstaller..."
-& $PyInstaller --noconfirm $SpecFile
+Write-Host "Building standalone Windows v$Version executable via PyInstaller..."
+& $PyInstaller --noconfirm --distpath $ResolvedDistParent --workpath $WorkRoot $SpecFile
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $DistExe)) {
     throw "PyInstaller build failed."
 }
 
-$InstallerExe = Join-Path $InstallerOutDir "AEGIS_Setup_0.8.3.exe"
+$InstallerExe = Join-Path $InstallerOutDir "AEGIS_Setup_$Version.exe"
 if (-not $SkipInstaller) {
     $IsccCandidates = @(
         "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
@@ -36,8 +40,8 @@ if (-not $SkipInstaller) {
     if (-not $Iscc) {
         throw "Inno Setup 6 ISCC.exe not found."
     }
-    Write-Host "Compiling Windows installer via $Iscc..."
-    & $Iscc (Join-Path $PSScriptRoot "aegis_installer.iss")
+    Write-Host "Compiling Windows v$Version installer via $Iscc ..."
+    & $Iscc "/DMyAppVersion=$Version" "/DSourceDistDir=$DistAppDir" "/DOutInstallerDir=$InstallerOutDir" (Join-Path $PSScriptRoot "aegis_installer.iss")
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $InstallerExe)) {
         throw "Inno Setup compilation failed."
     }

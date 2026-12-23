@@ -2,8 +2,17 @@
 ; Built cleanly for per-user Windows installation without admin elevation and
 ; preserving user data under %LOCALAPPDATA%\AEGIS on upgrades and uninstalls.
 
+#ifndef MyAppVersion
+  #define MyAppVersion "0.10.0"
+#endif
+#ifndef SourceDistDir
+  #define SourceDistDir "..\dist\staging_v0.10.0\AEGIS"
+#endif
+#ifndef OutInstallerDir
+  #define OutInstallerDir "..\dist\staging_v0.10.0\installer"
+#endif
+
 #define MyAppName "AEGIS"
-#define MyAppVersion "0.8.3"
 #define MyAppPublisher "AEGIS Security"
 #define MyAppURL "https://github.com/PratyushRaj03/AEGIS"
 #define MyAppExeName "AEGIS.exe"
@@ -17,12 +26,16 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription=AEGIS — Autonomous Cyber Threat Investigation System
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-OutputDir=..\dist\installer
+OutputDir={#OutInstallerDir}
 OutputBaseFilename=AEGIS_Setup_{#MyAppVersion}
 SetupIconFile=..\assets\icons\aegis.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -42,7 +55,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "..\dist\AEGIS\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDistDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
