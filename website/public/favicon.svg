@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="AEGIS Shield Mark">
+  <rect width="64" height="64" rx="14" fill="#07111D"/>
+  <path d="M32 8L52 16.5V31.5C52 44.3 43.3 53.6 32 57C20.7 53.6 12 44.3 12 31.5V16.5L32 8Z" fill="#0B1927" stroke="#19D9D0" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M32 16L44 21.2V31.2C44 39.4 38.7 45.9 32 48.6C25.3 45.9 20 39.4 20 31.2V21.2L32 16Z" fill="#07111D" stroke="#28BFAE" stroke-width="1.5"/>
+  <path d="M24.5 34.5L32 23.5L39.5 34.5M27.3 31.2H36.7" stroke="#19D9D0" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

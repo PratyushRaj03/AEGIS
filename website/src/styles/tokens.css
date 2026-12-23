@@ -1,0 +1,60 @@
+/* Hallmark · v2.0.0 · genre: atmospheric · theme: custom · idea: "A dark Windows cyber workstation showcase anchored by genuine v0.10.0 screens and restrained cyan telemetry" · vibe: "deep obsidian cyan technical precision" · posture: dark/grotesk/chromatic-cyan · hero: centred-display-above-workstation · nav: floating-glass · footer: structured-mast · copy: verbatim */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V4 · weakest: V, atmospheric dark cybersecurity palette echoes Sentinel reference; individualized via real PySide6 screens, non-SaaS Windows telemetry, and epistemic separation */
+/* Hallmark · waive 47b · showcase-frame · renders verified v0.10.0 PySide6 workstation PNG captures without hand-drawn mock chrome */
+
+:root {
+  /* Core Palette Tokens */
+  --bg-canvas: #050a12;
+  --bg-navy: #07111d;
+  --bg-surface: #0b1927;
+  --bg-surface-elevated: #0f2134;
+  --bg-glass-nav: rgba(7, 17, 29, 0.82);
+  --bg-glass-card: rgba(11, 25, 39, 0.72);
+  --bg-glass-elevated: rgba(15, 33, 52, 0.9);
+  --bg-terminal: #060d17;
+
+  /* Accent & Ink Tokens */
+  --accent-cyan: #19d9d0;
+  --accent-teal: #28bfae;
+  --accent-cyan-soft: rgba(25, 217, 208, 0.14);
+  --accent-cyan-border: rgba(25, 217, 208, 0.36);
+  --accent-cyan-hover: #3ae7df;
+  --ink-primary: #f4f8fc;
+  --ink-secondary: #b9cadc;
+  --ink-muted: #8b9bae;
+  --ink-on-accent: #041317;
+  --ink-code: #7cf0ea;
+
+  /* Semantic Status Tokens */
+  --status-ok: #28bfae;
+  --status-warn: #d8a648;
+  --status-caution-bg: rgba(216, 166, 72, 0.12);
+  --status-caution-border: rgba(216, 166, 72, 0.35);
+
+  /* Hairlines & Atmospheric Bounds */
+  --hairline-subtle: rgba(244, 248, 252, 0.08);
+  --hairline-strong: rgba(244, 248, 252, 0.16);
+  --bloom-top: rgba(25, 217, 208, 0.09);
+  --bloom-mid: rgba(40, 191, 174, 0.05);
+  --shadow-frame: 0 24px 64px rgba(2, 6, 12, 0.72);
+
+  /* Typography Tokens */
+  --font-display: "Space Grotesk", "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Code", Consolas, monospace;
+
+  /* Layout & 4px Grid Spacing Tokens */
+  --container-max: 1200px;
+  --grid-gap: 24px;
+  --gutter-page: clamp(20px, 4vw, 40px);
+  --section-py: clamp(64px, 7vw, 96px);
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+  --radius-pill: 24px;
+
+  /* Motion Tokens */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 150ms;
+  --dur-base: 260ms;
+}

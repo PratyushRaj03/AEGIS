@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AEGIS | Autonomous Cyber Threat Investigation System</title>
+  <meta name="description" content="AEGIS is a Windows cybersecurity workstation combining network telemetry analysis, machine-learning threat detection, threat intelligence and AI-assisted incident investigation.">
+  <meta name="theme-color" content="#050a12">
+  <link rel="canonical" href="https://aegis-website.vercel.app/">
+
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="AEGIS | Autonomous Cyber Threat Investigation System">
+  <meta property="og:description" content="Native Windows cybersecurity workstation uniting PCAP/CSV telemetry, explainable ML detection, threat intelligence, cross-source correlation, and LangGraph multi-agent investigation.">
+  <meta property="og:url" content="https://aegis-website.vercel.app/">
+  <meta property="og:image" content="https://aegis-website.vercel.app/screenshots/command_center.png">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="AEGIS | Autonomous Cyber Threat Investigation System">
+  <meta name="twitter:description" content="Investigate threats, understand attacks, and manage verifiable incident evidence inside one offline-capable Windows security workstation.">
+  <meta name="twitter:image" content="https://aegis-website.vercel.app/screenshots/command_center.png">
+
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="/src/styles/tokens.css">
+  <link rel="stylesheet" href="/src/styles/main.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "AEGIS",
+    "alternateName": "Autonomous Cyber Threat Investigation System",
+    "applicationCategory": "SecurityApplication",
+    "operatingSystem": "Windows 10, Windows 11 (x64)",
+    "softwareVersion": "0.10.0",
+    "url": "https://aegis-website.vercel.app/",
+    "codeRepository": "https://github.com/PratyushRaj03/AEGIS",
+    "description": "Native Windows PySide6 cybersecurity investigation workstation combining Scapy packet telemetry, Scikit-learn ML models, cached threat intelligence, cross-source correlation, LangGraph agents, and structured PDF/JSON incident reporting."
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <nav class="nav-shell" aria-label="Primary navigation">
+      <a class="brand-link" href="#top" aria-label="AEGIS Home">
+        <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect width="64" height="64" rx="14" fill="currentColor" opacity="0.06"/>
+          <path d="M32 8L52 16.5V31.5C52 44.3 43.3 53.6 32 57C20.7 53.6 12 44.3 12 31.5V16.5L32 8Z" stroke="var(--accent-cyan)" stroke-width="2.6" stroke-linejoin="round"/>
+          <path d="M24.5 34.5L32 23.5L39.5 34.5M27.3 31.2H36.7" stroke="var(--accent-cyan)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="brand-text">
+          <span class="brand-name">AEGIS</span>
+          <span class="brand-sub">Autonomous Cyber Threat Investigation System</span>
+        </span>
+      </a>
+
+      <ul class="nav-links" id="desktop-nav">
+        <li><a href="#overview">Overview</a></li>
+        <li><a href="#capabilities">Capabilities</a></li>
+        <li><a href="#technology">Technology</a></li>
+        <li><a href="#security">Security</a></li>
+        <li><a href="#documentation">Documentation</a></li>
+      </ul>
+
+      <div class="nav-actions">
+        <a class="btn btn-ghost btn-sm" href="https://github.com/PratyushRaj03/AEGIS" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="#download">Download AEGIS</a>
+      </div>
+
+      <button
+        type="button"
+        class="nav-toggle"
+        id="nav-toggle"
+        aria-expanded="false"
+        aria-controls="mobile-drawer"
+        aria-label="Open navigation menu"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16"/>
+        </svg>
+      </button>
+    </nav>
+
+    <div class="mobile-drawer" id="mobile-drawer" hidden>
+      <ul>
+        <li><a href="#overview">Overview</a></li>
+        <li><a href="#capabilities">Capabilities</a></li>
+        <li><a href="#technology">Technology</a></li>
+        <li><a href="#security">Security</a></li>
+        <li><a href="#documentation">Documentation</a></li>
+      </ul>
+      <div class="mobile-drawer-actions">
+        <a class="btn btn-secondary btn-sm" href="https://github.com/PratyushRaj03/AEGIS" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="#download">Download AEGIS</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section class="hero-section" id="top">
+      <canvas class="hero-canvas" id="telemetry-bg" aria-hidden="true"></canvas>
+      <div class="container hero-content">
+        <div class="hero-version-line">
+          <span>AEGIS v0.10.0</span>
+          <span aria-hidden="true">/</span>
+          <span>Windows x64 Workstation</span>
+        </div>
+
+        <h1 class="hero-title">Investigate threats.<br>Understand attacks.<br>Take control.</h1>
+        <p class="hero-subline">An intelligent cybersecurity workstation built for deeper threat investigation.</p>
+        <p class="hero-lead">AEGIS combines network telemetry analysis, machine-learning detection, threat intelligence, event correlation and specialized AI investigation agents in one native Windows security workstation.</p>
+
+        <div class="hero-cta-row">
+          <a class="btn btn-primary" href="#download">Download AEGIS</a>
+          <a class="btn btn-secondary" href="#overview">Explore the Platform</a>
+        </div>
+
+        <div class="hero-facts" aria-label="Verified workstation specifications">
+          <div class="hero-fact-item">
+            <span class="hero-fact-value">Windows 10 / 11</span>
+            <span class="hero-fact-label">Native Python + PySide6 App</span>
+          </div>
+          <div class="hero-fact-item">
+            <span class="hero-fact-value">6 Agents</span>
+            <span class="hero-fact-label">LangGraph Investigation Roster</span>
+          </div>
+          <div class="hero-fact-item">
+            <span class="hero-fact-value">7 ML Models</span>
+            <span class="hero-fact-label">Built-in SHA-256 Verified</span>
+          </div>
+          <div class="hero-fact-item">
+            <span class="hero-fact-value">Local SQLite</span>
+            <span class="hero-fact-label">Offline-capable Analysis</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="showcase-section" id="showcase" aria-labelledby="showcase-heading">
+      <div class="container">
+        <div class="showcase-frame reveal-item">
+          <div class="showcase-bar">
+            <span class="showcase-meta" id="showcase-heading">AEGIS Desktop 0.10.0 (1440×900 Native Capture)</span>
+            <div class="showcase-tabs" role="tablist" aria-label="AEGIS desktop module screenshots">
+              <button type="button" class="showcase-tab is-active" role="tab" aria-selected="true" data-screen="command_center">Command Center</button>
+              <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-screen="network_monitor">Network Monitor</button>
+              <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-screen="threat_detection">Threat Detection</button>
+              <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-screen="investigation_lab">Investigation Lab</button>
+              <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-screen="ai_agents">AI Agents</button>
+              <button type="button" class="showcase-tab" role="tab" aria-selected="false" data-screen="incident_reports">Incident Reports</button>
+            </div>
+          </div>
+
+          <div class="showcase-viewport">
+            <img
+              id="showcase-image"
+              src="/screenshots/command_center.png"
+              alt="AEGIS Command Center desktop view displaying system readiness, telemetry flow counts, model validation status, AI investigation summaries, and SOC risk analytics."
+              width="1440"
+              height="900"
+            >
+          </div>
+
+          <div class="showcase-footer">
+            <div>
+              <h2 class="showcase-caption-title" id="showcase-title">Your investigation environment. One workstation.</h2>
+              <p class="showcase-caption-detail" id="showcase-detail">Command Center consolidates local SQLite readiness, flow volume, validated ML runtimes, active agent history, behavioral rule matches, and case risk trajectories.</p>
+            </div>
+            <span class="showcase-note">Unmodified v0.10.0 desktop screenshot</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page-section" id="overview" aria-labelledby="overview-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" id="overview-heading">From raw packet capture to confirmed incident record.</h2>
+          <p class="section-lead">AEGIS unites telemetry ingestion, machine-learning triage, cached threat intelligence, and multi-agent correlation inside one local desktop workflow.</p>
+        </div>
+
+        <div class="overview-grid">
+          <aside class="epistemic-box reveal-item">
+            <h3>Detection, investigation, and confirmation stay separate</h3>
+            <p>A classifier score in AEGIS never confirms an incident by itself. Every ML prediction persists explicitly as an unverified statistical hypothesis linked to its exact model version and SHA-256 digest.</p>
+            <p>Agents correlate flows, system logs, and cached threat indicators while surfacing missing telemetry and contradictions. Human analysts retain sole authority over confirming an incident.</p>
+          </aside>
+
+          <ol class="workflow-list reveal-item">
+            <li>
+              <span class="step-num">01</span>
+              <div class="step-body">
+                <strong>Import authorized telemetry and datasets</strong>
+                <span>Ingest header-only .pcap and .pcapng captures or CICIDS2017 and UNSW-NB15 CSV datasets with path containment and formula hygiene.</span>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">02</span>
+              <div class="step-body">
+                <strong>Normalize and extract network flows</strong>
+                <span>Aggregate bidirectional five-tuple flows into the 24-field aegis.flow.v1 schema with explicit rate and sentinel safeguards.</span>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">03</span>
+              <div class="step-body">
+                <strong>Analyze network activity with ML and behavioral rules</strong>
+                <span>Score flows using SHA-256 verified Scikit-learn models alongside seven deterministic detection rules.</span>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">04</span>
+              <div class="step-body">
+                <strong>Correlate events and threat intelligence</strong>
+                <span>Link flows, logs, investigations, and cached IOC matches from CISA KEV, URLhaus, ThreatFox, and Feodo Tracker.</span>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">05</span>
+              <div class="step-body">
+                <strong>Investigate suspicious activity via AI agents</strong>
+                <span>Run supervisor-routed LangGraph passes across six defensive agents with traceable evidence references and offline fallback.</span>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">06</span>
+              <div class="step-body">
+                <strong>Organize evidence and incident lifecycles</strong>
+                <span>Manage Suspected versus Confirmed cases with checklists, milestones, reviewed evidence, and 0 to 100 priority risk scoring.</span>
+              </div>
+            </li>
+            <li>
+              <span class="step-num">07</span>
+              <div class="step-body">
+                <strong>Generate structured PDF and JSON reports</strong>
+                <span>Export redacted incident narratives, epistemic sections, and SHA-256 verified case packages for handoffs.</span>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="page-section" id="capabilities" aria-labelledby="capabilities-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" id="capabilities-heading">Eight defensive subsystems working on one local database.</h2>
+          <p class="section-lead">Each module writes verifiable records into SQLite with explicit provenance linking predictions, IOCs, agent findings, and analyst decisions.</p>
+        </div>
+
+        <div class="capabilities-grid">
+          <article class="capability-panel reveal-item">
+            <div class="capability-head">
+              <svg class="capability-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 12h4l3-7 4 14 3-7h2"/>
+              </svg>
+              <span class="capability-code">01 / Network Telemetry</span>
+            </div>
+            <h3>Packet, flow, and dataset ingestion</h3>
+            <p>Processes PCAP, PCAPNG, CSV datasets, and host security logs while stripping raw packet payloads.</p>
+            <ul class="capability-points">
+              <li>Bidirectional TCP, UDP, and protocol flow extraction with IAT metrics</li>
+              <li>Explicit-consent live capture where Windows Npcap is available</li>
+              <li>Controlled loopback and PCAP replay with bounded queue drop telemetry</li>
+            </ul>
+          </article>
+
+          <article class="capability-panel reveal-item">
+            <div class="capability-head">
+              <svg class="capability-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19V5M4 19h16M8 14l4-4 3 3 5-6"/>
+              </svg>
+              <span class="capability-code">02 / Machine Learning Detection</span>
+            </div>
+            <h3>Seven verified models and drift auditing</h3>
+            <p>Ships with seven SHA-256 verified built-in Scikit-learn models alongside leakage-safe local training.</p>
+            <ul class="capability-points">
+              <li>Holdout Platt calibration, ROC/PR-AUC metrics, and KS/PSI drift checks</li>
+              <li>False-positive, false-negative, and cross-dataset generalization audits</li>
+              <li>Analyst-controlled model promotion; predictions stay separate from truth</li>
+            </ul>
+          </article>
+
+          <article class="capability-panel reveal-item">
+            <div class="capability-head">
+              <svg class="capability-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+              </svg>
+              <span class="capability-code">03 / Threat Intelligence</span>
+            </div>
+            <h3>Public feed parsers and local IOC caching</h3>
+            <p>Normalizes IPv4, IPv6, domains, URLs, file hashes, and CVEs into local SQLite storage for offline lookup.</p>
+            <ul class="capability-points">
+              <li>Supports CISA KEV, URLhaus, ThreatFox, and Feodo Tracker formats</li>
+              <li>External feed updates are opt-in and disabled by default</li>
+              <li>Supports offline snapshot JSON imports and strict SSRF protections</li>
+            </ul>
+          </article>
+
+          <article class="capability-panel reveal-item">
+            <div class="capability-head">
+              <svg class="capability-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/>
+                <path d="M8.2 7.5L10.8 15.6M15.8 7.5L13.2 15.6M8.5 6h7"/>
+              </svg>
+              <span class="capability-code">04 / Event Correlation</span>
+            </div>
+            <h3>Multi-source linkage with confidence separation</h3>
+            <p>Connects PCAP flows, CSV imports, security logs, investigations, and IOC matches across configurable windows.</p>
+            <ul class="capability-points">
+              <li>Maintains hash-linked provenance back to raw ingested telemetry</li>
+              <li>Separates temporal correlation strength from classifier confidence</li>
+              <li>Visualizes linked entities, indicators, and related cases</li>
+            </ul>
+          </article>
+
+          <article class="capability-panel reveal-item">
+            <div class="capability-head">
+              <svg class="capability-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="9" y="14" width="6" height="6" rx="1.5"/>
+                <path d="M7 10v2h10v-2M12 12v2"/>
+              </svg>
+              <span class="capability-code">05 / Six Specialized AI Agents</span>
+            </div>
+            <h3>LangGraph StateGraph orchestration</h3>
+            <p>Supervisor routing invokes relevant agents over a shared blackboard while flagging gaps and contradictions.</p>
+            <div class="agent-roster">
+              <div class="agent-item"><code>network_monitoring</code>Network Monitoring Agent</div>
+              <div class="agent-item"><code>threat_detection</code>Threat Detection Agent</div>
+              <div class="agent-item"><code>log_analysis</code>Log Analysis Agent</div>
+              <div class="agent-item"><code>threat_intelligence</code>Threat Intelligence Agent</div>
+              <div class="agent-item"><code>investigation</code>Investigation Agent</div>
+              <div class="agent-item"><code>incident_response</code>Incident Response Agent</div>
+            </div>
+          </article>
+
+          <article class="capability-panel reveal-item">
+            <div class="capability-head">
+              <svg class="capability-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3l8 3.5v6c0 4.8-3.4 8.3-8 9.5-4.6-1.2-8-4.7-8-9.5v-6L12 3z"/>
+                <path d="M9.5 12.5l2 2 3.5-4"/>
+              </svg>
+              <span class="capability-code">06 / Incident Management</span>
+            </div>
+            <h3>Structured case states and review controls</h3>
+            <p>Promotes completed investigations into trackable cases or lets analysts open manual incidents directly.</p>
+            <ul class="capability-points">
+              <li>Explicit Suspected vs Confirmed state governed solely by analysts</li>
+              <li>Tracks severity tiers, status transitions, and reviewer evidence status</li>
+              <li>Records immutable action notes across the case lifecycle</li>
+            </ul>
+          </article>
+
+          <article class="capability-panel reveal-item">
+            <div class="capability-head">
+              <svg class="capability-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2"/>
+                <path d="M7 9h10M7 13h6M7 17h4"/>
+              </svg>
+              <span class="capability-code">07 / SOC Operations</span>
+            </div>
+            <h3>Behavioral rules, priority risk, assets, and curation</h3>
+            <p>Supports custom rules, RFC 1918 vs external asset discovery, checklists, handoff milestones, and curated sample review.</p>
+            <ul class="capability-points">
+              <li>Weighted priority risk score (0 to 100) separate from severity and ML probability</li>
+              <li>Deterministic rules support versioned edits and dry-run sample replay</li>
+              <li>Analyst-reviewed sample export without automatic background retraining</li>
+            </ul>
+          </article>
+
+          <article class="capability-panel reveal-item">
+            <div class="capability-head">
+              <svg class="capability-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/>
+                <path d="M14 3v5h5M9 13h6M9 17h4"/>
+              </svg>
+              <span class="capability-code">08 / Reporting</span>
+            </div>
+            <h3>PDF reports, JSON dumps, and SHA-256 packages</h3>
+            <p>Generates investigation and incident reports that preserve source provenance and epistemic boundaries.</p>
+            <ul class="capability-points">
+              <li>Structured PDF documents built locally with ReportLab</li>
+              <li>Machine-readable JSON exports with automated secret redaction</li>
+              <li>SHA-256 integrity manifests attached to exported case packages</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="page-section" id="workflow" aria-labelledby="workflow-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" id="workflow-heading">Nine stages from network telemetry to verified report.</h2>
+          <p class="section-lead">Select any pipeline stage to review its inputs and outputs across the investigation lifecycle.</p>
+        </div>
+
+        <div class="pipeline-rail reveal-item" id="pipeline-rail">
+          <button type="button" class="pipeline-stage is-active" data-stage="0">
+            <div class="stage-top"><span class="stage-num">01</span><svg class="stage-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></div>
+            <h3>Network Data</h3>
+            <p>Local PCAP/PCAPNG captures, CSV callsets, or opt-in Npcap frames</p>
+          </button>
+
+          <button type="button" class="pipeline-stage" data-stage="1">
+            <div class="stage-top"><span class="stage-num">02</span><svg class="stage-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></div>
+            <h3>Telemetry Ingestion</h3>
+            <p>Magic-header validation, formula hygiene, and file hashing</p>
+          </button>
+
+          <button type="button" class="pipeline-stage" data-stage="2">
+            <div class="stage-top"><span class="stage-num">03</span><svg class="stage-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></div>
+            <h3>Flow Normalization</h3>
+            <p>Bidirectional extraction into 24-feature vectors</p>
+          </button>
+
+          <button type="button" class="pipeline-stage" data-stage="3">
+            <div class="stage-top"><span class="stage-num">04</span><svg class="stage-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></div>
+            <h3>ML Detection</h3>
+            <p>Checksum-verified models and deterministic rules</p>
+          </button>
+
+          <button type="button" class="pipeline-stage" data-stage="4">
+            <div class="stage-top"><span class="stage-num">05</span><svg class="stage-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></div>
+            <h3>Threat Intelligence</h3>
+            <p>Local lookup against cached public IOC sources</p>
+          </button>
+
+          <button type="button" class="pipeline-stage" data-stage="5">
+            <div class="stage-top"><span class="stage-num">06</span><svg class="stage-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></div>
+            <h3>Event Correlation</h3>
+            <p>Cross-source temporal linking and contradiction checks</p>
+          </button>
+
+          <button type="button" class="pipeline-stage" data-stage="6">
+            <div class="stage-top"><span class="stage-num">07</span><svg class="stage-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></div>
+            <h3>AI Investigation</h3>
+            <p>Supervisor-routed LangGraph multi-agent orchestration</p>
+          </button>
+
+          <button type="button" class="pipeline-stage" data-stage="7">
+            <div class="stage-top"><span class="stage-num">08</span><svg class="stage-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg></div>
+            <h3>Analyst Review</h3>
+            <p>Suspected vs Confirmed verification and risk review</p>
+          </button>
+
+          <button type="button" class="pipeline-stage" data-stage="8">
+            <div class="stage-top"><span class="stage-num">09</span><svg class="stage-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg></div>
+            <h3>Incident Reporting</h3>
+            <p>Structured PDF, redacted JSON, and evidence packages</p>
+          </button>
+        </div>
+
+        <div class="pipeline-detail" id="pipeline-detail" aria-live="polite">
+          <div>
+            <h3 class="pipeline-detail-title" id="pipeline-detail-title">Stage 01: Network Data</h3>
+            <p class="pipeline-detail-copy" id="pipeline-detail-copy">Reads authorized offline capture files or user-confirmed local Npcap streams without retaining raw application-layer payloads.</p>
+          </div>
+          <span class="pipeline-detail-io" id="pipeline-detail-io">Input: .pcap / .pcapng / .csv / Npcap frames -> Output: Validated metadata stream</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="page-section" id="technology" aria-labelledby="technology-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" id="technology-heading">Layered Windows architecture and open-source stack.</h2>
+          <p class="section-lead">Engineered as a standalone native desktop environment with zero web backend dependencies.</p>
+        </div>
+
+        <div class="arch-layout">
+          <div class="arch-diagram-box reveal-item">
+            <svg viewBox="0 0 680 430" fill="none" role="img" aria-label="AEGIS five-layer workstation architecture diagram linking PySide6 desktop UI, telemetry ingestion, ML detection, LangGraph orchestration, SQLite storage, and PDF/JSON reporting.">
+              <rect x="20" y="16" width="640" height="62" rx="10" fill="var(--bg-surface)" stroke="var(--accent-cyan-border)"/>
+              <text x="40" y="42" fill="var(--ink-primary)" font-family="Space Grotesk, sans-serif" font-size="15" font-weight="600">PySide6 Desktop Shell (10 Workstation Pages, Background QThreads)</text>
+              <text x="40" y="62" fill="var(--ink-muted)" font-family="IBM Plex Sans, sans-serif" font-size="12">Command Center, Network Monitor, Threat Detection, Investigation Lab, Incident Reports</text>
+
+              <path d="M340 78v24m-4-5 4 5 4-5" stroke="var(--accent-cyan)" stroke-width="1.6"/>
+
+              <rect x="20" y="104" width="308" height="78" rx="10" fill="var(--bg-surface)" stroke="var(--hairline-strong)"/>
+              <text x="38" y="130" fill="var(--ink-primary)" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600">Telemetry &amp; Flow Pipeline</text>
+              <text x="38" y="150" fill="var(--ink-secondary)" font-family="IBM Plex Sans, sans-serif" font-size="12">Scapy header extraction and Pandas CSV hygiene</text>
+              <text x="38" y="168" fill="var(--accent-teal)" font-family="IBM Plex Mono, monospace" font-size="11">aegis.flow.v1 / Npcap opt-in probe</text>
+
+              <rect x="352" y="104" width="308" height="78" rx="10" fill="var(--bg-surface)" stroke="var(--hairline-strong)"/>
+              <text x="370" y="130" fill="var(--ink-primary)" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600">ML Detection &amp; Rules Layer</text>
+              <text x="370" y="150" fill="var(--ink-secondary)" font-family="IBM Plex Sans, sans-serif" font-size="12">Scikit-learn models, Platt calibration, KS/PSI drift</text>
+              <text x="370" y="168" fill="var(--accent-teal)" font-family="IBM Plex Mono, monospace" font-size="11">7 built-in models / Restricted unpickler</text>
+
+              <path d="M174 182v24m-4-5 4 5 4-5M506 182v24m-4-5 4 5 4-5" stroke="var(--accent-cyan)" stroke-width="1.6"/>
+
+              <rect x="20" y="208" width="640" height="74" rx="10" fill="var(--bg-surface)" stroke="var(--accent-cyan-border)"/>
+              <text x="40" y="234" fill="var(--ink-primary)" font-family="Space Grotesk, sans-serif" font-size="14.5" font-weight="600">Intelligence, Correlation &amp; LangGraph Orchestration</text>
+              <text x="40" y="254" fill="var(--ink-secondary)" font-family="IBM Plex Sans, sans-serif" font-size="12">Shared blackboard, sliding-window correlation, local IOC cache, optional Ollama integration</text>
+              <text x="40" y="271" fill="var(--accent-cyan)" font-family="IBM Plex Mono, monospace" font-size="11">6 defensive agents / Deterministic offline fallback</text>
+
+              <path d="M340 282v24m-4-5 4 5 4-5" stroke="var(--accent-cyan)" stroke-width="1.6"/>
+
+              <rect x="20" y="308" width="308" height="96" rx="10" fill="var(--bg-surface)" stroke="var(--hairline-strong)"/>
+              <text x="38" y="334" fill="var(--ink-primary)" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600">Evidence &amp; Schema Persistence</text>
+              <text x="38" y="355" fill="var(--ink-secondary)" font-family="IBM Plex Sans, sans-serif" font-size="12">SQLite WAL + SQLAlchemy ORM</text>
+              <text x="38" y="373" fill="var(--ink-secondary)" font-family="IBM Plex Sans, sans-serif" font-size="12">Pre-upgrade snapshots &amp; crash recovery</text>
+              <text x="38" y="391" fill="var(--accent-teal)" font-family="IBM Plex Mono, monospace" font-size="11">Schema 10.0.0-phase10 / %LOCALAPPDATA%</text>
+
+              <rect x="352" y="308" width="308" height="96" rx="10" fill="var(--bg-surface)" stroke="var(--hairline-strong)"/>
+              <text x="370" y="334" fill="var(--ink-primary)" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="600">Case Operations &amp; Exports</text>
+              <text x="370" y="355" fill="var(--ink-secondary)" font-family="IBM Plex Sans, sans-serif" font-size="12">Incident lifecycle &amp; priority risk scoring</text>
+              <text x="370" y="373" fill="var(--ink-secondary)" font-family="IBM Plex Sans, sans-serif" font-size="12">Secret redaction &amp; evidence hashing</text>
+              <text x="370" y="391" fill="var(--accent-teal)" font-family="IBM Plex Mono, monospace" font-size="11">ReportLab PDF / Structured JSON / Case ZIP</text>
+            </svg>
+          </div>
+
+          <div class="stack-table reveal-item" aria-label="Core software stack">
+            <div class="stack-row">
+              <span class="stack-layer">Desktop UI</span>
+              <span class="stack-tech">Python 3.13 &amp; PySide6 native Qt widgets with QThread workers</span>
+            </div>
+            <div class="stack-row">
+              <span class="stack-layer">Telemetry</span>
+              <span class="stack-tech">Scapy header parser with optional Windows Npcap integration</span>
+            </div>
+            <div class="stack-row">
+              <span class="stack-layer">Machine Learning</span>
+              <span class="stack-tech">Pandas, NumPy, SciPy, and Scikit-learn checksummed bundles</span>
+            </div>
+            <div class="stack-row">
+              <span class="stack-layer">AI Orchestration</span>
+              <span class="stack-tech">LangGraph StateGraph coordinator with optional local Ollama support</span>
+            </div>
+            <div class="stack-row">
+              <span class="stack-layer">Data Store</span>
+              <span class="stack-tech">SQLite WAL-mode persistence managed via SQLAlchemy</span>
+            </div>
+            <div class="stack-row">
+              <span class="stack-layer">Quality &amp; Build</span>
+              <span class="stack-tech">Pytest automated regression suite, Ruff linter, PyInstaller &amp; Inno Setup 6</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page-section" id="security" aria-labelledby="security-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" id="security-heading">Local-first controls and transparent boundaries.</h2>
+          <p class="section-lead">AEGIS keeps telemetry processing on your Windows workstation and documents real architectural limits plainly.</p>
+        </div>
+
+        <div class="security-grid">
+          <div class="security-box reveal-item">
+            <h3>Implemented security controls</h3>
+            <ul class="security-list">
+              <li><strong>Local desktop architecture:</strong> Runs natively on Windows with no mandatory cloud backend or SaaS telemetry upload.</li>
+              <li><strong>Explicit capture authorization:</strong> Automatic capture (`ALLOW_AUTOMATIC_CAPTURE`) and promiscuous mode (`ALLOW_DEFAULT_PROMISCUOUS`) are disabled by default; BPF filters undergo token allowlisting.</li>
+              <li><strong>Restricted model deserialization:</strong> Bundled and custom models verify SHA-256 digests and load strictly allowed Scikit-learn, NumPy, and SciPy classes via `RestrictedModelUnpickler`.</li>
+              <li><strong>Input and report hygiene:</strong> Enforces workspace path containment, CSV formula neutralization, secret redaction in logs/reports, and SHA-256 evidence manifests.</li>
+              <li><strong>Opt-in threat intelligence:</strong> External feed downloads are disabled until enabled and enforce HTTPS, NoRedirect, local-network SSRF checks, and payload limits.</li>
+              <li><strong>Human-in-the-loop incidents:</strong> Agents output defensive recommendations only without automatic network blocking or host mutation.</li>
+            </ul>
+          </div>
+
+          <div class="security-box security-box-caution reveal-item">
+            <h3>Known limitations and deployment notes</h3>
+            <ul class="security-list">
+              <li><strong>Npcap physical NIC verification:</strong> Live wire sniffing requires a compatible Npcap installation and validation on the target network adapter. Offline `.pcap`/`.pcapng`/`.csv` analysis runs without Npcap.</li>
+              <li><strong>Unsigned v0.10.0 binaries:</strong> Both `AEGIS_Setup_0.10.0.exe` and `AEGIS.exe` are unsigned; Windows SmartScreen may show an Unknown Publisher prompt prior to execution.</li>
+              <li><strong>Access control scope:</strong> `%LOCALAPPDATA%\AEGIS` relies on Windows user-profile NTFS ACLs rather than full SQLCipher database encryption.</li>
+              <li><strong>External feature connectivity:</strong> Updating live public feeds or reaching an external Ollama instance requires network connectivity; offline workflows use cached IOCs and deterministic agents.</li>
+              <li><strong>No unverified compliance claims:</strong> AEGIS is not certified as enterprise-compliant or independently penetration-tested.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="page-section" id="download" aria-labelledby="download-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" id="download-heading">Your security workstation starts here.</h2>
+          <p class="section-lead">Download AEGIS for Windows and bring network analysis, threat detection and AI-assisted investigation into one desktop environment.</p>
+        </div>
+
+        <div class="download-panel reveal-item">
+          <div>
+            <span class="download-badge">Release Pending Public Binary Upload (GitHub Releases Linked)</span>
+            <h3 class="section-title download-subhead">AEGIS for Windows (v0.10.0)</h3>
+            <p class="section-lead download-desc">Per-user Inno Setup 6 desktop package verified on Windows 10 and Windows 11 (x64) without Administrator elevation.</p>
+
+            <div class="download-specs">
+              <div class="spec-cell">
+                <span class="spec-key">Version / Schema</span>
+                <span class="spec-val">v0.10.0 (10.0.0-phase10)</span>
+              </div>
+              <div class="spec-cell">
+                <span class="spec-key">Installer File Size</span>
+                <span class="spec-val">111.55 MB (111,553,595 B)</span>
+              </div>
+              <div class="spec-cell">
+                <span class="spec-key">Supported OS</span>
+                <span class="spec-val">Windows 10 / 11 (64-bit x64)</span>
+              </div>
+              <div class="spec-cell">
+                <span class="spec-key">Authenticode Status</span>
+                <span class="spec-val">Unsigned (Verify SHA-256)</span>
+              </div>
+            </div>
+
+            <div class="download-cta-row">
+              <a class="btn btn-primary" href="https://github.com/PratyushRaj03/AEGIS/releases" target="_blank" rel="noopener noreferrer">Download for Windows</a>
+              <a class="btn btn-secondary" href="https://github.com/PratyushRaj03/AEGIS" target="_blank" rel="noopener noreferrer">View on GitHub</a>
+            </div>
+
+            <p class="download-pending-note">Status note: Direct GitHub Release binary asset hosting for v0.10.0 is pending final release publication on GitHub; the download button routes safely to the official GitHub Releases page.</p>
+
+            <div class="download-doc-links">
+              <a href="https://github.com/PratyushRaj03/AEGIS/blob/main/docs/WINDOWS_INSTALL_GUIDE.md" target="_blank" rel="noopener noreferrer">Installation Guide</a>
+              <a href="https://github.com/PratyushRaj03/AEGIS/blob/main/docs/RELEASE_NOTES_v0.10.0.md" target="_blank" rel="noopener noreferrer">v0.10.0 Release Notes</a>
+              <a href="https://github.com/PratyushRaj03/AEGIS/blob/main/docs/SECURITY.md" target="_blank" rel="noopener noreferrer">Security Controls</a>
+            </div>
+          </div>
+
+          <aside class="checksum-box">
+            <h3>Verify Windows Installer Checksum</h3>
+            <p>After downloading <code>AEGIS_Setup_0.10.0.exe</code>, verify its SHA-256 digest in Windows PowerShell before installing:</p>
+            <pre class="code-block" id="ps-command">Get-FileHash .\AEGIS_Setup_0.10.0.exe -Algorithm SHA256</pre>
+            <p>Expected staged <code>AEGIS_Setup_0.10.0.exe</code> SHA-256:</p>
+            <div class="code-block" id="sha-digest">6f2ab55a9e25a507012460d89578c2cb1da112dc3ee2a9015ccb1f4d3fa8900b</div>
+            <div class="checksum-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="copy-hash-cmd">Copy PowerShell Command</button>
+              <span class="copy-feedback" id="copy-feedback" aria-live="polite"></span>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="page-section" id="faq" aria-labelledby="faq-heading">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" id="faq-heading">Frequently asked technical questions.</h2>
+          <p class="section-lead">Answers derived strictly from the verified AEGIS v0.10.0 implementation and release notes.</p>
+        </div>
+
+        <div class="faq-list">
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-1">
+              <span>What is AEGIS?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-1" hidden>AEGIS is a standalone Python and PySide6 Windows cybersecurity investigation workstation combining PCAP/CSV network telemetry analysis, Scikit-learn ML models, cached public threat intelligence, cross-source event correlation, six specialized AI agents orchestrated with LangGraph, and PDF/JSON incident reporting.</div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-2">
+              <span>Is AEGIS free?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-2" hidden>AEGIS is developed openly on GitHub with no subscription fees, telemetry upload charges, or required third-party API keys for core offline workflows or built-in public threat-feed parsers.</div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-3">
+              <span>Which operating system is supported?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-3" hidden>The packaged AEGIS v0.10.0 release targets 64-bit Windows 10 and Windows 11 (x64) with per-user installation into %LOCALAPPDATA%\Programs\AEGIS requiring no Administrator elevation.</div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-4">
+              <span>Does AEGIS require an internet connection?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-4" hidden>No for core local analysis: PCAP, PCAPNG, and CSV ingestion, flow normalization, ML scoring, behavioral rules, correlation, deterministic six-agent workflows, and PDF/JSON reporting run offline. Internet connectivity is only required when opting in to fetch live public IOC feeds.</div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-5">
+              <span>What is Npcap used for?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-5" hidden>Npcap provides the Windows packet capture driver used strictly when an operator explicitly authorizes live interface capture (`npcap_live` mode) in Network Monitor. Offline PCAP/CSV ingestion and controlled loopback replay work even without Npcap installed.</div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-6">
+              <span>What network data formats can AEGIS import?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-6" hidden>AEGIS imports .pcap and .pcapng packet captures (extracting headers cleanly into bidirectional flows without persisting raw payloads) alongside .csv flow datasets such as CICIDS2017 and UNSW-NB15 and local security logs.</div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-7">
+              <span>Does AEGIS automatically confirm incidents?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-7" hidden>No. Machine-learning alerts and agent findings generate Suspected investigations and advisory recommendations only. Only an analyst can promote an incident from Suspected to Confirmed after reviewing grounded evidence.</div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-8">
+              <span>Does AEGIS use AI agents?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-8" hidden>Yes. A LangGraph StateGraph coordinates six specialized defensive agents (Network Monitoring, Threat Detection, Log Analysis, Threat Intelligence, Investigation, and Incident Response) with deterministic analysis fallbacks and optional local Ollama synthesis.</div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-9">
+              <span>Can I export investigation reports?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-9" hidden>Yes. Analysts can export structured PDF reports via ReportLab, machine-readable JSON dumps, and SHA-256 checksummed case packages with secret redaction and separated epistemic sections.</div>
+          </div>
+
+          <div class="faq-item">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-10">
+              <span>Where can I report issues?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-panel" id="faq-10" hidden>Bug reports, diagnostic exports from `AEGIS.exe --self-check`, and feature feedback can be submitted through the official GitHub issue tracker at github.com/PratyushRaj03/AEGIS/issues.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer" id="documentation">
+    <div class="container">
+      <div class="footer-grid">
+        <div>
+          <a class="brand-link" href="#top">
+            <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+              <path d="M32 8L52 16.5V31.5C52 44.3 43.3 53.6 32 57C20.7 53.6 12 44.3 12 31.5V16.5L32 8Z" stroke="var(--accent-cyan)" stroke-width="2.6" stroke-linejoin="round"/>
+              <path d="M24.5 34.5L32 23.5L39.5 34.5M27.3 31.2H36.7" stroke="var(--accent-cyan)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span class="brand-text">
+              <span class="brand-name">AEGIS</span>
+              <span class="brand-sub">Autonomous Cyber Threat Investigation System</span>
+            </span>
+          </a>
+          <p class="footer-desc">Native Windows defensive cybersecurity workstation combining packet telemetry, machine-learning detection, threat intelligence, and auditable multi-agent investigation.</p>
+        </div>
+
+        <div class="footer-col">
+          <h3>Workstation</h3>
+          <ul>
+            <li><a href="#overview">Platform Overview</a></li>
+            <li><a href="#capabilities">Core Capabilities</a></li>
+            <li><a href="#technology">Architecture</a></li>
+            <li><a href="#download">Download v0.10.0</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Documentation</h3>
+          <ul>
+            <li><a href="https://github.com/PratyushRaj03/AEGIS/blob/main/docs/WINDOWS_INSTALL_GUIDE.md" target="_blank" rel="noopener noreferrer">Windows Install Guide</a></li>
+            <li><a href="https://github.com/PratyushRaj03/AEGIS/blob/main/docs/RELEASE_NOTES_v0.10.0.md" target="_blank" rel="noopener noreferrer">Release Notes v0.10.0</a></li>
+            <li><a href="https://github.com/PratyushRaj03/AEGIS/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer">System Architecture</a></li>
+            <li><a href="https://github.com/PratyushRaj03/AEGIS/blob/main/docs/SECURITY.md" target="_blank" rel="noopener noreferrer">Security Controls</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3>Project &amp; Support</h3>
+          <ul>
+            <li><a href="https://github.com/PratyushRaj03/AEGIS" target="_blank" rel="noopener noreferrer">GitHub Repository</a></li>
+            <li><a href="https://github.com/PratyushRaj03/AEGIS/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a></li>
+            <li><a href="https://github.com/PratyushRaj03/AEGIS/issues" target="_blank" rel="noopener noreferrer">Issue Tracker &amp; Contact</a></li>
+            <li><a href="#security">Security Boundaries</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>AEGIS Workstation v0.10.0, maintained by PratyushRaj03</span>
+        <span>Defensive cybersecurity research &amp; incident investigation software</span>
+      </div>
+    </div>
+  </footer>
+
+  <script type="module" src="/src/scripts/main.js"></script>
+</body>
+</html>
