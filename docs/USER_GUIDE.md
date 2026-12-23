@@ -1,13 +1,13 @@
-# AEGIS Analyst User Guide (`v0.8.3`)
+# AEGIS Analyst User Guide (`v0.9.0`)
 
-AEGIS is a defensive local-first cybersecurity investigation workstation designed to turn offline network telemetry, CSV datasets, SHA-256 verified ML predictions, local threat intelligence, and multi-agent LangGraph workflows into auditable incident reports.
+AEGIS is a defensive local-first cybersecurity investigation workstation designed to turn offline network telemetry, CSV datasets, SHA-256 verified ML predictions, local threat intelligence, cross-source event correlation, and multi-agent LangGraph workflows into auditable incident reports.
 
 ---
 
 ## 1. First Launch & Built-In Models
 
 On initial launch of the installed Windows application:
-- AEGIS initializes its SQLite workstation database (`%LOCALAPPDATA%\AEGIS\data\aegis.db`, schema `7.0.0-phase7`).
+- AEGIS initializes its SQLite workstation database (`%LOCALAPPDATA%\AEGIS\data\aegis.db`, schema `9.0.0-phase9`, upgrading older `7.0.0-phase7` databases automatically with a pre-upgrade snapshot backup).
 - Seven pre-trained, SHA-256-verified ML models are seeded automatically from the read-only application bundle into `%LOCALAPPDATA%\AEGIS\data\models\`, with `aegis_flow_classifier v3` marked active.
 - If a model file is moved, deleted, or modified outside AEGIS, startup integrity checks flag that model as `incompatible` without crashing the workstation.
 
@@ -17,11 +17,11 @@ On initial launch of the installed Windows application:
 
 1. **Command Center:** View real-time database readiness, active model status, recent investigations, open incidents, and subsystem health indicators.
 2. **Network Monitor:** Import user-authorized `.pcap` / `.pcapng` files (header-only parsing, zero packet payload persistence) or normalized CSV flow datasets (`CICIDS2017`, `UNSW-NB15`, or custom flow CSVs) and inspect bidirectional flows and protocol telemetry charts.
-3. **Threat Detection:** Search and inspect persisted ML flow predictions, view model confidence or `IsolationForest` outlier scores with feature drivers, export sanitized CSV/JSON detection tables, or hand off detections directly into investigations or `Suspected` incidents.
-4. **Model Laboratory:** Train reproducible CPU models (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`, `IsolationForest`), verify `aegis.flow.v1` preprocessing audits, inspect cross-dataset generalization audits, and manage validated models.
-5. **Threat Intelligence & AI Agents:** Query offline JSON indicator feeds (plus strictly opt-in public HTTP adapters disabled by default) and run any of the 6 specialized defensive agents independently (`Network Monitoring`, `Threat Detection`, `Log Analysis`, `Threat Intelligence`, `Investigation`, `Incident Response`).
-6. **Investigation Lab:** Launch bounded LangGraph multi-agent investigations combining ML inference, network telemetry heuristics, rotating system logs, local IOCs, and advisory-only response planning. View strict separation between **Verified Facts**, **ML Predictions (`is_verified_incident=False`)**, **Agent Interpretations**, **Threat Intelligence**, and **Advisory Recommendations**.
-7. **Incident Reports:** Convert investigations into trackable cases (always starting in `Suspected` confirmation state awaiting analyst review), attach manual evidence or analyst notes, manage lifecycle transitions (`New -> Investigating -> Contained -> Resolved -> Closed`), and export SHA-256 verified 17-section **PDF** and **JSON** incident reports into `%LOCALAPPDATA%\AEGIS\data\reports\`.
+3. **Threat Detection:** Search, sort, and filter persisted ML flow predictions, inspect raw vs threshold-based decisions, submit persistent **Analyst Feedback** (`True Positive`, `False Positive`, `False Negative`, `Verified Benign`), export sanitized CSV/JSON detection tables, or hand off detections into investigations or `Suspected` incidents.
+4. **Model Laboratory:** Train CPU models, inspect preprocessing/leakage audits, run **Phase 9.1 Benchmarks, Platt Calibration (`Brier`/`ECE`) & KS/PSI Feature Drift Audits**, and explicitly **Promote to Production**.
+5. **Threat Intelligence & AI Agents:** Query offline JSON catalogs + deduplicated public feed caches (`CISA KEV`, `URLhaus`, `ThreatFox`, `Feodo Tracker`, strictly opt-in HTTPS sync or local snapshot import) and run any of the 6 specialized defensive agents independently.
+6. **Investigation Lab:** Launch bounded LangGraph multi-agent investigations sharing upstream context, contradictions, and information gaps via the shared blackboard, run standalone **Cross-Source Event Correlation**, explore the **Correlated Event Timeline** and interactive **Entity Relationship Graph**, and review evidence separated by epistemic tier.
+7. **Incident Reports:** Convert investigations into trackable cases (always starting in `Suspected` confirmation state), inspect **Incident Relationships**, record notes/conclusions, and export SHA-256 verified 17-section **PDF** and **JSON** reports into `%LOCALAPPDATA%\AEGIS\data\reports\`.
 
 ---
 

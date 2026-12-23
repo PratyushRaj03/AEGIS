@@ -263,6 +263,6 @@ def test_ui_all_ten_pages_minimum_size_and_updated_copy(
         lab = window.stack.currentWidget()
         assert isinstance(lab, ModelLaboratoryPage)
         assert "Simulated missing dataset error" in lab._eval_audit_viewer.toPlainText()
-        assert lab._tabs.count() == 6
+        assert lab._tabs.count() == 7
     finally:
         window.close()

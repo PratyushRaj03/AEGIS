@@ -114,3 +114,11 @@ powershell -ExecutionPolicy Bypass -File packaging\build_release.ps1
 # 3. Run clean-environment installer lifecycle validation (install, self-check, GUI boot, upgrade, uninstall, reinstall)
 powershell -ExecutionPolicy Bypass -File scripts\validate_installer_lifecycle.ps1
 ```
+
+---
+
+## 7. Phase 9 SQLite Schema v9 Migrations, Rollback & Feature Notes
+
+- **Schema `9.0.0-phase9`:** Opening an existing Phase 1–8 database (`data/aegis.db`) automatically creates a consistent SQLite snapshot in `data/backups/pre_upgrade_<prior>_<timestamp>.db` before applying additive Phase 9 tables and `trained_models` governance columns (`promotion_stage`, `is_calibrated`, `calibration_method`, `custom_threshold`).
+- **Safe Rollback:** `DatabaseManager.rollback_phase9_schema(target_version="7.0.0-phase7")` drops Phase 9 additive tables cleanly while preserving all Phase 1–8 incidents, investigations, evidence, reports, flows, and trained models.
+- **Public Threat Feeds Offline Testing:** Use `ThreatIntelService.ingest_local_feed_snapshot(feed_key, path)` to load local KEV/URLhaus/ThreatFox/Feodo JSON/CSV files completely offline; live external feed sync remains blocked unless `opt_in_external=True` is passed explicitly.
