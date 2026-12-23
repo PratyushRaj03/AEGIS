@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -74,6 +75,7 @@ class NetworkMonitorPage(BasePage):
     """Operational Phase 2 workspace for PCAP telemetry, charts, flows, and CSV datasets."""
 
     telemetry_updated = Signal()
+    _live_stats_signal = Signal(dict)
 
     def __init__(
         self,
@@ -90,8 +92,11 @@ class NetworkMonitorPage(BasePage):
         self._workers = worker_coordinator
         self._ml = ml_service
         self._live_monitor = live_monitor_service
+        self._active_mon_uid: str | None = None
+        self._adapter_labels: dict[str, str] = {}
+        self._live_stats_signal.connect(self._apply_live_stats, Qt.ConnectionType.QueuedConnection)
         self._monitor_timer = QTimer(self)
-        self._monitor_timer.setInterval(750)
+        self._monitor_timer.setInterval(250)
         self._monitor_timer.timeout.connect(self._poll_live_monitor_stats)
         self._ml_model_ids: list[int] = []
         self._active_worker = None
@@ -238,7 +243,7 @@ class NetworkMonitorPage(BasePage):
 
         banner = QLabel(
             "Privacy Guardrail: Automatic background capture & promiscuous sniffing are DISABLED. "
-            "Explicit analyst authorization is required before starting live monitor or replay."
+            "Explicit analyst authorization is required before starting live NIC sniff or replay."
         )
         banner.setObjectName("MutedText")
         banner.setWordWrap(True)
@@ -253,12 +258,20 @@ class NetworkMonitorPage(BasePage):
         row1.addWidget(self._mon_auth_toggle)
 
         self._mon_mode_combo = QComboBox()
-        self._mon_mode_combo.addItem("Controlled Loopback/PCAP Replay", "pcap_replay")
         self._mon_mode_combo.addItem("Authorized Npcap Live Sniff", "npcap_live")
+        self._mon_mode_combo.addItem("Controlled Loopback/PCAP Replay", "pcap_replay")
+        self._mon_mode_combo.currentIndexChanged.connect(self._on_monitor_mode_changed)
         row1.addWidget(self._mon_mode_combo)
 
         self._mon_iface_combo = QComboBox()
+        self._mon_iface_combo.currentIndexChanged.connect(self._on_monitor_iface_changed)
         row1.addWidget(self._mon_iface_combo, 1)
+
+        self._mon_refresh_ifaces_btn = GlassButton(
+            "Refresh Adapters", variant="secondary", icon_name="refresh"
+        )
+        self._mon_refresh_ifaces_btn.clicked.connect(self._refresh_live_monitor_panel)
+        row1.addWidget(self._mon_refresh_ifaces_btn)
 
         self._mon_filter_edit = GlassInput("Optional safe BPF filter (e.g. tcp or port 443)...")
         row1.addWidget(self._mon_filter_edit, 1)
@@ -266,6 +279,9 @@ class NetworkMonitorPage(BasePage):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
+        self._mon_state_badge = GlassBadge("IDLE", "standby")
+        btn_row.addWidget(self._mon_state_badge)
+
         self._mon_start_btn = GlassButton("Start Monitor", variant="primary", icon_name="play")
         self._mon_start_btn.clicked.connect(self._on_start_monitor_clicked)
         self._mon_pause_btn = GlassButton("Pause", variant="secondary")
@@ -279,31 +295,84 @@ class NetworkMonitorPage(BasePage):
         btn_row.addWidget(self._mon_resume_btn)
         btn_row.addWidget(self._mon_stop_btn)
 
-        self._mon_live_lbl = QLabel("Session: Idle · Packets: 0 · Dropped: 0 · Flows: 0")
+        self._mon_live_lbl = QLabel(
+            "Session: Idle · Packets: 0 · Dropped: 0 · Flows: 0 · Queue: 0/512"
+        )
         self._mon_live_lbl.setObjectName("MonoText")
+        self._mon_live_lbl.setWordWrap(True)
         btn_row.addWidget(self._mon_live_lbl, 1)
         layout.addLayout(btn_row)
 
+        self._mon_error_lbl = QLabel("")
+        self._mon_error_lbl.setWordWrap(True)
+        self._mon_error_lbl.setVisible(False)
+        self._mon_error_lbl.setStyleSheet(
+            f"background-color: {COLORS['accent_red_dim']};"
+            f"color: {COLORS['accent_red']};"
+            "border: 1px solid #642128;"
+            "border-radius: 6px;"
+            "padding: 6px 10px;"
+            "font-size: 12px;"
+        )
+        layout.addWidget(self._mon_error_lbl)
+
         self._mon_sessions_table = GlassTable(
             0,
-            7,
+            8,
             headers=[
                 "Session UID",
                 "Mode",
-                "Interface",
+                "Adapter / Interface",
                 "Filter",
                 "Status",
                 "Packets / Drops",
                 "Flows",
+                "Started / Detail",
             ],
         )
         hdr = self._mon_sessions_table.horizontalHeader()
         for col in (0, 1, 3, 4, 5, 6):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
         layout.addWidget(self._mon_sessions_table, 1)
+
+        self._apply_monitor_button_states("IDLE")
         self._refresh_live_monitor_panel()
         return tab
+
+    def _on_monitor_mode_changed(self) -> None:
+        self._on_monitor_iface_changed()
+
+    def _on_monitor_iface_changed(self) -> None:
+        dev_id = str(self._mon_iface_combo.currentData() or self._mon_iface_combo.currentText())
+        self._mon_iface_combo.setToolTip(f"Device ID: {dev_id}")
+
+    def _apply_monitor_button_states(self, state: str) -> None:
+        s = state.upper()
+        badge_map = {
+            "IDLE": ("IDLE", "standby"),
+            "INITIALIZED": ("IDLE", "standby"),
+            "STARTING": ("STARTING", "info"),
+            "RUNNING": ("RUNNING", "live"),
+            "PAUSED": ("PAUSED", "standby"),
+            "STOPPING": ("STOPPING", "info"),
+            "STOPPED": ("STOPPED", "standby"),
+            "FAILED": ("FAILED", "error"),
+        }
+        b_txt, b_var = badge_map.get(s, (s, "standby"))
+        self._mon_state_badge.set_state(b_txt, b_var)
+
+        can_start = s in {"IDLE", "INITIALIZED", "STOPPED", "FAILED"}
+        self._mon_start_btn.setEnabled(can_start)
+        self._mon_pause_btn.setEnabled(s == "RUNNING")
+        self._mon_resume_btn.setEnabled(s == "PAUSED")
+        self._mon_stop_btn.setEnabled(s in {"RUNNING", "PAUSED"})
+        self._mon_mode_combo.setEnabled(can_start)
+        self._mon_iface_combo.setEnabled(can_start)
+        self._mon_refresh_ifaces_btn.setEnabled(can_start)
+        self._mon_auth_toggle.setEnabled(can_start)
+        self._mon_filter_edit.setEnabled(can_start)
 
     def _refresh_live_monitor_panel(self) -> None:
         if self._live_monitor is None:
@@ -311,17 +380,39 @@ class NetworkMonitorPage(BasePage):
             return
         caps = self._live_monitor.get_capabilities()
         if caps.npcap_available:
-            self._mon_npcap_badge.set_state("NPCAP READY", "live")
+            self._mon_npcap_badge.set_state(f"NPCAP READY ({caps.npcap_service_state})", "live")
+            npcap_idx = self._mon_mode_combo.findData("npcap_live")
+            if npcap_idx >= 0 and self._active_mon_uid is None:
+                self._mon_mode_combo.setCurrentIndex(npcap_idx)
         else:
-            self._mon_npcap_badge.set_state("NPCAP MISSING · REPLAY OK", "info")
-        cur_iface = self._mon_iface_combo.currentText()
+            lbl = (
+                "NPCAP SERVICE STOPPED"
+                if caps.npcap_service_state == "STOPPED"
+                else "NPCAP MISSING · REPLAY ONLY"
+            )
+            self._mon_npcap_badge.set_state(lbl, "info")
+            rep_idx = self._mon_mode_combo.findData("pcap_replay")
+            if rep_idx >= 0 and self._active_mon_uid is None:
+                self._mon_mode_combo.setCurrentIndex(rep_idx)
+
+        self._mon_npcap_badge.setToolTip(caps.driver_summary)
+        cur_dev = self._mon_iface_combo.currentData()
         self._mon_iface_combo.clear()
-        for iface in caps.interfaces:
-            self._mon_iface_combo.addItem(iface, iface)
-        if cur_iface:
-            idx = self._mon_iface_combo.findText(cur_iface)
+        self._adapter_labels.clear()
+        if caps.interface_details:
+            for info in caps.interface_details:
+                self._adapter_labels[info.device_id] = info.display_label
+                self._mon_iface_combo.addItem(info.display_label, info.device_id)
+        else:
+            for iface in caps.interfaces:
+                self._adapter_labels[iface] = iface
+                self._mon_iface_combo.addItem(iface, iface)
+
+        if cur_dev:
+            idx = self._mon_iface_combo.findData(cur_dev)
             if idx >= 0:
                 self._mon_iface_combo.setCurrentIndex(idx)
+        self._on_monitor_iface_changed()
         self._refresh_monitor_sessions_table()
 
     def _refresh_monitor_sessions_table(self) -> None:
@@ -330,15 +421,57 @@ class NetworkMonitorPage(BasePage):
         sessions = self._live_monitor.list_sessions(limit=25)
         self._mon_sessions_table.setRowCount(len(sessions))
         for row, s in enumerate(sessions):
+            friendly = self._adapter_labels.get(s.interface_name, s.interface_name)
+            detail_txt = (
+                s.error_message[:64]
+                if s.error_message
+                else (s.started_at.strftime("%H:%M:%S UTC") if s.started_at else "—")
+            )
             self._mon_sessions_table.setItem(row, 0, QTableWidgetItem(s.session_uid[:12]))
             self._mon_sessions_table.setItem(row, 1, QTableWidgetItem(s.mode))
-            self._mon_sessions_table.setItem(row, 2, QTableWidgetItem(s.interface_name))
+            iface_item = QTableWidgetItem(friendly)
+            iface_item.setToolTip(s.interface_name)
+            self._mon_sessions_table.setItem(row, 2, iface_item)
             self._mon_sessions_table.setItem(row, 3, QTableWidgetItem(s.capture_filter or "none"))
             self._mon_sessions_table.setItem(row, 4, QTableWidgetItem(s.status.upper()))
             self._mon_sessions_table.setItem(
                 row, 5, QTableWidgetItem(f"{s.packets_received} / {s.packets_dropped} drop")
             )
             self._mon_sessions_table.setItem(row, 6, QTableWidgetItem(str(s.flows_emitted)))
+            self._mon_sessions_table.setItem(row, 7, QTableWidgetItem(detail_txt))
+
+    def _apply_live_stats(self, st: dict[str, Any]) -> None:
+        uid = str(st.get("session_uid", ""))
+        if self._active_mon_uid is not None and uid and uid != self._active_mon_uid:
+            return
+        status_str = str(st.get("status", "idle")).upper()
+        self._apply_monitor_button_states(status_str)
+        pause_tag = (
+            f" ({st['pause_mode']})"
+            if status_str == "PAUSED" and st.get("pause_mode") not in (None, "none")
+            else ""
+        )
+        iface_txt = str(st.get("interface_label") or st.get("interface_name") or "")
+        self._mon_live_lbl.setText(
+            f"Session {uid[:8]} [{status_str}{pause_tag}] · {iface_txt} · "
+            f"Mode: {st.get('mode')} · Worker: {st.get('worker_status', status_str.lower())} · "
+            f"Packets: {st.get('packets_received', 0)} · Dropped: {st.get('packets_dropped', 0)} · "
+            f"Flows: {st.get('flows_emitted', 0)} · "
+            f"Queue: {st.get('queue_size', 0)}/{st.get('queue_maxsize', 512)}"
+        )
+        err = st.get("error_message")
+        if err:
+            self._mon_error_lbl.setText(f"Capture Error: {err}")
+            self._mon_error_lbl.setVisible(True)
+        elif status_str == "RUNNING":
+            self._mon_error_lbl.setVisible(False)
+
+        if status_str in {"STOPPED", "FAILED"}:
+            self._monitor_timer.stop()
+            self._active_mon_uid = None
+            self._refresh_monitor_sessions_table()
+            self.reload_all_views()
+            self.telemetry_updated.emit()
 
     def _poll_live_monitor_stats(self) -> None:
         if self._live_monitor is None:
@@ -347,50 +480,74 @@ class NetworkMonitorPage(BasePage):
         st = self._live_monitor.get_active_stats()
         if st is None:
             self._monitor_timer.stop()
+            if self._active_mon_uid is not None:
+                self._active_mon_uid = None
+                sessions = self._live_monitor.list_sessions(limit=1)
+                if sessions and sessions[0].error_message:
+                    self._apply_monitor_button_states("FAILED")
+                    self._mon_error_lbl.setText(f"Capture Error: {sessions[0].error_message}")
+                    self._mon_error_lbl.setVisible(True)
+                else:
+                    self._apply_monitor_button_states("STOPPED")
             self._refresh_monitor_sessions_table()
-            self.reload_all_views()
             return
-        self._mon_live_lbl.setText(
-            f"Session {st['session_uid'][:8]} [{st['status'].upper()}] · "
-            f"Packets: {st['packets_received']} · Dropped: {st['packets_dropped']} · "
-            f"Flows: {st['flows_emitted']} · Queue: {st['queue_size']}/{st['queue_maxsize']}"
-        )
-        if st["status"] in {"stopped", "failed"}:
-            self._monitor_timer.stop()
-            self._refresh_monitor_sessions_table()
-            self.reload_all_views()
-            self.telemetry_updated.emit()
+        self._apply_live_stats(st)
 
     def _on_start_monitor_clicked(self) -> None:
         if self._live_monitor is None:
             return
+        self._mon_error_lbl.setVisible(False)
+        selected_dev = str(
+            self._mon_iface_combo.currentData() or self._mon_iface_combo.currentText() or ""
+        )
+        mode = str(self._mon_mode_combo.currentData() or "npcap_live")
+        if mode == "pcap_replay" and not selected_dev:
+            selected_dev = "loopback-replay"
+        self._apply_monitor_button_states("STARTING")
+        self._mon_live_lbl.setText(f"Opening {mode} on {self._mon_iface_combo.currentText()}...")
         try:
-            self._live_monitor.start_session(
-                interface_name=self._mon_iface_combo.currentText() or "loopback-replay",
+            rec = self._live_monitor.start_session(
+                interface_name=selected_dev,
                 operator_authorized=self._mon_auth_toggle.isChecked(),
                 capture_filter=self._mon_filter_edit.text(),
-                mode=str(self._mon_mode_combo.currentData() or "pcap_replay"),
-                packet_delay_sec=0.01,
+                mode=mode,
+                packet_delay_sec=0.05 if mode == "pcap_replay" else 0.0,
+                on_stats=lambda st: self._live_stats_signal.emit(st),
             )
+            self._active_mon_uid = rec.session_uid
             self._monitor_timer.start()
             self._poll_live_monitor_stats()
         except Exception as exc:
-            QMessageBox.warning(self, "Monitor Authorization / Driver Notice", str(exc))
+            self._active_mon_uid = None
+            self._apply_monitor_button_states("FAILED")
+            self._mon_error_lbl.setText(f"Start Monitor Failed: {exc}")
+            self._mon_error_lbl.setVisible(True)
+            self._refresh_monitor_sessions_table()
+            QMessageBox.warning(self, "Monitor Start Failed", str(exc))
 
     def _on_pause_monitor_clicked(self) -> None:
         if self._live_monitor is not None:
-            self._live_monitor.pause_session()
-            self._poll_live_monitor_stats()
+            st = self._live_monitor.pause_session()
+            if st is not None:
+                self._apply_live_stats(st)
+            self._refresh_monitor_sessions_table()
 
     def _on_resume_monitor_clicked(self) -> None:
         if self._live_monitor is not None:
-            self._live_monitor.resume_session()
-            self._poll_live_monitor_stats()
+            st = self._live_monitor.resume_session()
+            if st is not None:
+                self._apply_live_stats(st)
+            self._refresh_monitor_sessions_table()
 
     def _on_stop_monitor_clicked(self) -> None:
         if self._live_monitor is not None:
-            self._live_monitor.stop_session()
-            self._poll_live_monitor_stats()
+            self._apply_monitor_button_states("STOPPING")
+            st = self._live_monitor.stop_session()
+            if st is not None:
+                self._apply_live_stats(st)
+            else:
+                self._apply_monitor_button_states("STOPPED")
+            self._refresh_monitor_sessions_table()
             self.telemetry_updated.emit()
 
     def _create_plot_widget(self, title: str, y_label: str) -> pg.PlotWidget:
@@ -778,6 +935,8 @@ class NetworkMonitorPage(BasePage):
         self._refresh_ml_model_selector()
         self.refresh_flow_table()
         self._refresh_datasets_and_jobs()
+        if self._live_monitor is not None and self._live_monitor.get_active_stats() is None:
+            self._refresh_monitor_sessions_table()
 
     def _refresh_ml_model_selector(self) -> None:
         self._ml_model_combo.clear()

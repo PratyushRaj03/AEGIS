@@ -280,7 +280,10 @@ class MainWindow(QMainWindow):
             page.models_updated.connect(self.refresh_status)
             return page
         if module.key == "system_logs":
-            return SystemLogsPage(self._context.status_service)
+            return SystemLogsPage(
+                self._context.status_service,
+                live_monitor_service=self._context.live_monitor_service,
+            )
         if module.key == "settings":
             page = SettingsPage(self._context.settings)
             page.about_requested.connect(self._show_about_dialog)
@@ -343,7 +346,11 @@ class MainWindow(QMainWindow):
             self.toast._reposition()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        """Cancel and wait for active background workers before closing the window."""
+        """Stop active live monitors and wait for background workers before closing."""
+        try:
+            self._context.live_monitor_service.stop_session()
+        except Exception as exc:
+            logger.debug("Live monitor close notice: %s", exc)
         self.worker_coordinator.shutdown()
         super().closeEvent(event)
 

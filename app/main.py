@@ -60,9 +60,7 @@ def _set_windows_app_user_model_id() -> None:
     if os.name != "nt":
         return
     with contextlib.suppress(Exception):
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "AEGIS.Security.Workstation"
-        )
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AEGIS.Security.Workstation")
 
 
 def _resolve_app_icon_path(assets_dir: Path | None = None) -> Path | None:
@@ -124,6 +122,7 @@ def run_self_check() -> int:
         snapshot = context.status_service.build_snapshot()
         modules = context.status_service.list_modules()
         agents = context.agent_service.list_agents()
+        capture_diag = context.live_monitor_service.get_diagnostics_summary()
         is_ok = audit["incompatible"] == 0 and snapshot.database_connected
         report = {
             "status": "ok" if is_ok else "warn",
@@ -138,6 +137,12 @@ def run_self_check() -> int:
             "models_incompatible": audit["incompatible"],
             "agents_count": len(agents),
             "modules_count": len(modules),
+            "capture_capabilities": {
+                "npcap_available": bool(capture_diag.get("npcap_available", False)),
+                "npcap_service_state": str(capture_diag.get("npcap_service_state", "unknown")),
+                "scapy_use_pcap": bool(capture_diag.get("scapy_use_pcap", False)),
+                "adapters_count": int(capture_diag.get("adapters_count", 0)),
+            },
             "model_issues": audit["issues"],
         }
         report_text = json.dumps(report, indent=2)

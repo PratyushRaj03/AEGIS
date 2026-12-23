@@ -1,0 +1,10 @@
+# AEGIS Windows Release Checksums (SHA-256)
+# Verify in Windows PowerShell: Get-FileHash .\AEGIS_Setup_0.10.1.exe -Algorithm SHA256
+
+## v0.10.1 (2026-12-23)
+bf5da21d790003ecb511b9957ec82918d1bbab4580dcffdcbbe89453fba5f9fc  AEGIS_Setup_0.10.1.exe  (111,577,075 bytes / 106.41 MB)
+ebc82fdcf3a3cdfec62ef0029f363dd48b299bff0e1ff90fb7c62ff03581eeed  AEGIS.exe  (38,037,509 bytes / 36.28 MB)
+
+## v0.10.0 (2026-12-23)
+6f2ab55a9e25a507012460d89578c2cb1da112dc3ee2a9015ccb1f4d3fa8900b  AEGIS_Setup_0.10.0.exe  (111,553,595 bytes / 106.39 MB)
+aaf205c44410873f889cf51de8b15905ce66b878cbb22706c30b0cb3445de23f  AEGIS.exe  (38,018,516 bytes / 36.26 MB)

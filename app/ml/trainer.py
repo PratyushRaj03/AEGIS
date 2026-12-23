@@ -99,11 +99,7 @@ class TrainingConfig(BaseModel):
     @property
     def model_type(self) -> ModelType:
         """Infer supervised vs anomaly detection from selected algorithm."""
-        return (
-            "anomaly_detection"
-            if self.algorithm == "isolation_forest"
-            else "supervised"
-        )
+        return "anomaly_detection" if self.algorithm == "isolation_forest" else "supervised"
 
 
 @dataclass(slots=True)
@@ -207,6 +203,16 @@ def train_ml_pipeline(
 
     if is_supervised:
         if y_series is None or len(class_dist) < 2:
+            if class_dist:
+                only_label, only_count = next(iter(class_dist.items()))
+                raise MLError(
+                    "Supervised threat classification requires at least 2 distinct label classes "
+                    f"in the dataset (found only 1 class: '{only_label}' across {only_count:,} "
+                    "rows). Baseline-only captures (such as CICIDS2017 Monday traffic) contain "
+                    "no attack examples to separate classes. Use a dataset with both benign and "
+                    "attack labels for supervised training, or switch Model Type to Unsupervised "
+                    "Anomaly Detection (Isolation Forest)."
+                )
             raise MLError(
                 "Supervised threat classification requires at least 2 distinct label classes "
                 f"in the dataset (found {len(class_dist)})."
@@ -405,17 +411,13 @@ def train_ml_pipeline(
         val_metrics = evaluate_anomaly_split(
             va_scores,
             va_raw,
-            y_true_labels=splits.y_val.astype(str).tolist()
-            if splits.y_val is not None
-            else None,
+            y_true_labels=splits.y_val.astype(str).tolist() if splits.y_val is not None else None,
             score_threshold=0.0,
         )
         test_metrics = evaluate_anomaly_split(
             te_scores,
             te_raw,
-            y_true_labels=splits.y_test.astype(str).tolist()
-            if splits.y_test is not None
-            else None,
+            y_true_labels=splits.y_test.astype(str).tolist() if splits.y_test is not None else None,
             score_threshold=0.0,
         )
         feat_importance = []
