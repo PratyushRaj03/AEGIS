@@ -101,3 +101,10 @@ AEGIS is designed as an offline-first, defensive cybersecurity desktop workstati
 - **At-Rest Data Protection:** `data/aegis.db` (SQLite) and exported `data/reports/` (PDF/JSON/CSV) are stored unencrypted on local disk and rely on OS account file permissions rather than application-managed SQLCipher/file encryption.
 - **Worker Cancellation Latency:** Long-running native scikit-learn Cython calls or blocking HTTP sockets cannot be preempted mid-call in Python; detached worker signals are disconnected immediately so destroyed UI widgets are never accessed while OS calls unwind cleanly.
 - Statistical ML models remain limited by capture distribution shift (`Cross-Dataset Audit`), and external HTTP threat-intel lookups remain subject to upstream provider accuracy and DNS rebinding risks when opted in.
+
+---
+
+## 10. Phase 9 Security & Epistemic Controls
+
+- **Public Feed Ingestion & Zero-Upload Guarantee (`app/intel/feeds.py`, `threat_intel_service.py`):** All public feed URLs (`CISA KEV`, `URLhaus`, `ThreatFox`, `Feodo Tracker`) are validated via `validate_http_url(allow_private_hosts=False)`, disallow HTTP redirects (`NoRedirectHandler`), enforce a strict `15 MB` response cap, reject binary NUL payloads and `javascript:`/`data:` URLs or URLs containing embedded userinfo (`user:pass@`), and execute **only** on explicit analyst opt-in without transmitting any local telemetry or flow IPs outbound.
+- **Non-Causal Correlation & Feedback Integrity (`app/correlation/engine.py`, `app/ml/advanced_evaluation.py`):** Every correlation cluster carries an explicit non-causal disclaimer, tracks `correlation_confidence` independently of `ml_confidence`, deduplicates evidence by immutable `(source_type, source_ref, source_hash)`, preserves `IsolationForest` scores as non-probabilistic outlier metrics, and gates production model promotion behind analyst review and SHA-256 verification.

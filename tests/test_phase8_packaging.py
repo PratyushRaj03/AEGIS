@@ -191,7 +191,7 @@ def test_cli_flags_and_headless_self_check(
         assert rc == 0
         report = json.loads((tmp_path / "logs" / "self_check.json").read_text(encoding="utf-8"))
         assert report["status"] == "ok"
-        assert report["schema_version"] == "7.0.0-phase7"
+        assert report["schema_version"] == "9.0.0-phase9"
         assert report["agents_count"] == 6
         assert report["modules_count"] == 10
     finally:

@@ -19,10 +19,11 @@ from app.agents.threat_intel_agent import (
     _is_private_or_reserved_ip,
 )
 from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
-from app.core.exceptions import AgentError
+from app.core.exceptions import AgentError, WorkerCancelledError
 from app.core.paths import AppPaths, ensure_within_directory
 from app.core.security import redact_url_for_display
 from app.database.database import DatabaseManager
+from app.intel.feeds import PUBLIC_FEED_SPECS, fetch_public_feed_bytes, parse_feed_payload
 from app.services.agent_service import AgentService
 
 logger = get_logger("services.threat_intel")
@@ -640,4 +641,258 @@ class ThreatIntelService:
             "recent_matches": recent_matches,
             "unverified_lookups": unverified_lookups,
             "recent_activity": recent_activity,
+            "cached_feed_iocs": self._database.count_active_cached_iocs(),
         }
+
+    # ------------------------------------------------------------------
+    # Phase 9.2: Free Public Feed Management & Deduplicated SQLite Cache
+    # ------------------------------------------------------------------
+
+    def ensure_default_feeds_registered(self) -> list[Any]:
+        """Seed metadata for free/public no-key TI feeds cleanly without network access."""
+        feeds = []
+        for spec in PUBLIC_FEED_SPECS.values():
+            rec = self._database.upsert_threat_intel_feed(
+                feed_key=spec.feed_key,
+                feed_name=spec.feed_name,
+                source_url=spec.source_url,
+                license_terms=spec.license_terms,
+                ioc_types=list(spec.ioc_types),
+                enabled=True,
+                opt_in_required=spec.opt_in_required,
+                cache_ttl_sec=spec.cache_ttl_sec,
+            )
+            feeds.append(rec)
+        return feeds
+
+    def list_public_feeds(self) -> list[dict[str, Any]]:
+        """Return configured public TI feeds with sync timestamps and cache counts."""
+        self.ensure_default_feeds_registered()
+        rows = self._database.list_threat_intel_feeds()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            spec = PUBLIC_FEED_SPECS.get(row.feed_key)
+            try:
+                ioc_types = json.loads(row.ioc_types_json or "[]")
+            except json.JSONDecodeError:
+                ioc_types = []
+            out.append(
+                {
+                    "feed_key": row.feed_key,
+                    "feed_name": row.feed_name,
+                    "source_url": row.source_url,
+                    "license_terms": row.license_terms,
+                    "ioc_types": ioc_types,
+                    "enabled": bool(row.enabled),
+                    "opt_in_required": bool(row.opt_in_required),
+                    "cache_ttl_sec": row.cache_ttl_sec,
+                    "last_status": row.last_status,
+                    "last_fetch_at": (
+                        row.last_fetch_at.isoformat(timespec="seconds")
+                        if row.last_fetch_at
+                        else "never"
+                    ),
+                    "error_message": row.error_message or "",
+                    "ioc_count": row.ioc_count,
+                    "feed_sha256": row.feed_sha256,
+                    "description": spec.description if spec else "",
+                }
+            )
+        return out
+
+    def set_public_feed_enabled(self, feed_key: str, enabled: bool) -> None:
+        self.ensure_default_feeds_registered()
+        self._database.set_threat_intel_feed_enabled(feed_key, enabled)
+
+    def update_public_feed(
+        self,
+        feed_key: str,
+        *,
+        opt_in_external: bool = False,
+        progress_callback: Callable[[int, str], None] | None = None,
+        cancel_event: Event | None = None,
+    ) -> dict[str, Any]:
+        """Download and ingest one opted-in public feed into the deduplicated offline cache."""
+        self.ensure_default_feeds_registered()
+        spec = PUBLIC_FEED_SPECS.get(feed_key)
+        if spec is None:
+            raise AgentError(f"Unsupported public TI feed '{feed_key}'.")
+        if not opt_in_external:
+            raise AgentError(
+                f"External sync for '{feed_key}' blocked: analyst opt-in is required."
+            )
+
+        if progress_callback:
+            progress_callback(15, f"Fetching public feed '{spec.feed_name}'...")
+
+        now_dt = datetime.now(UTC)
+        try:
+            raw_bytes, digest = fetch_public_feed_bytes(
+                spec,
+                opt_in_external=True,
+                cancel_event=cancel_event,
+            )
+            if progress_callback:
+                progress_callback(55, f"Parsing & normalizing IOCs from '{spec.feed_key}'...")
+            parsed = parse_feed_payload(feed_key, raw_bytes, now=now_dt)
+            counts = self._database.upsert_threat_intel_iocs(parsed)
+            self._database.upsert_threat_intel_feed(
+                feed_key=spec.feed_key,
+                feed_name=spec.feed_name,
+                source_url=spec.source_url,
+                license_terms=spec.license_terms,
+                ioc_types=list(spec.ioc_types),
+                cache_ttl_sec=spec.cache_ttl_sec,
+                last_status="ok",
+                last_fetch_at=now_dt,
+                error_message=None,
+                ioc_count=len(parsed),
+                feed_sha256=digest,
+            )
+            self._database.record_system_event(
+                level="INFO",
+                source="services.threat_intel",
+                title=f"TI Public Feed Updated: {spec.feed_key}",
+                detail=(
+                    f"parsed={len(parsed)} | inserted={counts['inserted']} "
+                    f"updated={counts['updated']} | sha256={digest[:16]}"
+                ),
+                is_demo=False,
+            )
+            if progress_callback:
+                progress_callback(100, f"Feed '{spec.feed_key}' cached ({len(parsed)} IOCs).")
+            return {
+                "feed_key": spec.feed_key,
+                "status": "ok",
+                "parsed": len(parsed),
+                "inserted": counts["inserted"],
+                "updated": counts["updated"],
+                "sha256": digest,
+            }
+        except WorkerCancelledError as exc:
+            self._database.upsert_threat_intel_feed(
+                feed_key=spec.feed_key,
+                feed_name=spec.feed_name,
+                source_url=spec.source_url,
+                license_terms=spec.license_terms,
+                ioc_types=list(spec.ioc_types),
+                last_status="cancelled",
+                error_message=str(exc),
+            )
+            raise
+        except Exception as exc:
+            safe_err = redact_sensitive_text(str(exc))
+            self._database.upsert_threat_intel_feed(
+                feed_key=spec.feed_key,
+                feed_name=spec.feed_name,
+                source_url=spec.source_url,
+                license_terms=spec.license_terms,
+                ioc_types=list(spec.ioc_types),
+                last_status="failed",
+                last_fetch_at=now_dt,
+                error_message=safe_err,
+            )
+            self._database.record_system_event(
+                level="WARNING",
+                source="services.threat_intel",
+                title=f"TI Public Feed Unavailable: {spec.feed_key}",
+                detail=f"{safe_err} (existing cached IOCs preserved cleanly).",
+                is_demo=False,
+            )
+            raise AgentError(safe_err) from exc
+
+    def ingest_local_feed_snapshot(
+        self,
+        feed_key: str,
+        file_path: Path | str,
+    ) -> dict[str, Any]:
+        """Offline import of a downloaded CISA KEV / URLhaus / ThreatFox / Feodo file."""
+        self.ensure_default_feeds_registered()
+        spec = PUBLIC_FEED_SPECS.get(feed_key)
+        if spec is None:
+            raise AgentError(f"Unsupported feed format '{feed_key}'.")
+        src = Path(file_path).expanduser().resolve()
+        if not src.exists() or not src.is_file():
+            raise AgentError(f"Offline feed snapshot not found: {src.name}")
+        if src.stat().st_size > _MAX_IMPORT_BYTES:
+            raise AgentError(f"Offline feed snapshot '{src.name}' exceeds 10 MB safety limit.")
+        payload = src.read_bytes()
+        parsed = parse_feed_payload(feed_key, payload)
+        counts = self._database.upsert_threat_intel_iocs(parsed)
+        now_dt = datetime.now(UTC)
+        self._database.upsert_threat_intel_feed(
+            feed_key=spec.feed_key,
+            feed_name=spec.feed_name,
+            source_url=spec.source_url,
+            license_terms=spec.license_terms,
+            ioc_types=list(spec.ioc_types),
+            last_status="offline_imported",
+            last_fetch_at=now_dt,
+            error_message=None,
+            ioc_count=len(parsed),
+        )
+        return {
+            "feed_key": feed_key,
+            "parsed": len(parsed),
+            "inserted": counts["inserted"],
+            "updated": counts["updated"],
+        }
+
+    def search_cached_iocs(
+        self,
+        *,
+        query: str = "",
+        ioc_type: str = "ALL",
+        source_feed: str = "ALL",
+        include_expired: bool = False,
+        limit: int = 250,
+    ) -> list[dict[str, Any]]:
+        """Query deduplicated cached TI IOCs offline cleanly."""
+        self._database.purge_expired_iocs()
+        rows = self._database.search_threat_intel_iocs(
+            query=query,
+            ioc_type=ioc_type,
+            source_feed=source_feed,
+            include_expired=include_expired,
+            limit=limit,
+        )
+        results: list[dict[str, Any]] = []
+        now = datetime.now(UTC)
+        for row in rows:
+            expired = bool(
+                row.expires_at is not None
+                and (
+                    row.expires_at.replace(tzinfo=UTC)
+                    if row.expires_at.tzinfo is None
+                    else row.expires_at
+                )
+                <= now
+            )
+            try:
+                sources = json.loads(row.sources_json or "[]")
+            except json.JSONDecodeError:
+                sources = [row.source_feed]
+            results.append(
+                {
+                    "id": row.id,
+                    "ioc_type": row.ioc_type,
+                    "canonical_value": row.canonical_value,
+                    "severity": row.severity,
+                    "confidence": row.confidence,
+                    "source_feed": row.source_feed,
+                    "sources": sources,
+                    "provenance_url": row.provenance_url,
+                    "description": row.description,
+                    "first_seen_at": (
+                        row.first_seen_at.isoformat(timespec="seconds") if row.first_seen_at else ""
+                    ),
+                    "last_seen_at": (
+                        row.last_seen_at.isoformat(timespec="seconds") if row.last_seen_at else ""
+                    ),
+                    "expires_at": (
+                        row.expires_at.isoformat(timespec="seconds") if row.expires_at else "never"
+                    ),
+                    "freshness": "expired" if expired else "fresh",
+                }
+            )
+        return results

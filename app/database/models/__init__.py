@@ -19,6 +19,14 @@ from app.database.models.ml import (
     MLExperiment,
     TrainedModel,
 )
+from app.database.models.phase9 import (
+    CorrelationLinkRecord,
+    CorrelationRunRecord,
+    DetectionFeedbackRecord,
+    ModelEvaluationReportRecord,
+    ThreatIntelFeedRecord,
+    ThreatIntelIOCRecord,
+)
 from app.database.models.telemetry import (
     FlowFeature,
     NetworkCapture,
@@ -31,9 +39,12 @@ __all__ = [
     "AgentRunRecord",
     "AppMetadata",
     "Base",
+    "CorrelationLinkRecord",
+    "CorrelationRunRecord",
     "CrossDatasetEvaluation",
     "DatasetImport",
     "DatasetMetadata",
+    "DetectionFeedbackRecord",
     "FlowFeature",
     "FlowPrediction",
     "GeneralizationReportRecord",
@@ -44,10 +55,13 @@ __all__ = [
     "IncidentReportRecord",
     "InvestigationRecord",
     "MLExperiment",
+    "ModelEvaluationReportRecord",
     "NetworkCapture",
     "NetworkFlow",
     "ProcessingJob",
     "SystemEventRecord",
     "TelemetryEvent",
+    "ThreatIntelFeedRecord",
+    "ThreatIntelIOCRecord",
     "TrainedModel",
 ]

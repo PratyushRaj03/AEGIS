@@ -109,6 +109,10 @@ class TrainedModel(Base):
         String(32), nullable=False, default="validated", index=True
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    promotion_stage: Mapped[str] = mapped_column(String(32), nullable=False, default="candidate")
+    is_calibrated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    calibration_method: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    custom_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
     summary_metrics_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now, index=True

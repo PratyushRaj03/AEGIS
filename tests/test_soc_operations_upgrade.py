@@ -297,7 +297,7 @@ def test_investigation_lab_custom_preset_evidence_inspector_and_comparison(
         lab = window.stack.currentWidget()
         assert isinstance(lab, InvestigationLabPage)
         assert lab._mode_combo.count() == 6
-        assert lab._tabs.count() == 3
+        assert lab._tabs.count() == 4
 
         # Toggle Custom Investigation preset visibility
         idx_custom = lab._mode_combo.findData("custom")
@@ -366,7 +366,7 @@ def test_incident_reports_filters_recommendations_and_command_center_drilldowns(
 
         ir = window.stack.currentWidget()
         assert isinstance(ir, IncidentReportsPage)
-        assert ir._detail_tabs.count() == 6
+        assert ir._detail_tabs.count() == 7
         assert ir._incident_table.rowCount() == 2
 
         # Filter by Confirmation State = Confirmed

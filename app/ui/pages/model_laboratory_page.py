@@ -48,6 +48,7 @@ from app.workers.ml_workers import (
     CrossDatasetEvaluationWorker,
     GeneralizationAuditWorker,
     MLTrainingWorker,
+    ModelBenchmarkWorker,
 )
 
 
@@ -66,7 +67,11 @@ class ModelLaboratoryPage(BasePage):
         self._ml = ml_service
         self._workers = worker_coordinator
         self._active_worker: (
-            MLTrainingWorker | CrossDatasetEvaluationWorker | GeneralizationAuditWorker | None
+            MLTrainingWorker
+            | CrossDatasetEvaluationWorker
+            | GeneralizationAuditWorker
+            | ModelBenchmarkWorker
+            | None
         ) = None
         self._metric_cards: dict[str, GlassCard] = {}
         self._dataset_ids: list[int] = []
@@ -74,6 +79,7 @@ class ModelLaboratoryPage(BasePage):
         self._model_ids: list[int] = []
         self._cross_eval_ids: list[int] = []
         self._gen_report_ids: list[int] = []
+        self._bench_model_ids: list[int] = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -182,6 +188,7 @@ class ModelLaboratoryPage(BasePage):
         self._tabs.addTab(self._build_evaluation_tab(), "Evaluation Workspace")
         self._tabs.addTab(self._build_cross_dataset_tab(), "Cross-Dataset Audit")
         self._tabs.addTab(self._build_generalization_tab(), "Generalization Analysis")
+        self._tabs.addTab(self._build_benchmark_tab(), "Benchmark · Calibration · Drift")
         self._tabs.addTab(self._build_registry_tab(), "Model Registry")
         self._root_layout.addWidget(self._tabs, 1)
 
@@ -756,7 +763,92 @@ class ModelLaboratoryPage(BasePage):
         return tab
 
     # ------------------------------------------------------------------
-    # Tab 6: Model Registry
+    # Tab 6: Phase 9.1 Benchmark, Calibration & Statistical Drift
+    # ------------------------------------------------------------------
+
+    def _build_benchmark_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(10)
+
+        ctrl_panel = GlassPanel(
+            "Phase 9.1 Evaluation, Calibration & Statistical Drift Suite",
+            badge_text="CONFIDENCE & DRIFT",
+            badge_variant="info",
+        )
+        r1 = QHBoxLayout()
+        r1.setSpacing(8)
+        r1.addWidget(QLabel("Target Dataset:"))
+        self._bench_ds_combo = QComboBox()
+        r1.addWidget(self._bench_ds_combo, 2)
+
+        r1.addWidget(QLabel("Model:"))
+        self._bench_model_combo = QComboBox()
+        r1.addWidget(self._bench_model_combo, 2)
+
+        r1.addWidget(QLabel("Threshold:"))
+        self._bench_thresh_spin = QDoubleSpinBox()
+        self._bench_thresh_spin.setRange(0.0, 0.99)
+        self._bench_thresh_spin.setSingleStep(0.05)
+        self._bench_thresh_spin.setSpecialValueText("Saved Default")
+        self._bench_thresh_spin.setValue(0.0)
+        r1.addWidget(self._bench_thresh_spin)
+
+        self._bench_cal_toggle = GlassToggle("Platt Calibrate (Holdout Slice)")
+        r1.addWidget(self._bench_cal_toggle)
+        ctrl_panel.body_layout.addLayout(r1)
+
+        r2 = QHBoxLayout()
+        r2.setSpacing(8)
+        self._bench_single_btn = GlassButton(
+            "Evaluate Selected Model", variant="primary", icon_name="models"
+        )
+        self._bench_single_btn.clicked.connect(lambda: self._start_benchmark(single=True))
+        r2.addWidget(self._bench_single_btn)
+
+        self._bench_all_btn = GlassButton(
+            "Benchmark All Compatible Models", variant="secondary", icon_name="models"
+        )
+        self._bench_all_btn.clicked.connect(lambda: self._start_benchmark(single=False))
+        r2.addWidget(self._bench_all_btn)
+        r2.addStretch(1)
+        ctrl_panel.body_layout.addLayout(r2)
+        layout.addWidget(ctrl_panel)
+
+        self._bench_table = GlassTable(
+            0,
+            10,
+            headers=[
+                "Model",
+                "Dataset",
+                "Threshold",
+                "Calibrated?",
+                "Accuracy",
+                "F1 Macro",
+                "ROC-AUC",
+                "Brier / ECE",
+                "FP / FN",
+                "Drift Status (PSI)",
+            ],
+        )
+        self._bench_table.setSortingEnabled(True)
+        self._bench_table.setMinimumHeight(200)
+        self._bench_table.itemSelectionChanged.connect(self._on_bench_selected)
+        layout.addWidget(self._bench_table, 2)
+
+        self._bench_detail_view = QPlainTextEdit()
+        self._bench_detail_view.setReadOnly(True)
+        self._bench_detail_view.setMinimumHeight(140)
+        self._bench_detail_view.setPlainText(
+            "Run a deep model evaluation or benchmark suite to inspect FP/FN drivers, "
+            "reliability calibration, leakage checks, and KS/PSI feature drift."
+        )
+        layout.addWidget(self._bench_detail_view, 1)
+        return tab
+
+    # ------------------------------------------------------------------
+    # Tab 7: Model Registry
     # ------------------------------------------------------------------
 
     def _build_registry_tab(self) -> QWidget:
@@ -777,6 +869,12 @@ class ModelLaboratoryPage(BasePage):
         )
         self._activate_btn.clicked.connect(self._on_activate_model_clicked)
         btn_row.addWidget(self._activate_btn)
+
+        self._promote_btn = GlassButton(
+            "Promote to Production", variant="primary", icon_name="check"
+        )
+        self._promote_btn.clicked.connect(self._on_promote_model_clicked)
+        btn_row.addWidget(self._promote_btn)
         btn_row.addStretch(1)
         layout.addLayout(btn_row)
 
@@ -1150,6 +1248,7 @@ class ModelLaboratoryPage(BasePage):
         self._cross_external_combo.clear()
         self._gen_ds_a_combo.clear()
         self._gen_ds_b_combo.clear()
+        self._bench_ds_combo.clear()
         for d in datasets:
             label_txt = f"#{d.id} {d.file_name} ({d.dataset_key}, {d.total_rows} rows)"
             self._train_dataset_combo.addItem(label_txt)
@@ -1157,6 +1256,7 @@ class ModelLaboratoryPage(BasePage):
             self._cross_external_combo.addItem(label_txt)
             self._gen_ds_a_combo.addItem(label_txt)
             self._gen_ds_b_combo.addItem(label_txt)
+            self._bench_ds_combo.addItem(label_txt, d.id)
         if len(datasets) >= 2:
             self._cross_external_combo.setCurrentIndex(1)
             self._gen_ds_b_combo.setCurrentIndex(1)
@@ -1170,6 +1270,16 @@ class ModelLaboratoryPage(BasePage):
             )
 
         models = self._ml.list_models(limit=50)
+        self._bench_model_combo.clear()
+        self._bench_model_ids = []
+        for m in models:
+            stage = getattr(m, "promotion_stage", "candidate")
+            self._bench_model_combo.addItem(
+                f"#{m.id} {m.model_name} {m.model_version} [{stage}]",
+                m.id,
+            )
+            self._bench_model_ids.append(m.id)
+        self._reload_benchmark_history()
         experiments = self._ml.list_experiments(limit=50)
         completed_exps = [e for e in experiments if e.status == "completed"]
         validated_models = [m for m in models if m.validation_status == "validated"]
@@ -1696,3 +1806,162 @@ class ModelLaboratoryPage(BasePage):
         except Exception as exc:
             self._show_error(str(exc))
         self.reload_all_views()
+
+    def _on_promote_model_clicked(self) -> None:
+        rows = self._registry_table.selectionModel().selectedRows()
+        if not rows:
+            return
+        model_id = self._model_ids[rows[0].row()]
+        try:
+            info = self._ml.promote_model(model_id, stage="production", set_active=True)
+            self._status_lbl.setText(
+                f"Promoted {info['model_name']} {info['model_version']} to 'production' cleanly."
+            )
+            self._error_banner.setVisible(False)
+            self.models_updated.emit()
+        except Exception as exc:
+            self._show_error(str(exc))
+        self.reload_all_views()
+
+    def _start_benchmark(self, *, single: bool) -> None:
+        if self._active_worker is not None:
+            return
+        ds_id = self._bench_ds_combo.currentData()
+        if ds_id is None:
+            self._show_error("Import a labeled CSV dataset first before running benchmarks.")
+            return
+        model_id = self._bench_model_combo.currentData() if single else None
+        if single and model_id is None:
+            self._show_error("Select a trained model to evaluate.")
+            return
+        thresh_val = float(self._bench_thresh_spin.value())
+        custom_thresh = thresh_val if thresh_val > 0.0 else None
+
+        self._error_banner.setVisible(False)
+        self._progress_bar.setValue(4)
+        self._status_lbl.setText("Running Phase 9.1 ML evaluation, calibration & drift audit...")
+        self._bench_single_btn.setEnabled(False)
+        self._bench_all_btn.setEnabled(False)
+        self._cancel_btn.setEnabled(True)
+
+        worker = ModelBenchmarkWorker(
+            self._ml,
+            dataset_import_id=int(ds_id),
+            model_id=int(model_id) if model_id is not None else None,
+            custom_threshold=custom_thresh,
+            apply_platt_calibration=self._bench_cal_toggle.isChecked(),
+        )
+        self._active_worker = worker
+        worker.progress_changed.connect(self._on_worker_progress)
+        worker.completed.connect(self._on_benchmark_completed)
+        worker.cancelled.connect(self._on_benchmark_cancelled)
+        worker.failed.connect(self._on_benchmark_failed)
+        self._workers.start_worker(worker)
+
+    def _on_benchmark_completed(self, summary: dict) -> None:
+        self._active_worker = None
+        self._progress_bar.setValue(100)
+        self._bench_single_btn.setEnabled(True)
+        self._bench_all_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+        if "benchmarks" in summary:
+            self._status_lbl.setText(
+                f"Benchmark complete: evaluated {summary.get('evaluated_count', 0)} model(s)."
+            )
+        else:
+            self._status_lbl.setText(
+                f"Evaluation complete: {summary.get('model_name')} "
+                f"F1={((summary.get('metrics') or {}).get('f1_macro'))}"
+            )
+        self.reload_all_views()
+        self.models_updated.emit()
+
+    def _on_benchmark_cancelled(self, reason: str) -> None:
+        self._active_worker = None
+        self._progress_bar.setValue(0)
+        self._bench_single_btn.setEnabled(True)
+        self._bench_all_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+        self._status_lbl.setText(f"Benchmark cancelled: {reason}")
+        self.reload_all_views()
+
+    def _on_benchmark_failed(self, err: str) -> None:
+        self._active_worker = None
+        self._progress_bar.setValue(0)
+        self._bench_single_btn.setEnabled(True)
+        self._bench_all_btn.setEnabled(True)
+        self._cancel_btn.setEnabled(False)
+        self._show_error(err)
+        self.reload_all_views()
+
+    def _reload_benchmark_history(self) -> None:
+        reports = self._ml.list_evaluation_reports(limit=40)
+        self._bench_reports = reports
+        self._bench_table.setSortingEnabled(False)
+        self._bench_table.setRowCount(len(reports))
+        for idx, r in enumerate(reports):
+            fp_fn = json.loads(r.fp_fn_analysis_json or "{}")
+            cal_txt = r.calibration_method if r.calibrated_used else f"no ({r.calibration_method})"
+            brier_ece = (
+                f"{r.brier_score} / {r.ece_score}"
+                if r.brier_score is not None
+                else "uncalibrated"
+            )
+            fp_cnt = fp_fn.get("false_positives", 0)
+            fn_cnt = fp_fn.get("false_negatives", 0)
+            fp_fn_txt = f"FP={fp_cnt} · FN={fn_cnt}"
+            psi_txt = (
+                f"{r.drift_status} ({r.drift_psi})"
+                if r.drift_psi is not None
+                else r.drift_status
+            )
+            vals = [
+                f"{r.model_name} {r.model_version}",
+                r.dataset_name,
+                str(r.decision_threshold if r.decision_threshold is not None else "—"),
+                cal_txt,
+                str(r.accuracy if r.accuracy is not None else "—"),
+                str(r.f1_macro if r.f1_macro is not None else "—"),
+                str(r.roc_auc if r.roc_auc is not None else "N/A"),
+                brier_ece,
+                fp_fn_txt,
+                psi_txt,
+            ]
+            for c_idx, txt in enumerate(vals):
+                item = QTableWidgetItem(txt)
+                if c_idx == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, r.id)
+                self._bench_table.setItem(idx, c_idx, item)
+        self._bench_table.setSortingEnabled(True)
+
+    def _on_bench_selected(self) -> None:
+        sel = self._bench_table.selectedItems()
+        if not sel:
+            return
+        row_idx = sel[0].row()
+        id_item = self._bench_table.item(row_idx, 0)
+        rep_id = id_item.data(Qt.ItemDataRole.UserRole) if id_item else None
+        rep = next((r for r in getattr(self, "_bench_reports", []) if r.id == rep_id), None)
+        if rep is None:
+            return
+        metrics = json.loads(rep.metrics_json or "{}")
+        fp_fn = json.loads(rep.fp_fn_analysis_json or "{}")
+        drift = json.loads(rep.drift_details_json or "{}")
+        fpr = fp_fn.get("false_positive_rate")
+        fnr = fp_fn.get("false_negative_rate")
+        cal_note = metrics.get("calibration_note", "")
+        shifts_txt = json.dumps((drift.get("feature_shifts") or [])[:5])
+        samples_txt = json.dumps((metrics.get("score_samples") or [])[:3], indent=2)
+        lines = [
+            f"Evaluation UID: {rep.evaluation_uid}  |  Model: {rep.model_name} {rep.model_version}",
+            f"Dataset: {rep.dataset_name} ({rep.sample_count:,} samples)  |  "
+            f"Imbalance: {rep.imbalance_ratio}x",
+            f"Leakage Check Passed: {rep.leakage_passed}  |  Calibration Note: {cal_note}",
+            f"False Positives: {fp_fn.get('false_positives')} (FPR={fpr})  |  "
+            f"False Negatives: {fp_fn.get('false_negatives')} (FNR={fnr})",
+            f"Confusion Matrix: {json.dumps(metrics.get('confusion_matrix', {}))}",
+            f"Drift Status: {drift.get('drift_status')} — {drift.get('note', '')}",
+            f"Top Feature Shifts: {shifts_txt}",
+            f"Sample Score Explanations: {samples_txt}",
+        ]
+        self._bench_detail_view.setPlainText("\n".join(lines))

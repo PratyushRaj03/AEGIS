@@ -51,6 +51,7 @@ from app.ui.components.glass import (
     apply_glass_tabs,
 )
 from app.ui.components.metric_card import GlassCard
+from app.ui.components.relationship_graph import RelationshipGraphWidget
 from app.ui.components.section_panel import GlassPanel
 from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
@@ -297,6 +298,7 @@ class IncidentReportsPage(BasePage):
         self._detail_tabs.addTab(self._build_notes_tab(), "Analyst Notes · Conclusions")
         self._detail_tabs.addTab(self._build_reports_tab(), "Reports · Export History")
         self._detail_tabs.addTab(self._build_recommendations_tab(), "Defensive Actions")
+        self._detail_tabs.addTab(self._build_relationships_tab(), "Relationships · Graph")
         splitter.addWidget(self._detail_tabs)
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 3)
@@ -552,6 +554,15 @@ class IncidentReportsPage(BasePage):
         self._case_recs_view.setReadOnly(True)
         self._case_recs_view.setPlainText("No defensive recommendations linked to this case.")
         layout.addWidget(self._case_recs_view, 1)
+        return page
+
+    def _build_relationships_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(8, 10, 8, 8)
+        layout.setSpacing(6)
+        self._inc_rel_graph = RelationshipGraphWidget()
+        layout.addWidget(self._inc_rel_graph, 1)
         return page
 
     def _clear_filters(self) -> None:
@@ -856,6 +867,37 @@ class IncidentReportsPage(BasePage):
         if not rec_items:
             rec_lines.append("  • No advisory defensive recommendations attached.")
         self._case_recs_view.setPlainText("\n".join(rec_lines))
+
+        # Phase 9.5 Incident Relationship Visualization
+        g_nodes: list[dict[str, Any]] = [
+            {
+                "id": inc.incident_uid,
+                "label": f"{inc.incident_uid} ({inc.confirmation_state})",
+                "kind": "incident",
+                "center": True,
+            }
+        ]
+        g_edges: list[tuple[str, str, str]] = []
+        for inv in invs[:6]:
+            g_nodes.append(
+                {
+                    "id": inv.investigation_uid,
+                    "label": inv.investigation_uid,
+                    "kind": "investigation",
+                }
+            )
+            g_edges.append((inc.incident_uid, inv.investigation_uid, "linked_case"))
+        for ev in ev_items[:8]:
+            ref = f"ev:{ev.original_source_ref}"[:28]
+            if not any(n["id"] == ref for n in g_nodes):
+                kind = (
+                    "ioc"
+                    if "threat_intel" in ev.evidence_type
+                    else ("flow" if "flow" in ev.evidence_type else "entity")
+                )
+                g_nodes.append({"id": ref, "label": ref, "kind": kind})
+                g_edges.append((inc.incident_uid, ref, ev.evidence_type[:12]))
+        self._inc_rel_graph.set_graph(g_nodes, g_edges)
 
     def _render_evidence_table(self) -> None:
         if not self._current_bundle:

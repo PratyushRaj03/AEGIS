@@ -49,7 +49,7 @@ from app.ui.components.metric_card import GlassCard
 from app.ui.components.section_panel import GlassPanel
 from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
-from app.workers.agent_workers import ThreatIntelEnrichmentWorker
+from app.workers.agent_workers import FeedUpdateWorker, ThreatIntelEnrichmentWorker
 from app.workers.ingestion_workers import WorkerCoordinator
 
 logger = get_logger("ui.threat_intelligence")
@@ -144,11 +144,13 @@ class ThreatIntelligencePage(BasePage):
         self._incidents = incident_service
         self._workers = worker_coordinator
         self._active_worker: ThreatIntelEnrichmentWorker | None = None
+        self._feed_worker: FeedUpdateWorker | None = None
         self._default_external_enabled = default_external_enabled
         self._default_external_url = default_external_url
 
         self._catalog_items: list[dict[str, Any]] = []
         self._enrichment_rows: list[dict[str, Any]] = []
+        self._cached_iocs: list[dict[str, Any]] = []
         self._selected_indicator: str = ""
         self._selected_enrichment: dict[str, Any] | None = None
         self._metric_cards: dict[str, GlassCard] = {}
@@ -422,7 +424,11 @@ class ThreatIntelligencePage(BasePage):
 
         self._tabs.addTab(enrich_tab, "IOC Enrichment")
 
-        # Tab 3: Enrichment Activity History
+        # Tab 3: Phase 9.2 Public TI Feeds & Deduplicated Offline Cache
+        feeds_tab = self._build_public_feeds_tab()
+        self._tabs.addTab(feeds_tab, "Public Feeds · Offline Cache")
+
+        # Tab 4: Enrichment Activity History
         hist_tab = QWidget()
         hist_layout = QVBoxLayout(hist_tab)
         hist_layout.setContentsMargins(8, 10, 8, 8)
@@ -496,6 +502,7 @@ class ThreatIntelligencePage(BasePage):
 
     def reload_all(self) -> None:
         self._reload_catalog()
+        self._reload_feeds_and_cache()
         self._reload_overview_and_history()
 
     def _reload_overview_and_history(self) -> None:
@@ -504,7 +511,7 @@ class ThreatIntelligencePage(BasePage):
         cat_desc = ", ".join(f"{k}:{v}" for k, v in sorted(cats.items())) or "No entries yet"
         self._metric_cards["local_iocs"].update_data(
             f"{ov['total_local_indicators']:,}",
-            "Curated indicators in local store",
+            f"JSON catalog · {ov.get('cached_feed_iocs', 0):,} cached feed IOCs",
         )
         self._metric_cards["categories"].update_data(
             f"{len(cats)} TYPES",
@@ -866,3 +873,259 @@ class ThreatIntelligencePage(BasePage):
             self.incident_linked.emit(inc.id)
         except Exception as exc:
             QMessageBox.warning(self, "Incident Error", str(exc))
+
+    # ------------------------------------------------------------------
+    # Phase 9.2 Public Feeds & Cached IOC Explorer
+    # ------------------------------------------------------------------
+
+    def _build_public_feeds_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(8, 10, 8, 8)
+        layout.setSpacing(10)
+
+        feeds_panel = GlassPanel(
+            "Free Public Threat Intelligence Feeds (Zero API Key · Explicit Opt-In)",
+            badge_text="PUBLIC FEEDS",
+            badge_variant="info",
+        )
+        ctrl = QHBoxLayout()
+        ctrl.setSpacing(8)
+        self._feed_opt_in_cb = GlassToggle(
+            "Authorize HTTPS Feed Sync (No Local Data Uploaded)"
+        )
+        ctrl.addWidget(self._feed_opt_in_cb)
+
+        self._update_feed_btn = GlassButton(
+            "Update Selected Feed", variant="primary", icon_name="refresh"
+        )
+        self._update_feed_btn.clicked.connect(self._on_update_selected_feed)
+        ctrl.addWidget(self._update_feed_btn)
+
+        self._import_snap_btn = GlassButton(
+            "Import Local Feed Snapshot", variant="secondary", icon_name="upload"
+        )
+        self._import_snap_btn.clicked.connect(self._on_import_feed_snapshot)
+        ctrl.addWidget(self._import_snap_btn)
+
+        self._feed_cancel_btn = GlassButton("Cancel Sync", variant="danger", icon_name="cancel")
+        self._feed_cancel_btn.setVisible(False)
+        self._feed_cancel_btn.clicked.connect(self._on_cancel_feed_sync)
+        ctrl.addWidget(self._feed_cancel_btn)
+        ctrl.addStretch(1)
+        feeds_panel.body_layout.addLayout(ctrl)
+
+        self._feeds_table = GlassTable(
+            0,
+            6,
+            headers=["Feed Key", "Feed Name", "License / Access", "IOC Types", "Status", "IOCs"],
+        )
+        self._feeds_table.setMinimumHeight(130)
+        feeds_panel.body_layout.addWidget(self._feeds_table)
+        layout.addWidget(feeds_panel)
+
+        cache_panel = GlassPanel(
+            "Deduplicated Offline IOC Cache & Provenance Search",
+            badge_text="SQLITE CACHE",
+            badge_variant="live",
+        )
+        s_row = QHBoxLayout()
+        self._cache_search = GlassSearchBar("Search cached IPv4, IPv6, Domain, URL, Hash, CVE...")
+        self._cache_search.textChanged.connect(self._reload_cached_iocs)
+        s_row.addWidget(self._cache_search, 2)
+
+        self._cache_type_combo = QComboBox()
+        for label, val in (
+            ("All IOC Types", "ALL"),
+            ("IPv4", "ipv4"),
+            ("IPv6", "ipv6"),
+            ("Domain", "domain"),
+            ("URL", "url"),
+            ("Hash", "hash"),
+            ("CVE", "cve"),
+        ):
+            self._cache_type_combo.addItem(label, val)
+        self._cache_type_combo.currentIndexChanged.connect(self._reload_cached_iocs)
+        s_row.addWidget(self._cache_type_combo)
+
+        self._cache_feed_combo = QComboBox()
+        self._cache_feed_combo.addItem("All Sources", "ALL")
+        for fkey in ("cisa_kev", "urlhaus_recent", "threatfox_recent", "feodo_tracker"):
+            self._cache_feed_combo.addItem(fkey, fkey)
+        self._cache_feed_combo.currentIndexChanged.connect(self._reload_cached_iocs)
+        s_row.addWidget(self._cache_feed_combo)
+        cache_panel.body_layout.addLayout(s_row)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._cache_table = GlassTable(
+            0,
+            7,
+            headers=[
+                "IOC Value",
+                "Type",
+                "Severity",
+                "Confidence",
+                "Primary Feed",
+                "Freshness",
+                "Last Seen UTC",
+            ],
+        )
+        self._cache_table.setSortingEnabled(True)
+        self._cache_table.setMinimumHeight(180)
+        self._cache_table.itemSelectionChanged.connect(self._on_cached_ioc_selected)
+        splitter.addWidget(self._cache_table)
+
+        self._cache_detail = QPlainTextEdit()
+        self._cache_detail.setReadOnly(True)
+        self._cache_detail.setPlainText(
+            "Select any cached IOC to inspect multi-source attribution, provenance URL, "
+            "first/last retrieval timestamps, and cache expiry."
+        )
+        splitter.addWidget(self._cache_detail)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 2)
+        cache_panel.body_layout.addWidget(splitter, 1)
+        layout.addWidget(cache_panel, 1)
+        return tab
+
+    def _reload_feeds_and_cache(self) -> None:
+        feeds = self._intel.list_public_feeds()
+        self._feeds_table.setRowCount(len(feeds))
+        for idx, f in enumerate(feeds):
+            vals = [
+                f["feed_key"],
+                f["feed_name"],
+                f["license_terms"],
+                ", ".join(f["ioc_types"]),
+                f"{f['last_status']} ({f['last_fetch_at']})",
+                str(f["ioc_count"]),
+            ]
+            for c_idx, txt in enumerate(vals):
+                self._feeds_table.setItem(idx, c_idx, QTableWidgetItem(txt))
+        self._reload_cached_iocs()
+
+    def _reload_cached_iocs(self) -> None:
+        rows = self._intel.search_cached_iocs(
+            query=self._cache_search.text().strip(),
+            ioc_type=str(self._cache_type_combo.currentData() or "ALL"),
+            source_feed=str(self._cache_feed_combo.currentData() or "ALL"),
+            limit=200,
+        )
+        self._cached_iocs = rows
+        self._cache_table.setSortingEnabled(False)
+        self._cache_table.setRowCount(len(rows))
+        for idx, item in enumerate(rows):
+            vals = [
+                item["canonical_value"],
+                item["ioc_type"],
+                item["severity"].upper(),
+                f"{item['confidence']:.2f}",
+                item["source_feed"],
+                item["freshness"],
+                item["last_seen_at"],
+            ]
+            for c_idx, txt in enumerate(vals):
+                cell = QTableWidgetItem(txt)
+                if c_idx == 0:
+                    cell.setData(Qt.ItemDataRole.UserRole, item["id"])
+                self._cache_table.setItem(idx, c_idx, cell)
+        self._cache_table.setSortingEnabled(True)
+
+    def _on_cached_ioc_selected(self) -> None:
+        sel = self._cache_table.selectedItems()
+        if not sel:
+            return
+        id_item = self._cache_table.item(sel[0].row(), 0)
+        ioc_id = id_item.data(Qt.ItemDataRole.UserRole) if id_item else None
+        rec = next((r for r in self._cached_iocs if r["id"] == ioc_id), None)
+        if rec is None:
+            return
+        self._selected_indicator = rec["canonical_value"]
+        self._selection_lbl.setText(f"Selected Indicator: {self._selected_indicator}")
+        self._to_agent_btn.setEnabled(True)
+        self._to_inv_btn.setEnabled(True)
+        self._to_inc_btn.setEnabled(True)
+        self._cache_detail.setPlainText(
+            "\n".join(
+                [
+                    f"Canonical IOC: {rec['canonical_value']} ({rec['ioc_type']})",
+                    f"Severity: {rec['severity'].upper()}  |  Confidence: {rec['confidence']:.2f}",
+                    f"Sources: {', '.join(rec['sources'])}",
+                    f"Provenance URL: {rec['provenance_url']}",
+                    f"Description: {rec['description']}",
+                    f"First Retrieved: {rec['first_seen_at']}",
+                    f"Last Retrieved: {rec['last_seen_at']}",
+                    f"Expires At: {rec['expires_at']} ({rec['freshness']})",
+                ]
+            )
+        )
+
+    def _selected_feed_key(self) -> str:
+        row = self._feeds_table.currentRow()
+        if row >= 0 and self._feeds_table.item(row, 0):
+            return self._feeds_table.item(row, 0).text().strip()
+        return "cisa_kev"
+
+    def _on_update_selected_feed(self) -> None:
+        if self._feed_worker is not None:
+            return
+        if not self._feed_opt_in_cb.isChecked():
+            QMessageBox.information(
+                self,
+                "Opt-In Required",
+                "Enable 'Authorize HTTPS Feed Sync' first. AEGIS never performs automatic "
+                "external lookups without explicit analyst consent.",
+            )
+            return
+        feed_key = self._selected_feed_key()
+        self._update_feed_btn.setEnabled(False)
+        self._feed_cancel_btn.setVisible(True)
+        worker = FeedUpdateWorker(self._intel, feed_key, opt_in_external=True)
+        self._feed_worker = worker
+        worker.completed.connect(self._on_feed_sync_done)
+        worker.failed.connect(lambda err: QMessageBox.warning(self, "Feed Sync Unavailable", err))
+        worker.finished.connect(self._on_feed_sync_finished)
+        self._workers.start_worker(worker)
+
+    def _on_cancel_feed_sync(self) -> None:
+        if self._feed_worker is not None:
+            self._feed_worker.request_cancel()
+
+    def _on_feed_sync_done(self, summary: dict) -> None:
+        QMessageBox.information(
+            self,
+            "Feed Updated",
+            f"Feed '{summary['feed_key']}' cached {summary['parsed']} IOCs "
+            f"(inserted={summary['inserted']}, updated={summary['updated']}).",
+        )
+        self.reload_all()
+        self.intelligence_updated.emit()
+
+    def _on_feed_sync_finished(self) -> None:
+        self._feed_worker = None
+        self._update_feed_btn.setEnabled(True)
+        self._feed_cancel_btn.setVisible(False)
+        self._reload_feeds_and_cache()
+
+    def _on_import_feed_snapshot(self) -> None:
+        feed_key = self._selected_feed_key()
+        chosen, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Import Local Snapshot for {feed_key}",
+            str(self._intel._paths.threat_intel_dir),
+            "Feed Snapshots (*.json *.csv *.txt);;All Files (*.*)",
+        )
+        if not chosen:
+            return
+        try:
+            res = self._intel.ingest_local_feed_snapshot(feed_key, chosen)
+            self.reload_all()
+            self.intelligence_updated.emit()
+            QMessageBox.information(
+                self,
+                "Offline Snapshot Imported",
+                f"Imported {res['parsed']} IOC(s) for '{feed_key}' offline "
+                f"(inserted={res['inserted']}, updated={res['updated']}).",
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Snapshot Import Error", str(exc))

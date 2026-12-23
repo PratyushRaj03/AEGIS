@@ -4,6 +4,20 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-23 — Phase 9: Complete Advanced Threat Intelligence & Correlation (`feat/phase9-advanced-threat-intelligence`)
+
+### Summary of Changes
+1. **Database Schema `9.0.0-phase9` & Rollback (`app/database/models/phase9.py`, `database.py`, `settings.py`):**
+   - Created `ModelEvaluationReportRecord`, `DetectionFeedbackRecord`, `ThreatIntelFeedRecord`, `ThreatIntelIOCRecord`, `CorrelationRunRecord`, and `CorrelationLinkRecord`; added pre-upgrade backup snapshots and `rollback_phase9_schema()`.
+2. **ML Detection Quality, Calibration & Drift (`app/ml/advanced_evaluation.py`, `ml_service.py`, `ml_workers.py`):**
+   - Implemented holdout Platt calibration (`Brier`, `ECE`), strict non-probabilistic `IsolationForest` score isolation, FP/FN error breakdown, KS/PSI drift detection, multi-model benchmark suite, analyst feedback CRUD, and `promote_model()` gate.
+3. **Free Public TI Feeds & Cross-Source Correlation (`app/intel/feeds.py`, `app/correlation/engine.py`, `correlation_service.py`, `threat_intel_service.py`):**
+   - Built hardened parsers for `CISA KEV`, `URLhaus`, `ThreatFox`, and `Feodo Tracker` with opt-in HTTP download, offline snapshot ingestion, deduplicated cache, TTL expiry, and sliding-window correlation rules with causal disclaimers.
+4. **Agent Intelligence, Liquid Glass UI & Verification (`app/agents/`, `app/orchestration/`, `app/ui/`, `tests/test_phase9.py`):**
+   - Wired `shared_blackboard` + contradiction/gap detection into LangGraph & existing 6 agents; added `RelationshipGraphWidget` and 5 upgraded workbench tabs/inspectors; verified `113` passing tests, real 7-model 225k-row CICIDS2017 benchmarks, `ruff`/`compileall`/`pip check`, and standalone compatibility.
+
+---
+
 ## 2026-12-23 — Phase 8.3 & 8.4: Standalone Windows Packaging & Final Release Validation (`feat/phase8-windows-packaging` / `feat/phase8-release-validation`)
 
 ### Packaging, Installer & Clean-Environment Validation Results

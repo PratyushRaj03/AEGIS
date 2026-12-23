@@ -4,6 +4,21 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 9: Advanced Threat Intelligence, Correlation, Evaluation & Analyst UX
+
+- **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase9-advanced-threat-intelligence`)**
+- **Completion Date:** 2026-12-23
+- **Baseline `main`:** `83e93da503547722f4ad98440130b868d0125e9f` (Phase 8 merged cleanly)
+
+### Workstreams Implemented & Verified
+- **DB Schema v9 & Migration Safety:** Upgraded `SCHEMA_VERSION = "9.0.0-phase9"` with 6 Phase 9 tables, additive `trained_models` governance columns, pre-upgrade consistent SQLite snapshot backups (`data/backups/`), and verified `rollback_phase9_schema()` preserving all historical records.
+- **Phase 9.1 (ML Evaluation, Calibration & Drift):** Evaluated all 7 real registered models against `Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv` (`225,745` rows) vs `Friday-WorkingHours-Morning` baseline (`overall_psi=0.7234`, `significant_drift`), demonstrating Platt calibration (`Brier`/`ECE`), `IsolationForest` uncalibrated safeguards, FP/FN analysis, analyst feedback, and promotion gating.
+- **Phase 9.2 (Public Threat Intelligence):** Added zero-key `CISA KEV`, `URLhaus`, `ThreatFox`, and `Feodo Tracker` parsers with explicit opt-in HTTP download, offline snapshot import, multi-source deduplicated SQLite cache, freshness/TTL expiry, and offline `ThreatIntelligenceAgent` matching.
+- **Phase 9.3 & 9.4 (Correlation & Shared Blackboard):** Built `CorrelationEngine` across flows/CSVs/logs/investigations/TI with causal disclaimers and hash provenance, and upgraded the 6 agents + LangGraph with `shared_blackboard`, contradiction checks (`contradiction_detected`), and evidence gaps without auto-confirmation.
+- **Phase 9.5 & 9.6 (Liquid Glass UI & Validation):** Added `RelationshipGraphWidget`, Detection Feedback & Threshold Preview, Model Lab Benchmark/Calibration/Drift & Promotion, TI Public Feeds & Cache Search, Investigation Correlation Timeline & Graph, and Incident Relationships tab (`113` passing tests, `ruff check .` clean, `compileall` & `pip check` clean, standalone `AEGIS.exe --self-check` exit `0`).
+
+---
+
 ## Phase 8.3 & 8.4: Standalone Windows Packaging & Final Release Validation
 
 - **Status:** **COMPLETE ON FEATURE BRANCHES (`feat/phase8-windows-packaging` `4743b5f` & `feat/phase8-release-validation`)**

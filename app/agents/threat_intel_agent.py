@@ -407,6 +407,9 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
 
         external_failures = 0
         circuit_open = False
+        cached_rows = self._database.match_cached_iocs_bulk(candidates)
+        cached_map = {row.canonical_value.strip().lower(): row for row in cached_rows}
+
         for idx, ind in enumerate(candidates, start=1):
             self._check_cancelled(cancel_event)
             local_hit = local_adapter.lookup(ind)
@@ -456,6 +459,56 @@ class ThreatIntelligenceAgent(BaseSecurityAgent):
                         evidence_refs=[ev_id],
                         recommended_next_step="Correlate indicator across Investigation Timeline.",
                         metadata={"entity_ip": ind, "ti_status": "matched_local_intel"},
+                    )
+                )
+                continue
+
+            cached_hit = cached_map.get(ind.strip().lower())
+            if cached_hit is not None:
+                counts["matched_local"] += 1
+                sev_raw = str(cached_hit.severity or "high").lower()
+                sev_cached: SeverityLevel = (  # type: ignore[assignment]
+                    sev_raw if sev_raw in _VALID_SEVERITIES else "high"
+                )
+                ev_id = f"ev_ti_cache_{idx}"
+                evidence.append(
+                    EvidenceItem(
+                        evidence_id=ev_id,
+                        source_type="local_threat_intel",
+                        source_id=ind,
+                        summary=(
+                            f"Cached feed ({cached_hit.source_feed}) match for '{ind}': "
+                            f"{cached_hit.description}"
+                        ),
+                        details={
+                            "indicator": ind,
+                            "ioc_type": cached_hit.ioc_type,
+                            "source": cached_hit.source_feed,
+                            "provenance_url": cached_hit.provenance_url,
+                        },
+                    )
+                )
+                findings.append(
+                    AgentFinding(
+                        finding_id=f"ti_cache_{idx}",
+                        title=f"Cached Threat Feed Match ({cached_hit.source_feed}): {ind}",
+                        severity=sev_cached,
+                        confidence=_coerce_confidence(cached_hit.confidence, default=0.8),
+                        category="verified_threat_intel_hit",
+                        description=(
+                            f"Matched cached offline TI record from '{cached_hit.source_feed}' "
+                            f"for '{ind}': {cached_hit.description}."
+                        ),
+                        reasoning=(
+                            f"Offline SQLite TI cache match; provenance={cached_hit.provenance_url}"
+                        ),
+                        evidence_refs=[ev_id],
+                        recommended_next_step="Correlate indicator across Investigation Timeline.",
+                        metadata={
+                            "entity_ip": ind,
+                            "ti_status": "matched_cached_feed",
+                            "source_feed": cached_hit.source_feed,
+                        },
                     )
                 )
                 continue

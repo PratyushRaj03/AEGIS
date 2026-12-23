@@ -11,6 +11,7 @@ from app.core.exceptions import InitializationError
 from app.core.paths import AppPaths
 from app.database.database import DatabaseManager
 from app.services.agent_service import AgentService
+from app.services.correlation_service import CorrelationService
 from app.services.dataset_service import DatasetService
 from app.services.incident_service import IncidentService
 from app.services.ml_service import MLService
@@ -37,6 +38,7 @@ class ApplicationContext:
     incident_service: IncidentService
     report_service: ReportService
     threat_intel_service: ThreatIntelService
+    correlation_service: CorrelationService
     log_file: Path
 
 
@@ -121,12 +123,25 @@ def bootstrap_application(
         ml_service=ml_service,
         log_file=log_file,
     )
+    threat_intel_service = ThreatIntelService(
+        database=database,
+        paths=paths,
+        agent_service=agent_service,
+    )
+    threat_intel_service.ensure_default_feeds_registered()
+    correlation_service = CorrelationService(
+        database=database,
+        paths=paths,
+        threat_intel_service=threat_intel_service,
+        log_file=log_file,
+    )
     orchestration_service = OrchestrationService(
         settings=settings,
         database=database,
         agent_service=agent_service,
         ml_service=ml_service,
         log_file=log_file,
+        correlation_service=correlation_service,
     )
     incident_service = IncidentService(database=database)
     report_service = ReportService(
@@ -134,11 +149,6 @@ def bootstrap_application(
         paths=paths,
         database=database,
         incident_service=incident_service,
-    )
-    threat_intel_service = ThreatIntelService(
-        database=database,
-        paths=paths,
-        agent_service=agent_service,
     )
     logger.info("AEGIS core services ready")
 
@@ -155,6 +165,7 @@ def bootstrap_application(
         incident_service=incident_service,
         report_service=report_service,
         threat_intel_service=threat_intel_service,
+        correlation_service=correlation_service,
         log_file=log_file,
     )
 

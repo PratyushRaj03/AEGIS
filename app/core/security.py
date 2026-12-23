@@ -8,6 +8,7 @@ import math
 import pickle
 import re
 import socket
+import ssl
 import urllib.request
 from typing import Any
 from urllib.error import URLError
@@ -110,7 +111,10 @@ def open_http_no_redirect(
     host = parsed.hostname or ""
     if not allow_private_hosts and is_ssrf_blocked_host(host, fail_closed_on_dns_error=True):
         raise URLError(f"Host '{host}' blocked or failed DNS resolution under SSRF policy.")
-    opener = urllib.request.build_opener(NoRedirectHandler())
+    opener = urllib.request.build_opener(
+        NoRedirectHandler(),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+    )
     return opener.open(req, timeout=timeout)
 
 

@@ -2,6 +2,22 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.9.0] - 2026-12-23 — Phase 9: Advanced Threat Intelligence, Correlation & Detection Quality (`feat/phase9-advanced-threat-intelligence`)
+
+### Added
+- **Database v9 Schema, Pre-Upgrade Snapshots & Rollback (`app/database/models/phase9.py`, `database.py`):**
+  - Added `ml_evaluation_reports`, `detection_feedback`, `threat_intel_feeds`, `threat_intel_iocs`, `correlation_runs`, and `correlation_links` alongside additive `trained_models` governance columns (`promotion_stage`, `is_calibrated`, `calibration_method`, `custom_threshold`) on `SCHEMA_VERSION = "9.0.0-phase9"`.
+  - Added automatic consistent SQLite pre-upgrade snapshots (`data/backups/pre_upgrade_*.db`) and non-destructive `rollback_phase9_schema()` preserving all historical Phase 1–8 records.
+- **Phase 9.1 Advanced ML Evaluation, Calibration, Drift & Governance (`app/ml/advanced_evaluation.py`, `app/services/ml_service.py`, `app/workers/ml_workers.py`):**
+  - Added `evaluate_model_comprehensive()`, holdout Platt probability calibration (`Brier score`, `ECE`, reliability bins) strictly guarded from uncalibrated `IsolationForest` outlier scores, FP/FN error analysis, class imbalance audit, leakage/overlap checks, PSI + two-sample Kolmogorov-Smirnov (`ks_2samp`) statistical drift monitoring, `benchmark_all_models_on_dataset()`, `ModelBenchmarkWorker`, `promote_model()`, and `record_detection_feedback()`.
+- **Phase 9.2 Free Public Threat Intelligence Engine (`app/intel/feeds.py`, `threat_intel_service.py`, `threat_intel_agent.py`, `agent_workers.py`):**
+  - Integrated zero-API-key public feed parsers (`CISA KEV`, `URLhaus`, `ThreatFox`, `Feodo Tracker`) with explicit analyst opt-in HTTP sync (`FeedUpdateWorker`, SSRF/redirect/15 MB/NUL guards, zero local traffic upload), offline local snapshot import, multi-source deduplicated SQLite cache (`IPv4`, `IPv6`, `domain`, `url`, `hash`, `cve`), freshness/TTL expiry, and offline matching inside `ThreatIntelligenceAgent`.
+- **Phase 9.3 & 9.4 Cross-Source Correlation & AI Investigation Intelligence (`app/correlation/engine.py`, `correlation_service.py`, `app/agents/`, `app/orchestration/`):**
+  - Built deterministic `CorrelationEngine` normalizing PCAP flows, CSV imports, security logs, investigations, and TI IOC matches across configurable time windows with strict non-causal disclaimers, hash provenance, separate correlation vs ML confidence, and `CorrelationWorker`.
+  - Enhanced LangGraph (`InvestigationOrchestrator`) and existing 6 agents with `shared_blackboard`, `CorrelationService` linkage, automated contradiction & missing-information detection (`contradiction_detected`), and explicit `evidence_refs` citations without auto-confirming incidents.
+- **Phase 9.5 & 9.6 Liquid Glass Analyst Workbenches & Validation (`app/ui/`, `tests/test_phase9.py`):**
+  - Added `RelationshipGraphWidget`, Threat Detection feedback/threshold preview & sorting, Model Lab `Benchmark · Calibration · Drift` tab & `Promote to Production`, Threat Intelligence `Public Feeds · Offline Cache` tab, Investigation Lab `Correlated Timeline · Graph`, and Incident Reports `Relationships · Graph` tab (`113` total passing tests, `ruff check .` clean).
+
 ## [0.8.3] - 2026-12-23 — Phase 8.3 & 8.4: Standalone Windows Packaging & Final Release Validation (`feat/phase8-windows-packaging` / `feat/phase8-release-validation`)
 
 ### Added & Changed

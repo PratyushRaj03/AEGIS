@@ -20,6 +20,7 @@ from app.core.security import run_best_effort
 from app.database.database import DatabaseManager
 from app.datasets.inspector import load_csv_dataframe
 from app.datasets.normalizer import DatasetNormalizer
+from app.ml.advanced_evaluation import evaluate_model_comprehensive
 from app.ml.cross_dataset import evaluate_model_cross_dataset
 from app.ml.feature_pipeline import extract_features_from_network_flows, prepare_dataset_frame
 from app.ml.generalization import run_generalization_benchmark_suite
@@ -1145,3 +1146,290 @@ class MLService:
         safe_df = DatasetNormalizer._neutralize_csv_formulas(df, numeric_cols=numeric_cols)
         safe_df.to_csv(dest, index=False, encoding="utf-8")
         return dest
+
+    # ------------------------------------------------------------------
+    # Phase 9.1: Advanced Evaluation, Calibration, Drift & Governance
+    # ------------------------------------------------------------------
+
+    def evaluate_model_on_dataset_advanced(
+        self,
+        *,
+        model_id: int,
+        dataset_import_id: int,
+        custom_threshold: float | None = None,
+        apply_platt_calibration: bool = False,
+        progress_callback: Callable[[int, str], None] | None = None,
+        cancel_event: Event | None = None,
+    ) -> dict[str, Any]:
+        """Run comprehensive Phase 9.1 evaluation, FP/FN audit, calibration, and drift check."""
+        model = self._database.get_trained_model(model_id)
+        if model is None:
+            raise ModelCompatibilityError(f"Model #{model_id} does not exist.")
+        imp = self._database.get_dataset_import(dataset_import_id)
+        if imp is None:
+            raise MLError(f"Dataset import #{dataset_import_id} was not found.")
+
+        if (
+            custom_threshold is not None
+            and (custom_threshold < 0.0 or custom_threshold > 1.0)
+            and model.model_type == "supervised"
+        ):
+            raise MLError("Supervised alert threshold must be between 0.0 and 1.0.")
+
+        target_path = self._resolve_safe_dataset_path(imp.raw_file_path)
+        bundle = self._load_validated_bundle_for_record(model)
+
+        if progress_callback:
+            progress_callback(15, f"Loading dataset '{imp.file_name}' for deep audit...")
+        df_target = load_csv_dataframe(target_path, cancel_event=cancel_event)
+
+        df_ref = None
+        ref_key = None
+        ref_label_col = None
+        exp = self._database.get_ml_experiment(model.experiment_id)
+        if exp is not None and exp.dataset_import_id:
+            ref_imp = self._database.get_dataset_import(exp.dataset_import_id)
+            if ref_imp is not None and Path(ref_imp.raw_file_path).exists():
+                try:
+                    ref_path = self._resolve_safe_dataset_path(ref_imp.raw_file_path)
+                    df_ref = load_csv_dataframe(ref_path, cancel_event=cancel_event)
+                    ref_key = ref_imp.dataset_key
+                    ref_label_col = ref_imp.label_column
+                except Exception as exc:
+                    logger.warning("Reference baseline load skipped for drift: %s", exc)
+
+        if progress_callback:
+            progress_callback(
+                55,
+                f"Evaluating {model.model_name} {model.model_version} (calibration & drift)...",
+            )
+        result = evaluate_model_comprehensive(
+            bundle,
+            df_target,
+            dataset_key=imp.dataset_key,
+            dataset_name=imp.file_name,
+            label_column=imp.label_column,
+            custom_threshold=custom_threshold,
+            apply_platt_calibration=apply_platt_calibration,
+            df_reference=df_ref,
+            ref_dataset_key=ref_key,
+            ref_label_column=ref_label_col,
+            cancel_event=cancel_event,
+        )
+
+        rec = self._database.save_model_evaluation_report(
+            model_id=model.id,
+            dataset_import_id=imp.id,
+            model_name=model.model_name,
+            model_version=model.model_version,
+            dataset_name=f"{imp.dataset_key}:{imp.file_name}",
+            sample_count=result.sample_count,
+            decision_threshold=result.decision_threshold,
+            calibrated_used=result.calibrated_used,
+            calibration_method=result.calibration_method,
+            accuracy=result.metrics.get("accuracy"),
+            precision_weighted=result.metrics.get("precision_weighted"),
+            recall_weighted=result.metrics.get("recall_weighted"),
+            f1_weighted=result.metrics.get("f1_weighted"),
+            f1_macro=result.metrics.get("f1_macro"),
+            roc_auc=result.metrics.get("roc_auc"),
+            pr_auc=result.metrics.get("pr_auc"),
+            brier_score=result.metrics.get("brier_score"),
+            ece_score=result.metrics.get("ece_score"),
+            drift_psi=result.drift_summary.get("overall_psi"),
+            drift_status=str(result.drift_summary.get("drift_status", "unavailable")),
+            imbalance_ratio=result.imbalance_analysis.get("imbalance_ratio"),
+            leakage_passed=bool(result.leakage_audit.get("leakage_passed", True)),
+            metrics={
+                **result.metrics,
+                "imbalance_analysis": result.imbalance_analysis,
+                "leakage_audit": result.leakage_audit,
+                "score_samples": result.score_samples,
+            },
+            fp_fn_analysis=result.fp_fn_analysis,
+            drift_details=result.drift_summary,
+        )
+
+        if custom_threshold is not None or result.calibrated_used:
+            self._database.update_model_governance(
+                model.id,
+                custom_threshold=custom_threshold,
+                is_calibrated=result.calibrated_used if result.calibrated_used else None,
+                calibration_method=result.calibration_method if result.calibrated_used else None,
+            )
+
+        self._database.record_system_event(
+            level="INFO",
+            source="services.ml",
+            title=f"Phase 9 ML Audit: {model.model_name} {model.model_version}",
+            detail=(
+                f"dataset={imp.file_name} | f1_macro={result.metrics.get('f1_macro')} | "
+                f"fp={result.fp_fn_analysis.get('false_positives')} "
+                f"fn={result.fp_fn_analysis.get('false_negatives')} | "
+                f"drift={result.drift_summary.get('drift_status')}"
+            ),
+            is_demo=False,
+        )
+        if progress_callback:
+            progress_callback(100, f"Deep evaluation finished for {model.model_name}.")
+
+        return {
+            "report_id": rec.id,
+            "evaluation_uid": rec.evaluation_uid,
+            "model_id": model.id,
+            "model_name": model.model_name,
+            "model_version": model.model_version,
+            "model_type": model.model_type,
+            "sample_count": result.sample_count,
+            "decision_threshold": result.decision_threshold,
+            "calibrated_used": result.calibrated_used,
+            "calibration_method": result.calibration_method,
+            "metrics": result.metrics,
+            "fp_fn_analysis": result.fp_fn_analysis,
+            "imbalance_analysis": result.imbalance_analysis,
+            "leakage_audit": result.leakage_audit,
+            "drift_summary": result.drift_summary,
+            "score_samples": result.score_samples,
+        }
+
+    def benchmark_all_models_on_dataset(
+        self,
+        *,
+        dataset_import_id: int,
+        custom_threshold: float | None = None,
+        apply_platt_calibration: bool = False,
+        progress_callback: Callable[[int, str], None] | None = None,
+        cancel_event: Event | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate every validated model compatible with aegis.flow.v1 side-by-side."""
+        models = self.list_models(limit=100)
+        eligible = [m for m in models if m.schema_version == FLOW_SCHEMA_VERSION]
+        if not eligible:
+            raise MLError("No registered models compatible with aegis.flow.v1 are available.")
+
+        results: list[dict[str, Any]] = []
+        skipped: list[dict[str, str]] = []
+        total = len(eligible)
+        for idx, model in enumerate(eligible, start=1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise WorkerCancelledError("Model benchmark suite cancelled.")
+            pct = int(((idx - 1) / total) * 90) + 5
+            if progress_callback:
+                progress_callback(
+                    pct,
+                    f"Benchmarking {model.model_name} {model.model_version} ({idx}/{total})...",
+                )
+            try:
+                summary = self.evaluate_model_on_dataset_advanced(
+                    model_id=model.id,
+                    dataset_import_id=dataset_import_id,
+                    custom_threshold=custom_threshold,
+                    apply_platt_calibration=apply_platt_calibration,
+                    cancel_event=cancel_event,
+                )
+                results.append(summary)
+            except WorkerCancelledError:
+                raise
+            except Exception as exc:
+                skipped.append(
+                    {
+                        "model": f"{model.model_name} {model.model_version}",
+                        "reason": str(exc),
+                    }
+                )
+
+        results.sort(
+            key=lambda r: float((r.get("metrics") or {}).get("f1_macro") or -1.0),
+            reverse=True,
+        )
+        if progress_callback:
+            progress_callback(100, f"Benchmarked {len(results)} model(s) cleanly.")
+        return {
+            "dataset_import_id": dataset_import_id,
+            "evaluated_count": len(results),
+            "skipped_count": len(skipped),
+            "benchmarks": results,
+            "skipped": skipped,
+        }
+
+    def list_evaluation_reports(self, *, model_id: int | None = None, limit: int = 50):
+        """Return persisted Phase 9.1 evaluation & drift reports."""
+        return self._database.list_model_evaluation_reports(model_id=model_id, limit=limit)
+
+    def promote_model(
+        self,
+        model_id: int,
+        *,
+        stage: str = "production",
+        set_active: bool = True,
+    ) -> dict[str, Any]:
+        """Analyst-controlled model promotion; verifies SHA-256 and evaluation history."""
+        if stage not in {"candidate", "staging", "production", "archived"}:
+            raise MLError(f"Invalid promotion stage '{stage}'.")
+        info = self.validate_registered_model(model_id)
+        if stage == "production":
+            reports = self._database.list_model_evaluation_reports(model_id=model_id, limit=5)
+            model = self._database.get_trained_model(model_id)
+            exp = self._database.get_ml_experiment(model.experiment_id) if model else None
+            has_eval = bool(reports) or (exp is not None and exp.status == "completed")
+            if not has_eval:
+                raise MLError(
+                    "Model must have at least one completed evaluation before production promotion."
+                )
+        updated = self._database.update_model_governance(model_id, promotion_stage=stage)
+        if stage == "production" and set_active:
+            self.set_active_model(model_id)
+        self._database.record_system_event(
+            level="INFO",
+            source="services.ml",
+            title=f"Analyst Model Promotion: {info['model_name']} {info['model_version']}",
+            detail=f"Promoted to stage='{stage}' (set_active={set_active}).",
+            is_demo=False,
+        )
+        return {
+            **info,
+            "promotion_stage": updated.promotion_stage if updated else stage,
+            "is_active": set_active and stage == "production",
+        }
+
+    def record_detection_feedback(
+        self,
+        *,
+        prediction_id: int,
+        verdict: str,
+        analyst_name: str = "Local Analyst",
+        notes: str = "",
+    ):
+        """Persist analyst feedback (TP/FP/FN/Benign Verified/Needs Review) for a detection."""
+        allowed = {
+            "true_positive",
+            "false_positive",
+            "false_negative",
+            "benign_verified",
+            "needs_review",
+        }
+        clean_verdict = verdict.strip().lower()
+        if clean_verdict not in allowed:
+            raise MLError(f"Unsupported feedback verdict '{verdict}'.")
+        detail = self._database.get_detection_detail_bundle(prediction_id)
+        if detail is None:
+            raise MLError(f"Detection prediction #{prediction_id} not found.")
+        pred = detail["prediction"]
+        return self._database.record_detection_feedback(
+            prediction_id=pred.id,
+            flow_id=pred.flow_id,
+            model_id=pred.model_id,
+            verdict=clean_verdict,
+            analyst_name=analyst_name,
+            notes=notes,
+        )
+
+    def list_detection_feedback(
+        self, *, prediction_id: int | None = None, model_id: int | None = None, limit: int = 100
+    ):
+        return self._database.list_detection_feedback(
+            prediction_id=prediction_id, model_id=model_id, limit=limit
+        )
+
+    def get_detection_feedback_summary(self, *, model_id: int | None = None) -> dict[str, int]:
+        return self._database.get_detection_feedback_summary(model_id=model_id)

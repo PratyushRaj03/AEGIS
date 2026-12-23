@@ -37,6 +37,7 @@ class OrchestrationService:
         agent_service: AgentService,
         ml_service: MLService,
         log_file: Path,
+        correlation_service: Any | None = None,
     ) -> None:
         self._settings = settings
         self._database = database
@@ -48,6 +49,7 @@ class OrchestrationService:
             database=database,
             ml_service=ml_service,
             log_file=self._log_file,
+            correlation_service=correlation_service,
         )
         self._active_lock = Lock()
         self._is_running = False

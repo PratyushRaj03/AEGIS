@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from app.config.logging_config import get_logger
 from app.incidents.schemas import IncidentFromInvestigationRequest
 from app.orchestration.schemas import InvestigationRequest
+from app.services.correlation_service import CorrelationService
 from app.services.incident_service import IncidentService
 from app.services.ml_service import MLService
 from app.services.orchestration_service import OrchestrationService
@@ -44,9 +45,11 @@ from app.ui.components.glass import (
     apply_glass_tabs,
 )
 from app.ui.components.metric_card import GlassCard
+from app.ui.components.relationship_graph import RelationshipGraphWidget
 from app.ui.components.section_panel import GlassPanel
 from app.ui.components.status_badge import GlassBadge
 from app.ui.pages.base_page import BasePage
+from app.workers.agent_workers import CorrelationWorker
 from app.workers.ingestion_workers import WorkerCoordinator
 from app.workers.orchestration_workers import OrchestrationWorker
 
@@ -121,14 +124,17 @@ class InvestigationLabPage(BasePage):
         worker_coordinator: WorkerCoordinator,
         ml_service: MLService | None = None,
         incident_service: IncidentService | None = None,
+        correlation_service: CorrelationService | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._service = orchestration_service
         self._ml_service = ml_service
         self._incident_service = incident_service
+        self._correlation_service = correlation_service
         self._workers = worker_coordinator
         self._active_worker: OrchestrationWorker | None = None
+        self._corr_worker: CorrelationWorker | None = None
         self._selected_investigation_id: int | None = None
         self._metric_cards: dict[str, GlassCard] = {}
         self._current_findings: list[dict[str, Any]] = []
@@ -330,6 +336,7 @@ class InvestigationLabPage(BasePage):
         self._tabs = QTabWidget()
         apply_glass_tabs(self._tabs)
         self._tabs.addTab(self._build_workspace_tab(), "Orchestration · Evidence")
+        self._tabs.addTab(self._build_correlation_tab(), "Correlated Timeline · Graph")
         self._tabs.addTab(self._build_history_tab(), "Investigation History")
         self._tabs.addTab(self._build_compare_tab(), "Compare Investigations")
         self._root_layout.addWidget(self._tabs, 1)
@@ -968,6 +975,8 @@ class InvestigationLabPage(BasePage):
         self._gaps_view.clear()
         self._ml_summary_view.setPlainText("No ML inference executed or selected yet.")
         self._entities_table.setRowCount(0)
+        if hasattr(self, "_rel_graph"):
+            self._rel_graph.clear_graph()
         self._current_epistemic = {}
         self._epistemic_view.setPlainText("No investigation epistemic breakdown yet.")
         self._current_findings = []
@@ -1061,6 +1070,7 @@ class InvestigationLabPage(BasePage):
         self._render_findings()
         self._render_evidence()
         self._render_recommendations()
+        self._update_relationship_graph(rec, corr_entities)
 
         st_upper = rec.status.upper()
         st_color = (
@@ -1376,6 +1386,7 @@ class InvestigationLabPage(BasePage):
         del snapshot
         self._refresh_context_banner()
         self._reload_history(load_latest=False)
+        self._reload_correlation_runs()
         self._refresh_incident_handoff_controls()
 
     def _refresh_incident_handoff_controls(self) -> None:
@@ -1431,3 +1442,165 @@ class InvestigationLabPage(BasePage):
             self.incident_created.emit()
         except Exception as exc:
             self._incident_handoff_lbl.setText(f"Link error: {exc}")
+
+    # ------------------------------------------------------------------
+    # Phase 9.3 & 9.5 Correlated Event Timeline & Entity Relationships
+    # ------------------------------------------------------------------
+
+    def _build_correlation_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(8, 10, 8, 8)
+        layout.setSpacing(10)
+
+        ctrl_panel = GlassPanel(
+            "Cross-Source Event Correlation (Flows · CSVs · Logs · Investigations · TI)",
+            badge_text="NON-CAUSAL CORRELATOR",
+            badge_variant="info",
+        )
+        ctrl = QHBoxLayout()
+        ctrl.setSpacing(8)
+        ctrl.addWidget(QLabel("Time Window (s):"))
+        self._corr_win_spin = QSpinBox()
+        self._corr_win_spin.setRange(30, 86_400)
+        self._corr_win_spin.setValue(300)
+        ctrl.addWidget(self._corr_win_spin)
+
+        self._run_corr_btn = GlassButton(
+            "Run Event Correlation", variant="primary", icon_name="investigation"
+        )
+        self._run_corr_btn.setEnabled(self._correlation_service is not None)
+        self._run_corr_btn.clicked.connect(self._on_run_correlation)
+        ctrl.addWidget(self._run_corr_btn)
+
+        self._cancel_corr_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
+        self._cancel_corr_btn.setEnabled(False)
+        self._cancel_corr_btn.clicked.connect(
+            lambda: self._corr_worker.request_cancel() if self._corr_worker else None
+        )
+        ctrl.addWidget(self._cancel_corr_btn)
+        self._corr_status_lbl = QLabel(
+            "Ready — run correlation across all local telemetry & intel."
+        )
+        self._corr_status_lbl.setObjectName("MutedText")
+        ctrl.addWidget(self._corr_status_lbl, 1)
+        ctrl_panel.body_layout.addLayout(ctrl)
+        layout.addWidget(ctrl_panel)
+
+        self._rel_graph = RelationshipGraphWidget()
+        layout.addWidget(self._rel_graph)
+
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._corr_clusters_table = GlassTable(
+            0,
+            6,
+            headers=["Cluster UID", "Rule", "Indicator", "Severity", "Corr Conf", "Explanation"],
+        )
+        self._corr_clusters_table.setSortingEnabled(True)
+        self._corr_clusters_table.setMinimumHeight(180)
+        splitter.addWidget(self._corr_clusters_table)
+
+        self._corr_timeline_table = GlassTable(
+            0,
+            4,
+            headers=["Timestamp UTC", "Source", "Ref", "Event Summary"],
+        )
+        self._corr_timeline_table.setMinimumHeight(180)
+        splitter.addWidget(self._corr_timeline_table)
+        layout.addWidget(splitter, 1)
+        return tab
+
+    def _on_run_correlation(self) -> None:
+        if self._correlation_service is None or self._corr_worker is not None:
+            return
+        self._run_corr_btn.setEnabled(False)
+        self._cancel_corr_btn.setEnabled(True)
+        self._corr_status_lbl.setText("Normalizing events and running correlation rules...")
+        worker = CorrelationWorker(
+            self._correlation_service,
+            window_sec=int(self._corr_win_spin.value()),
+        )
+        self._corr_worker = worker
+        worker.completed.connect(self._on_corr_completed)
+        worker.failed.connect(
+            lambda err: self._corr_status_lbl.setText(f"Correlation failed: {err}")
+        )
+        worker.finished.connect(self._on_corr_finished)
+        self._workers.start_worker(worker)
+
+    def _on_corr_completed(self, summary: dict) -> None:
+        self._corr_status_lbl.setText(summary.get("summary", "Correlation completed."))
+        self._render_correlation_result(summary)
+        self._reload_correlation_runs()
+
+    def _on_corr_finished(self) -> None:
+        self._corr_worker = None
+        self._run_corr_btn.setEnabled(self._correlation_service is not None)
+        self._cancel_corr_btn.setEnabled(False)
+
+    def _reload_correlation_runs(self) -> None:
+        if self._correlation_service is None:
+            return
+        runs = self._correlation_service.list_runs(limit=1)
+        if not runs:
+            return
+        latest = runs[0]
+        clusters = _safe_json(latest.clusters_json, [])
+        timeline = _safe_json(latest.timeline_json, [])
+        self._render_correlation_result(
+            {"clusters": clusters, "timeline": timeline, "summary": latest.summary}
+        )
+
+    def _render_correlation_result(self, payload: dict[str, Any]) -> None:
+        clusters = payload.get("clusters") or []
+        timeline = payload.get("timeline") or []
+
+        self._corr_clusters_table.setSortingEnabled(False)
+        self._corr_clusters_table.setRowCount(len(clusters))
+        for idx, cl in enumerate(clusters):
+            vals = [
+                str(cl.get("cluster_uid", "")),
+                str(cl.get("rule_id", "")),
+                str(cl.get("primary_indicator", "")),
+                str(cl.get("severity", "medium")).upper(),
+                f"{float(cl.get('correlation_confidence', 0.0)):.2f}",
+                str(cl.get("explanation", "")),
+            ]
+            for c_idx, txt in enumerate(vals):
+                self._corr_clusters_table.setItem(idx, c_idx, QTableWidgetItem(txt))
+        self._corr_clusters_table.setSortingEnabled(True)
+
+        self._corr_timeline_table.setRowCount(len(timeline))
+        for idx, ev in enumerate(timeline):
+            vals = [
+                str(ev.get("timestamp", "")),
+                str(ev.get("source_type", "")),
+                str(ev.get("source_ref", "")),
+                str(ev.get("summary", "")),
+            ]
+            for c_idx, txt in enumerate(vals):
+                self._corr_timeline_table.setItem(idx, c_idx, QTableWidgetItem(txt))
+
+    def _update_relationship_graph(
+        self, rec: Any, corr_entities: list[dict[str, Any]]
+    ) -> None:
+        if not hasattr(self, "_rel_graph"):
+            return
+        nodes: list[dict[str, Any]] = [
+            {
+                "id": rec.investigation_uid,
+                "label": rec.investigation_uid,
+                "kind": "investigation",
+                "center": True,
+            }
+        ]
+        edges: list[tuple[str, str, str]] = []
+        for ent in corr_entities[:12]:
+            if not isinstance(ent, dict) or not ent.get("entity"):
+                continue
+            eid = str(ent["entity"])
+            kind = "flow" if eid.startswith("flow#") else "entity"
+            nodes.append({"id": eid, "label": eid, "kind": kind})
+            srcs = ent.get("sources") or []
+            edges.append((rec.investigation_uid, eid, ",".join(str(s)[:6] for s in srcs[:2])))
+        self._rel_graph.set_graph(nodes, edges)

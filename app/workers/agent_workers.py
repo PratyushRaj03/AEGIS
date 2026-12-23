@@ -8,6 +8,7 @@ from app.agents.schemas import AgentInput
 from app.config.logging_config import get_logger
 from app.core.exceptions import WorkerCancelledError
 from app.services.agent_service import AgentService
+from app.services.correlation_service import CorrelationService
 from app.services.threat_intel_service import ThreatIntelService
 from app.workers.ingestion_workers import BaseIngestionWorker
 
@@ -82,6 +83,82 @@ class ThreatIntelEnrichmentWorker(BaseIngestionWorker):
             self.cancelled.emit(str(exc))
         except Exception as exc:
             logger.error("ThreatIntelEnrichmentWorker failed: %s", exc)
+            self.failed.emit(str(exc))
+        finally:
+            self.finished.emit()
+
+
+class FeedUpdateWorker(BaseIngestionWorker):
+    """Downloads and indexes opted-in public Threat Intel feeds cleanly off GUI thread."""
+
+    def __init__(
+        self,
+        intel_service: ThreatIntelService,
+        feed_key: str,
+        *,
+        opt_in_external: bool = True,
+    ) -> None:
+        super().__init__()
+        self._intel_service = intel_service
+        self._feed_key = feed_key
+        self._opt_in_external = opt_in_external
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            res = self._intel_service.update_public_feed(
+                self._feed_key,
+                opt_in_external=self._opt_in_external,
+                progress_callback=self.progress_changed.emit,
+                cancel_event=self.cancel_event,
+            )
+            self.completed.emit(res)
+        except WorkerCancelledError as exc:
+            logger.info("FeedUpdateWorker cancelled: %s", exc)
+            self.cancelled.emit(str(exc))
+        except Exception as exc:
+            logger.error("FeedUpdateWorker failed: %s", exc)
+            self.failed.emit(str(exc))
+        finally:
+            self.finished.emit()
+
+
+class CorrelationWorker(BaseIngestionWorker):
+    """Runs Phase 9.3 cross-source correlation cleanly off the Qt thread."""
+
+    def __init__(
+        self,
+        correlation_service: CorrelationService,
+        *,
+        title: str = "Cross-Source Security Correlation",
+        window_sec: int = 300,
+        enabled_rule_ids: list[str] | None = None,
+        flow_limit: int = 300,
+    ) -> None:
+        super().__init__()
+        self._correlation_service = correlation_service
+        self._title = title
+        self._window_sec = window_sec
+        self._enabled_rule_ids = enabled_rule_ids
+        self._flow_limit = flow_limit
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            res = self._correlation_service.run_correlation(
+                title=self._title,
+                window_sec=self._window_sec,
+                enabled_rule_ids=self._enabled_rule_ids,
+                flow_limit=self._flow_limit,
+                progress_callback=self.progress_changed.emit,
+                cancel_event=self.cancel_event,
+            )
+            self.completed.emit(res)
+        except WorkerCancelledError as exc:
+            logger.info("CorrelationWorker cancelled: %s", exc)
+            self.cancelled.emit(str(exc))
+        except Exception as exc:
+            logger.error("CorrelationWorker failed: %s", exc)
             self.failed.emit(str(exc))
         finally:
             self.finished.emit()

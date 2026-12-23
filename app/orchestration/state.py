@@ -45,6 +45,8 @@ class InvestigationState(TypedDict, total=False):
     confidence_assessment: dict[str, Any]
     timeline: list[dict[str, Any]]
     epistemic_sections: dict[str, Any]
+    shared_blackboard: dict[str, Any]
+    contradictions: list[dict[str, Any]]
 
     # Final outcome & metadata
     status: str

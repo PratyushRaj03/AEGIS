@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -79,11 +80,13 @@ class InvestigationOrchestrator:
         database: DatabaseManager,
         ml_service: MLService,
         log_file: Path,
+        correlation_service: Any | None = None,
     ) -> None:
         self._agent_service = agent_service
         self._database = database
         self._ml_service = ml_service
         self._log_file = Path(log_file)
+        self._correlation_service = correlation_service
 
     def inspect_available_context(self, request: InvestigationRequest) -> dict[str, Any]:
         """Inspect real local AEGIS stores so the supervisor skips missing inputs cleanly."""
@@ -172,6 +175,8 @@ class InvestigationOrchestrator:
             "confidence_assessment": {},
             "timeline": [],
             "epistemic_sections": {},
+            "shared_blackboard": {},
+            "contradictions": [],
             "status": "running",
             "consolidated_summary": "",
             "llm_used": False,
@@ -749,7 +754,12 @@ class InvestigationOrchestrator:
             discovered = list(state.get("discovered_indicators", []))
 
             params = dict(request.agent_parameters.get(agent_id, {}))
-            context_data: dict[str, Any] = {}
+            blackboard: dict[str, Any] = copy.deepcopy(state.get("shared_blackboard") or {})
+            blackboard["discovered_indicators"] = list(dict.fromkeys(discovered))[:40]
+            blackboard["missing_evidence"] = list(missing)
+            if state.get("prediction_summary"):
+                blackboard["ml_inference_summary"] = copy.deepcopy(state["prediction_summary"])
+            context_data: dict[str, Any] = {"shared_blackboard": blackboard}
 
             if agent_id == "network_monitoring" and request.capture_id is not None:
                 params.setdefault("capture_id", request.capture_id)
@@ -777,6 +787,20 @@ class InvestigationOrchestrator:
                 if request.focus_indicator:
                     params.setdefault("focus_indicator", request.focus_indicator)
                 context_data["agent_results"] = list(agent_results.values())
+                if self._correlation_service is not None:
+                    try:
+                        inv_uid = state.get("investigation_uid", "")
+                        corr_out = self._correlation_service.run_correlation(
+                            title=f"Investigation Auto-Correlation ({inv_uid})",
+                            flow_limit=min(request.flow_limit, 400),
+                            cancel_event=cancel_event,
+                        )
+                        blackboard["correlation_clusters"] = corr_out.get("clusters", [])
+                        blackboard["correlation_summary"] = corr_out.get("summary", "")
+                    except WorkerCancelledError:
+                        raise
+                    except Exception as exc:
+                        warnings.append(f"[correlation] Non-fatal correlation fallback: {exc}")
             elif agent_id == "incident_response":
                 combined_inputs = list(correlated_findings) or list(raw_findings)
                 context_data["findings"] = combined_inputs
@@ -869,6 +893,7 @@ class InvestigationOrchestrator:
                     "warnings": warnings,
                     "checked_indicators": checked,
                     "discovered_indicators": discovered,
+                    "shared_blackboard": blackboard,
                     "llm_used": llm_used,
                     "llm_model": llm_model,
                 }
@@ -1077,6 +1102,11 @@ class InvestigationOrchestrator:
             "guarantee zero-day generalization without log or threat-intelligence corroboration."
         )
 
+        inv_res = (state.get("agent_results") or {}).get("investigation") or {}
+        inv_metrics = inv_res.get("metrics") if isinstance(inv_res, dict) else {}
+        contradictions = list((inv_metrics or {}).get("contradictions") or [])
+        info_gaps = list((inv_metrics or {}).get("missing_information") or [])
+
         confidence_assessment = {
             "ml_evaluated_flows": evaluated_cnt,
             "ml_suspicious_flows": suspicious_cnt,
@@ -1090,6 +1120,9 @@ class InvestigationOrchestrator:
                 if item.get("category") == "verified_threat_intel_hit"
             ),
             "corroborated_entities_count": len(state.get("correlated_entities", [])),
+            "contradictions_count": len(contradictions),
+            "contradictions": contradictions,
+            "missing_information": info_gaps,
             "uncertainty_notes": uncertain_notes,
             "verified_vs_predicted_boundary": (
                 "ML predictions remain probabilistic/outlier indicators until corroborated by "
