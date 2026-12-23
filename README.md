@@ -1,153 +1,137 @@
-# AEGIS — Autonomous Cyber Threat Investigation System
+<p align="center">
+  <img src="./assets/logo.svg" alt="AEGIS Logo" width="88" height="88" />
+</p>
 
-AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
+<h1 align="center">AEGIS</h1>
 
-> **Current Status:** **Phase 9, Phase 10 & Phase 10.10 Complete & Merged into `main` (`v0.10.0`, schema `10.0.0-phase10`, `125` passing tests)** — Integrated ML evaluation/calibration/drift, opt-in public Threat Intelligence feeds, cross-source event correlation, authorized live/replay monitoring, 7 deterministic detection rules, explainable 0–100 risk prioritization, asset & entity inventory, structured case management & case packages, controlled curation, SOC Command Center PyQtGraph visualizations, and staged Windows `v0.10.0` installer & standalone bundle (`dist/staging_v0.10.0/`).
+<p align="center">
+  <strong>Investigate threats. Understand attacks. Take control.</strong>
+</p>
 
----
+<p align="center">
+  AEGIS is a standalone Windows cybersecurity investigation workstation built with Python and PySide6 that combines network telemetry analysis, machine-learning detection, cached threat intelligence, cross-source event correlation, and six specialized AI agents orchestrated with LangGraph.
+</p>
 
-## Purpose
-
-Modern security analysts often juggle fragmented CLI tools, browser tabs, and cloud-dependent dashboards. AEGIS provides a unified, local-first desktop workstation engineered to:
-
-- Maintain a strict separation between **verified local telemetry** and **future/placeholder intelligence panels** (never fabricating security alerts).
-- Support privacy-preserving offline PCAP/PCAPNG analysis and bidirectional flow extraction without storing packet payloads.
-- Provide a reproducible CSV dataset inspection and normalization framework (`CICIDS2017`, `UNSW-NB15`, and custom flow CSVs) mapping into a standardized internal schema (`StandardFlowFeatures`).
-- Prepare auditable data pipelines for future custom ML models (PyTorch, Scikit-learn) and multi-agent AI workflows (LangGraph, Ollama).
-
----
-
-## Multi-Phase Roadmap
-
-| Phase | Scope | Status |
-| :--- | :--- | :--- |
-| **Phase 1** | Repository initialization, core config/logging, SQLite metadata store, dark PySide6 workstation shell, 10-module navigation, unit & UI tests | **Complete** |
-| **Phase 2** | Streaming PCAP/PCAPNG ingestion (`Scapy`), bidirectional flow extraction, `CICIDS2017`/`UNSW-NB15` dataset framework (`Pandas`), `StandardFlowFeatures`, `PyQtGraph` Network Monitor, enhanced `System Logs` | **Complete & Merged (`main`)** |
-| **Phase 3** | CPU-friendly ML threat classification (`RandomForest`, `ExtraTrees`, `HistGradientBoosting`), `IsolationForest` anomaly detection, leakage-safe splitting, SHA-256 model registry, `Cross-Dataset Audit`, `Generalization Analysis` (Phase 3.5), `Model Laboratory` UI, and security/reliability audit | **Complete & Merged (`main` · `3e5fe64`)** |
-| **Phase 4** | 6 independent defensive AI agents (`Network Monitoring`, `Threat Detection`, `Log Analysis`, `Threat Intelligence`, `Investigation`, `Incident Response`), offline Threat Intel store, optional local `Ollama` fallback, SQLite `agent_runs` tracking (`4.0.0-phase4`), and `AI Agents` desktop workbench | **Complete & Merged (`main` · `40de286`)** |
-| **Phase 5** | `LangGraph` `1.3.3` supervisor-led `StateGraph` orchestration (`app/orchestration/`), adaptive conditional routing with loop/timeout/cancel guards, SQLite `investigations` persistence (`5.0.0-phase5`), and functional `Investigation Lab` desktop workbench | **Complete & Merged (`main` · `72220d9`)** |
-| **Phase 6** | End-to-end ML + LangGraph integration (`ml_inference` node -> 6 agents -> `finalize`), `FlowPrediction` deduplication & `experiment_id`/`evaluation_uid` provenance, `ThreatDetectionAgent` explanations & multi-flow attribute clustering, 5-tier epistemic separation (`6.0.0-phase6`), and upgraded `Investigation Lab` model/explanation/fact-vs-prediction UI | **Complete & Merged (`main` · `7fa2679`)** |
-| **Phase 7** | Incident lifecycle & centralized SHA-256 evidence registry (`incidents`, `incident_evidence`, `incident_notes`, `incident_history`, `incident_reports`, schema `7.0.0-phase7`), Investigation Lab incident conversion/linking, 17-section ReportLab PDF & JSON reporting engine, and `Incident Reports` desktop workspace | **Complete & Merged (`main` · `1f51b0a`)** |
-| **UI Milestone** | Liquid Glass desktop design system (`Glass*` components, Windows 11 dark frame, reduced-motion accessibility, `AnimatedPageStack`), full 10-page integration including `Threat Detection` & `Threat Intelligence`, and CICIDS2017/UNSW-NB15 label taxonomy expansion | **Complete & Merged (`main` · `2bc4fe9`)** |
-| **Phase 8.1** | Comprehensive security audit & production hardening (`app/core/security.py`, TOCTOU-free `RestrictedModelUnpickler`, SSRF/redirect/DNS filtering, bounded PCAP/CSV/TI pipelines, SQLite integrity & redaction, worker signal-detachment & shutdown safety) | **Complete & Merged (`main` · `b497f19`)** |
-| **Phase 8.2–8.4** | Performance optimization, standalone Windows PyInstaller executable (`AEGIS.exe`), Inno Setup 6 per-user installer (`AEGIS_Setup_0.8.3.exe`), clean-env lifecycle verification | **Complete & Merged (`main` · `83e93da`)** |
-| **Phase 9** | Advanced ML evaluation/calibration/drift (`app/ml/advanced_evaluation.py`), free public TI feeds (`CISA KEV`, `URLhaus`, `ThreatFox`, `Feodo`), cross-source correlation (`CorrelationEngine`), LangGraph shared blackboard & contradiction/gap checks, Liquid Glass dashboards/graphs/feedback (`v0.9.0`, schema `9.0.0-phase9`), and DB upgrade/rollback tests | **Complete & Merged (`main` · `0c2afce`)** |
-| **Phase 10** | Authorized live/replay telemetry monitor (`LiveMonitorService`), 7 deterministic behavioral rules (`DetectionRulesService`), explainable 0–100 risk scoring (`RiskScoringService`), asset/entity inventory (`AssetInventoryService`), case checklists/milestones/packages, full explainability & controlled curation loop, and SOC Command Center PyQtGraph trends (`v0.10.0`, schema `10.0.0-phase10`) | **Complete & Merged (`main` · `182458b`)** |
-| **Phase 10.10** | Windows `v0.10.0` release acceptance & deployment validation (`dist/staging_v0.10.0/installer/AEGIS_Setup_0.10.0.exe`, `SHA256SUMS.txt`, isolated installer lifecycle, `7 -> 9 -> 10` DB upgrade/recovery, security & benchmark audits) | **Complete & Merged (`main` · `99cdd26`)** |
-
----
-
-## Technology Stack
-
-### Installed (Phases 1–7)
-- **Language:** Python 3.13.7 (compatible with Python 3.11+)
-- **Reporting & Exports:** ReportLab `5.1.3`, Pillow `13.0.0` (17-section PDF & JSON exports with SHA-256 verification)
-- **Multi-Agent Orchestration:** LangGraph `1.3.3`, LangChain-Core `1.9.4`, `langgraph-checkpoint` `4.3.2` (optional local Ollama via stdlib HTTP adapter)
-- **Desktop GUI & Charts:** PySide6 `6.12.1`, PyQtGraph `0.14.0`, NumPy `2.5.5`
-- **Machine Learning:** Scikit-learn `1.10.0`, SciPy `1.18.1`, Joblib `1.6.0`
-- **Packet & Dataset Engineering:** Scapy `2.8.0` (streaming `PcapReader`/`PcapNgReader`), Pandas `3.1.2`
-- **Database & ORM:** SQLite (WAL mode) + SQLAlchemy `2.1.10`
-- **Configuration & Validation:** Pydantic `2.14.4`, `pydantic-settings` `2.16.4`, `python-dotenv` `1.2.4`
-- **Testing & Quality:** Pytest `9.2.0`, Ruff `0.17.6`
-
-### Future Integrations (Phases 4–5)
-- **Deep Learning & Agents:** PyTorch (optional Phase 3+ extension), LangGraph, LangChain, Ollama, FastAPI
-
----
-
-## Installation & Running Locally
-
-```powershell
-# 1. Clone the repository
-git clone https://github.com/PratyushRaj03/AEGIS.git
-cd AEGIS
-
-# 2. Create and activate a virtual environment
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-# 3. Install pinned dependencies
-pip install -r requirements.txt
-
-# 4. (Optional) Create local environment overrides
-Copy-Item .env.example .env
-
-# 5. Launch the desktop application
-python run.py
-```
-
-### Running Tests and Linting
-
-```powershell
-.\.venv\Scripts\pytest.exe
-.\.venv\Scripts\ruff.exe check .
-```
+<p align="center">
+  <a href="https://aegis-website-blush.vercel.app"><strong>Official Website</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/PratyushRaj03/AEGIS/releases/download/v0.10.1/AEGIS_Setup_0.10.1.exe"><strong>Download for Windows (v0.10.1)</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#screenshots"><strong>Screenshots</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="./CHECKSUMS.txt"><strong>Checksums</strong></a>
+</p>
 
 ---
 
 ## Screenshots
 
-### Command Center
-![AEGIS Command Center](assets/images/command_center_preview.png)
+Explore the workstation across 8 native desktop captures (`1440 x 900`) rendered with sample investigation data.
 
-### Network Monitor — PyQtGraph Telemetry Visualizations
-![AEGIS Network Monitor Charts](assets/images/network_monitor_charts_preview.png)
-
-### Network Monitor — Bidirectional Flow Explorer & Schema Inspector
-![AEGIS Network Monitor Flows](assets/images/network_monitor_flows_preview.png)
-
-### Network Monitor — Dataset Catalog, Class Imbalance & Normalization Explorer
-![AEGIS Network Monitor Datasets](assets/images/network_monitor_datasets_preview.png)
-
-### Model Laboratory — Evaluation Workspace
-![AEGIS Model Laboratory Evaluation](assets/images/model_laboratory_eval_preview.png)
-
-### Model Laboratory — Honest Empty State (No Local Models Yet)
-![AEGIS Model Laboratory Empty](assets/images/model_laboratory_empty_preview.png)
-
-### Network Monitor — Flow Explorer with ML Predictions
-![AEGIS Network Monitor ML Inference](assets/images/network_monitor_ml_preview.png)
-
-### System Logs — Search, Timestamp & Auto-Refresh
-![AEGIS System Logs](assets/images/system_logs_preview.png)
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="./screenshots/command_center.png"><img src="./screenshots/command_center.png" alt="AEGIS Command Center dashboard" width="100%" /></a>
+      <p><strong>Command Center</strong><br/><sub>SQLite health, telemetry volume, ML status, agent roster summary, behavioral rules, and risk trajectory.</sub></p>
+    </td>
+    <td width="50%" align="center">
+      <a href="./screenshots/network_monitor.png"><img src="./screenshots/network_monitor.png" alt="AEGIS Network Monitor telemetry view" width="100%" /></a>
+      <p><strong>Network Monitor</strong><br/><sub>PCAP/PCAPNG/CSV ingestion, bidirectional flow charts, dataset explorer, and authorized Npcap live monitor.</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="./screenshots/threat_detection.png"><img src="./screenshots/threat_detection.png" alt="AEGIS Threat Detection predictions and rules" width="100%" /></a>
+      <p><strong>Threat Detection</strong><br/><sub>SHA-256 verified ML scoring, feature drivers, behavioral rule hits, and explicit hypothesis warnings.</sub></p>
+    </td>
+    <td width="50%" align="center">
+      <a href="./screenshots/investigation_lab.png"><img src="./screenshots/investigation_lab.png" alt="AEGIS Investigation Lab LangGraph orchestration" width="100%" /></a>
+      <p><strong>Investigation Lab</strong><br/><sub>LangGraph supervisor routing, step trace, correlated timeline, contradiction checks, and case handoff.</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="./screenshots/threat_intelligence.png"><img src="./screenshots/threat_intelligence.png" alt="AEGIS Threat Intelligence feeds and IOC cache" width="100%" /></a>
+      <p><strong>Threat Intelligence</strong><br/><sub>CISA KEV, URLhaus, ThreatFox, and Feodo Tracker parsers with local SQLite caching and opt-in updates.</sub></p>
+    </td>
+    <td width="50%" align="center">
+      <a href="./screenshots/ai_agents.png"><img src="./screenshots/ai_agents.png" alt="AEGIS Six AI Agents workbench" width="100%" /></a>
+      <p><strong>AI Agents</strong><br/><sub>Six specialized defensive agents with structured parameters, traceable evidence, and offline deterministic fallback.</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="./screenshots/incident_reports.png"><img src="./screenshots/incident_reports.png" alt="AEGIS Incident Reports and lifecycle" width="100%" /></a>
+      <p><strong>Incident Reports</strong><br/><sub>Suspected vs Confirmed lifecycle, checklists, milestones, priority risk scores, and PDF/JSON exports.</sub></p>
+    </td>
+    <td width="50%" align="center">
+      <a href="./screenshots/model_laboratory.png"><img src="./screenshots/model_laboratory.png" alt="AEGIS Model Laboratory calibration and drift" width="100%" /></a>
+      <p><strong>Model Laboratory</strong><br/><sub>Leakage-safe training, holdout calibration, KS/PSI drift checks, cross-dataset audit, and model promotion.</sub></p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Project Structure
+## About the Project
 
-```text
-AEGIS/
-├── app/
-│   ├── main.py                  # Qt application bootstrap and dark theme setup
-│   ├── __init__.py
-│   ├── agents/                  # 6 independent defensive AI agents & optional Ollama adapter
-│   ├── config/                  # Pydantic settings and redacted rotating logger
-│   ├── core/                    # Path resolution, exceptions, lifecycle bootstrap
-│   ├── database/                # SQLite DatabaseManager, schema upgrades, ORM models
-│   ├── datasets/                # Catalog (CICIDS2017/UNSW-NB15), inspector, normalizer
-│   ├── ml/                      # Preprocessing, leakage-safe splitting, trainers, evaluator, registry
-│   ├── orchestration/           # LangGraph StateGraph supervisor, state schema, conditional routing
-│   ├── schemas/                 # StandardFlowFeatures and source mapping adapters
-│   ├── services/                # SystemStatus, Telemetry, Dataset, ML, Agent, and Orchestration services
-│   ├── telemetry/               # Streaming PCAP ingestor, flow extractor, privacy policy
-│   ├── workers/                 # QObject/QThread background ingestion & ML workers
-│   └── ui/                      # PySide6 MainWindow, components, pages, dialogs, themes
-├── assets/                      # Icons and UI preview screenshots
-├── docs/                        # Architecture, decisions, dev guide, phase/project logs
-├── logs/                        # Local rotating log output (.gitignored except .gitkeep)
-├── scripts/                     # Utility scripts directory
-├── tests/                       # Pytest unit and UI integration test suite
-├── .env.example                 # Safe environment variable template
-├── pyproject.toml               # Ruff and Pytest project configuration
-├── requirements.txt             # Pinned dependency lock list
-└── run.py                       # Root launcher script
+Modern security investigations often require juggling disconnected packet scripts, ML notebooks, log viewers, and external consoles. **AEGIS** unifies the workflow locally on Windows while keeping strict separation between statistical detection signals and human-confirmed incidents:
+
+- **Header-Only Telemetry Ingestion:** Parses `.pcap`, `.pcapng`, and CICIDS2017/UNSW-NB15 `.csv` captures into standardized 24-feature bidirectional flows (`aegis.flow.v1`) without saving raw application payloads.
+- **Verified Built-in ML & Drift Auditing:** Ships with seven SHA-256 validated Scikit-learn models alongside holdout Platt calibration, KS/PSI drift detection, cross-dataset evaluation, and explicit `RestrictedModelUnpickler` deserialization.
+- **Cached Public Threat Intelligence:** Parses `CISA KEV`, `URLhaus`, `ThreatFox`, and `Feodo Tracker` feeds into a local SQLite cache (`IPv4`, `IPv6`, `domain`, `url`, `hash`, `cve`), keeping external fetching strictly opt-in.
+- **Six Specialized AI Agents & LangGraph:** Coordinates **Network Monitoring Agent**, **Threat Detection Agent**, **Log Analysis Agent**, **Threat Intelligence Agent**, **Investigation Agent**, and **Incident Response Agent** over a shared blackboard with deterministic offline fallback and optional local Ollama support.
+- **Analyst-Controlled Incident Lifecycle:** Separates `Suspected` vs `Confirmed` incidents, weighted 0 to 100 risk scores, checklists, evidence review status, and redacted ReportLab PDF / JSON / ZIP case exports.
+
+---
+
+## Security & Known Limitations
+
+- **No Automatic Capture or Promiscuous Mode:** Background capture (`ALLOW_AUTOMATIC_CAPTURE = False`) and promiscuous capture (`ALLOW_DEFAULT_PROMISCUOUS = False`) remain disabled by default; live Npcap capture requires explicit operator authorization and BPF allowlist validation.
+- **Unsigned Windows Binaries:** `AEGIS_Setup_0.10.1.exe` and `AEGIS.exe` are currently unsigned, so Windows SmartScreen may display an *Unknown publisher* prompt until signed. Always verify [CHECKSUMS.txt](./CHECKSUMS.txt) first.
+- **Npcap & Network Boundaries:** Live NIC capture requires a compatible Windows Npcap driver (`sc.exe query npcap`) validated on the target interface; offline `.pcap`/`.csv`/replay workflows operate without Npcap.
+- **Access Controls:** User data under `%LOCALAPPDATA%\AEGIS` (`aegis.db`, models, exported reports) relies on Windows user-profile NTFS ACLs rather than SQLCipher disk encryption.
+
+---
+
+## Download AEGIS for Windows (`v0.10.1`)
+
+| Property | Value |
+| :--- | :--- |
+| **Installer** | `AEGIS_Setup_0.10.1.exe` |
+| **Version** | `0.10.1` (Windows 10 / 11 x64 Per-User Inno Setup 6) |
+| **Size** | `106.41 MB` (`111,577,075` bytes) |
+| **Direct Download** | [Download AEGIS_Setup_0.10.1.exe](https://github.com/PratyushRaj03/AEGIS/releases/download/v0.10.1/AEGIS_Setup_0.10.1.exe) |
+| **SHA-256** | `bf5da21d790003ecb511b9957ec82918d1bbab4580dcffdcbbe89453fba5f9fc` |
+
+### Verifying Installer Checksum
+
+```powershell
+Get-FileHash .\AEGIS_Setup_0.10.1.exe -Algorithm SHA256
 ```
 
+### What's New in `v0.10.1`
+- Restored true `npcap_live` adapter detection & session state transitions (`IDLE -> STARTING -> RUNNING -> PAUSED -> RUNNING -> STOPPING -> STOPPED`) prioritizing active physical Wi-Fi/Ethernet NICs ahead of virtual miniports and offline replay.
+- Added per-database inter-process initialization locking (`<db>.init.lock`) + `is_initialized` fail-closed invariant preventing concurrent startup `table already exists` races.
+- Improved single-class supervised training error clarity (e.g., benign-only `Monday-WorkingHours.pcap_ISCX.csv`) and bundled `scapy.arch.windows` hidden imports verified in `--self-check`.
+
 ---
 
-## Project Status
+## Technology Stack & Local Development
 
-- **Active Phase:** Phase 9 Complete on `feat/phase9-advanced-threat-intelligence` (`v0.9.0`, schema `9.0.0-phase9`; `main` synchronized at `83e93da`)
-- **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
-- **Documentation & Guides:** [Windows Install Guide](docs/WINDOWS_INSTALL_GUIDE.md) • [User Guide](docs/USER_GUIDE.md) • [Release Notes v0.8.3](docs/RELEASE_NOTES_v0.8.3.md) • [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Next Step:** Awaiting explicit user review and merge authorization for `feat/phase9-advanced-threat-intelligence`.
+- **Desktop & UI:** Python `3.13`, PySide6 `6.12`, PyQtGraph `0.14` (Liquid Glass dark theme)
+- **Telemetry & ML:** Scapy `2.8`, Pandas `3.1`, NumPy `2.5`, Scikit-learn `1.10`, SciPy `1.18`
+- **Orchestration & Persistence:** LangGraph `1.3`, SQLite WAL + SQLAlchemy `2.1`, ReportLab `5.1`, Pydantic `2.14`
+- **Testing & Build:** Pytest `9.2`, Ruff `0.17`, PyInstaller `6.22`, Inno Setup 6
+
+```powershell
+git clone https://github.com/PratyushRaj03/AEGIS.git
+cd AEGIS
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python run.py
+```
+
+- **Official Website:** https://aegis-website-blush.vercel.app
+- **Documentation:** [Windows Install Guide](docs/WINDOWS_INSTALL_GUIDE.md) · [Release Notes v0.10.0](docs/RELEASE_NOTES_v0.10.0.md) · [Live Capture Report v0.10.1](docs/LIVE_CAPTURE_DIAGNOSTIC_REPORT.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md)
