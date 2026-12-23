@@ -2,6 +2,20 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.10.0] - 2026-12-23 — Phase 10: Autonomous SOC Intelligence (`feat/phase10-autonomous-soc-intelligence`)
+
+### Added
+- **Database v10 Schema, Additive Evidence Columns & Safe Rollback (`app/database/models/phase10.py`, `incident.py`, `database.py`):**
+  - Added `live_capture_sessions`, `detection_rules`, `rule_matches`, `asset_entities`, `entity_relations`, `incident_risk_assessments`, `case_checklist_items`, `case_milestones`, and `curated_training_samples` alongside additive `incident_evidence.review_status` & `reviewer` columns under `SCHEMA_VERSION = "10.0.0-phase10"` and `rollback_phase10_schema(target_version="9.0.0-phase9")`.
+- **Phase 10.1 & 10.2 Authorized Live Telemetry & Deterministic Rules (`app/telemetry/live_monitor.py`, `live_monitor_service.py`, `app/rules/engine.py`, `rules_service.py`):**
+  - Built explicit-consent live interface probe/monitor & controlled PCAP/loopback replay (`CaptureAuthorizationPolicy`, safe BPF filter allowlist, bounded `queue.Queue` drop accounting, pause/resume/stop) feeding the **Network Monitor -> Live Telemetry Monitor** tab cleanly without requiring Npcap for offline replay.
+  - Seeded 7 deterministic defensive detection rules (`AEGIS-RULE-001`..`007`) with custom rule creation/versioning, dry-run sample replay, IOC matching, and mandatory non-causal caveats.
+- **Phase 10.3–10.6 Risk Scoring, Asset Inventory, Case Automation & Curation (`app/risk/`, `risk_service.py`, `asset_service.py`, `incident_service.py`, `ml_service.py`):**
+  - Implemented explainable 0–100 `RiskScoringEngine` (`aegis.risk.v1`) keeping `severity`, `risk_score`, `ml_confidence`, `correlation_confidence`, and `confirmation_state` strictly separated.
+  - Added deduplicated `AssetInventoryService` (RFC 1918/loopback vs external unknown ownership classification, analyst overrides, relationship graph export), case checklists/milestones/evidence review & redacted SHA-256 package exports, and complete ML/Rule/IOC explainability + analyst-approved curation dataset export (zero automatic retraining).
+- **Phase 10.7–10.9 SOC Command Center Visualizations, Docs & Staged Release (`command_center.py`, `docs/PHASE10_IMPLEMENTATION.md`, `tests/test_phase10.py`):**
+  - Upgraded **Command Center** with live monitoring/TI-feed/rule/asset/backlog metrics and real-DB PyQtGraph risk-trajectory & ML category charts; added `tests/test_phase10.py` (`122` total passing tests, `ruff check .` clean, staged `dist/staging_v0.10.0/` build).
+
 ## [0.9.0] - 2026-12-23 — Phase 9: Advanced Threat Intelligence, Correlation & Detection Quality (`feat/phase9-advanced-threat-intelligence`)
 
 ### Added

@@ -61,9 +61,7 @@ class _LiquidGlassCanvas(QWidget):
         rect = self.rect()
         painter.fillRect(rect, QColor(COLORS["bg_window"]))
 
-        top_glow = QRadialGradient(
-            rect.width() * 0.24, 0.0, max(380, int(rect.width() * 0.56))
-        )
+        top_glow = QRadialGradient(rect.width() * 0.24, 0.0, max(380, int(rect.width() * 0.56)))
         top_glow.setColorAt(0.0, QColor(10, 132, 255, 22))
         top_glow.setColorAt(0.55, QColor(56, 189, 248, 8))
         top_glow.setColorAt(1.0, QColor(9, 12, 16, 0))
@@ -215,6 +213,7 @@ class MainWindow(QMainWindow):
                 self._context.dataset_service,
                 self.worker_coordinator,
                 ml_service=self._context.ml_service,
+                live_monitor_service=self._context.live_monitor_service,
             )
             page.telemetry_updated.connect(self.refresh_status)
             return page
@@ -223,6 +222,7 @@ class MainWindow(QMainWindow):
                 self._context.ml_service,
                 self._context.incident_service,
                 self.worker_coordinator,
+                rules_service=self._context.rules_service,
             )
             page.detections_updated.connect(self.refresh_status)
             page.investigate_detection_requested.connect(self._handoff_detection_to_lab)
@@ -248,6 +248,8 @@ class MainWindow(QMainWindow):
                 ml_service=self._context.ml_service,
                 incident_service=self._context.incident_service,
                 correlation_service=self._context.correlation_service,
+                asset_service=self._context.asset_service,
+                risk_service=self._context.risk_service,
             )
             page.investigation_updated.connect(self.refresh_status)
             page.incident_created.connect(self.refresh_status)
@@ -265,6 +267,8 @@ class MainWindow(QMainWindow):
                 self._context.report_service,
                 self._context.orchestration_service,
                 self.worker_coordinator,
+                risk_service=self._context.risk_service,
+                reports_dir=self._context.paths.reports_dir,
             )
             page.incidents_updated.connect(self.refresh_status)
             return page
