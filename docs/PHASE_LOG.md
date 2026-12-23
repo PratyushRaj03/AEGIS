@@ -4,6 +4,20 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 8.3 & 8.4: Standalone Windows Packaging & Final Release Validation
+
+- **Status:** **COMPLETE ON FEATURE BRANCHES (`feat/phase8-windows-packaging` `4743b5f` & `feat/phase8-release-validation`)**
+- **Completion Date:** 2026-12-23
+- **Baseline:** Stacked on Phase 8.2 (`918db80`) -> `main` (`b497f19` with Phase 8.1 merged)
+
+### Deliverables & Verification Summary
+- Separated read-only PyInstaller bundle resources (`assets/`, `defaults/models/`) from per-user writable data (`%LOCALAPPDATA%\AEGIS\`) via `app/core/paths.py` and `app/config/settings.py` (`app_version="0.8.3"`).
+- Added non-destructive first-launch seeding (`MLService.bootstrap_builtin_models()`) & startup integrity verification (`audit_persisted_models()`) for all 7 built-in validated models (`packaging/builtin_models_manifest.json`), plus `--diagnostic`, `--self-check`, `--version` CLI flags, `assets/icons/aegis.ico`, and crash-log error dialog (`app/main.py`).
+- Built standalone `dist/AEGIS/AEGIS.exe` (`37,830,262` B, `SHA-256: 53ea57251c52091d815b61af610af61f64a28fce9b8bdf86e235fad0ff06473c`) and Inno Setup 6 per-user installer `dist/installer/AEGIS_Setup_0.8.3.exe` (`111,364,886` B, `SHA-256: 72bec4059bddbb77bf4f46a59027fd1c050bd4933637ac4df5a358dc77069522`).
+- Verified clean-Windows installer lifecycle (`scripts/validate_installer_lifecycle.ps1` without `.venv`/repo on `PATH`: fresh install, `--self-check` `7/7` models/`6` agents/`10` pages, live GUI boot, upgrade preservation, uninstall user-data preservation, reinstall), real CICIDS2017/PCAP E2E orchestration + verified PDF/JSON export, `108` passing tests (`tests/test_phase8_packaging.py`), `ruff check .` clean, and published `WINDOWS_INSTALL_GUIDE.md`, `USER_GUIDE.md`, and `RELEASE_NOTES_v0.8.3.md`.
+
+---
+
 ## Phase 8.2: Performance & Reliability Optimization
 
 - **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase8-performance-optimization`)**

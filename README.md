@@ -2,7 +2,7 @@
 
 AEGIS is a standalone, native desktop cybersecurity intelligence workstation built with **Python** and **PySide6**. Designed for security analysts and incident responders, AEGIS combines deterministic local telemetry, machine learning anomaly detection, and local multi-agent AI investigation workflows inside an offline-capable desktop application.
 
-> **Current Status:** **Phase 8.2 Complete on `feat/phase8-performance-optimization` (`main` at `b497f19` with Phase 8.1 security merged)** — Vectorized `cicids2017`/`unsw_nb15` ML preprocessing, SHA-256-verified model bundle cache, zero-copy `DatasetInspector` views, 6 SQLite query indexes, reproducible `scripts/benchmark_phase8.py` harness, and `105` passing automated tests.
+> **Current Status:** **Phase 8.4 Release Candidate Validated (`v0.8.3` across `feat/phase8-performance-optimization`, `feat/phase8-windows-packaging`, and `feat/phase8-release-validation`; `main` at `b497f19` with Phase 8.1 merged)** — Hardened standalone PyInstaller Windows executable (`dist/AEGIS/AEGIS.exe`) + Inno Setup 6 per-user installer (`dist/installer/AEGIS_Setup_0.8.3.exe`), strict per-user `%LOCALAPPDATA%\AEGIS` data isolation, first-launch seeding & SHA-256 validation of 7 built-in models, `--diagnostic`/`--self-check` CLI modes, vectorized ML pipelines, and `108` passing tests.
 
 ---
 
@@ -30,7 +30,9 @@ Modern security analysts often juggle fragmented CLI tools, browser tabs, and cl
 | **Phase 7** | Incident lifecycle & centralized SHA-256 evidence registry (`incidents`, `incident_evidence`, `incident_notes`, `incident_history`, `incident_reports`, schema `7.0.0-phase7`), Investigation Lab incident conversion/linking, 17-section ReportLab PDF & JSON reporting engine, and `Incident Reports` desktop workspace | **Complete & Merged (`main` · `1f51b0a`)** |
 | **UI Milestone** | Liquid Glass desktop design system (`Glass*` components, Windows 11 dark frame, reduced-motion accessibility, `AnimatedPageStack`), full 10-page integration including `Threat Detection` & `Threat Intelligence`, and CICIDS2017/UNSW-NB15 label taxonomy expansion | **Complete & Merged (`main` · `2bc4fe9`)** |
 | **Phase 8.1** | Comprehensive security audit & production hardening (`app/core/security.py`, TOCTOU-free `RestrictedModelUnpickler`, SSRF/redirect/DNS filtering, bounded PCAP/CSV/TI pipelines, SQLite integrity & redaction, worker signal-detachment & shutdown safety) | **Complete & Merged (`main` · `b497f19`)** |
-| **Phase 8.2** | Performance profiling, vectorized `cicids2017`/`unsw_nb15` feature mapping, verified SHA-256 model LRU cache, zero-copy `DatasetInspector` views, SQLite query indexes, and reproducible benchmark harness (`scripts/benchmark_phase8.py`) | **Complete (`feat/phase8-performance-optimization`)** |
+| **Phase 8.2** | Performance profiling, vectorized `cicids2017`/`unsw_nb15` feature mapping, verified SHA-256 model LRU cache, zero-copy `DatasetInspector` views, SQLite query indexes, and reproducible benchmark harness (`scripts/benchmark_phase8.py`) | **Complete (`feat/phase8-performance-optimization` · `918db80`)** |
+| **Phase 8.3** | Standalone PyInstaller GUI executable (`AEGIS.exe`), Inno Setup 6 per-user Windows installer (`AEGIS_Setup_0.8.3.exe`), `%LOCALAPPDATA%\AEGIS` data separation, first-launch seeding of 7 validated built-in models, icon, crash dialog, and `--diagnostic`/`--self-check` CLI flags | **Complete (`feat/phase8-windows-packaging` · `4743b5f`)** |
+| **Phase 8.4** | Clean-environment Windows installer lifecycle verification (`install -> self-check -> GUI boot -> upgrade -> uninstall -> reinstall`), real CICIDS2017/PCAP E2E validation, SHA-256 release checksums, and user/install guides | **Complete (`feat/phase8-release-validation`)** |
 
 ---
 
@@ -144,7 +146,7 @@ AEGIS/
 
 ## Project Status
 
-- **Active Phase:** Phase 7 Complete & Merged (`v0.7.0`, schema `7.0.0-phase7`, `main` merge `1f51b0a`; backup branch `feat/phase7-incident-reporting` preserved at `62acfd8`)
+- **Active Phase:** Phase 8 Release Candidate Ready (`v0.8.3`, schema `7.0.0-phase7`; Phase 8.1 merged on `main` `b497f19`; Phase 8.2 `918db80`, Phase 8.3 `4743b5f`, and Phase 8.4 validated on feature branches awaiting explicit release merge approval)
 - **Repository:** [https://github.com/PratyushRaj03/AEGIS](https://github.com/PratyushRaj03/AEGIS)
-- **Security & Architecture Documentation:** [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- **Next Step:** Phase 8 remains unstarted; await explicit authorization before beginning Phase 8.
+- **Documentation & Guides:** [Windows Install Guide](docs/WINDOWS_INSTALL_GUIDE.md) • [User Guide](docs/USER_GUIDE.md) • [Release Notes v0.8.3](docs/RELEASE_NOTES_v0.8.3.md) • [SECURITY.md](docs/SECURITY.md) • [ML_GENERALIZATION_REPORT.md](docs/ML_GENERALIZATION_REPORT.md) • [ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Next Step:** Standalone Windows release candidate built & validated; awaiting explicit user approval before merging Phase 8.2–8.4 into `main` or publishing a GitHub release.

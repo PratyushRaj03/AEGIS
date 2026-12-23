@@ -99,3 +99,18 @@ Run the automated test suite, linter, bytecode check, and dependency audit befor
 2. **Atomic Commits:** Commit each logical subsystem separately with structured Conventional Commit messages (`What`, `Why`, `Affected modules`, `Tests executed`).
 3. **History Safety:** Never force-push or rewrite pushed history.
 4. **Documentation Rule:** Update `README.md`, `CHANGELOG.md`, `docs/PROJECT_LOG.md`, and `docs/PHASE_LOG.md` at the close and merge of every phase.
+
+---
+
+## 6. Standalone Windows Packaging & Release Validation (Phase 8.3–8.4)
+
+```powershell
+# 1. Install build-only PyInstaller dependency inside .venv (Inno Setup 6 installed via winget)
+.\.venv\Scripts\pip.exe install -r packaging\requirements-packaging.txt
+
+# 2. Build dist/AEGIS/AEGIS.exe, dist/installer/AEGIS_Setup_0.8.3.exe, and dist/installer/SHA256SUMS.txt
+powershell -ExecutionPolicy Bypass -File packaging\build_release.ps1
+
+# 3. Run clean-environment installer lifecycle validation (install, self-check, GUI boot, upgrade, uninstall, reinstall)
+powershell -ExecutionPolicy Bypass -File scripts\validate_installer_lifecycle.ps1
+```

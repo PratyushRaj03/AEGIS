@@ -2,6 +2,22 @@
 
 All notable changes to **AEGIS** are documented in this file.
 
+## [0.8.3] - 2026-12-23 — Phase 8.3 & 8.4: Standalone Windows Packaging & Final Release Validation (`feat/phase8-windows-packaging` / `feat/phase8-release-validation`)
+
+### Added & Changed
+- **Frozen Bundle & Per-User Data Separation (`app/core/paths.py`, `app/config/settings.py`):**
+  - Added `is_frozen_bundle()`, `resolve_bundle_root()`, and `resolve_user_data_root()` so frozen executables read static assets (`assets/`) and default model artifacts (`defaults/models/`) from `_internal` while writing SQLite databases, logs, config `.env`, datasets, models, and reports strictly inside `%LOCALAPPDATA%\AEGIS` (or `AEGIS_BASE_DIR` when overridden). Bumped `app_version="0.8.3"` and `phase_label="Phase 8 — Hardened Windows Workstation"`.
+- **First-Launch Built-In Model Seeding & Integrity Recovery (`app/services/ml_service.py`, `app/core/application.py`):**
+  - Added `MLService.bootstrap_builtin_models()` (using tracked sanitized `packaging/builtin_models_manifest.json`) to seed all 7 verified `.joblib` models on clean install without duplicating or overwriting user models/active selections on upgrades, plus `audit_persisted_models()` to safely mark missing or modified model artifacts `incompatible` on startup without crashing.
+- **Standalone CLI Flags, Icon & Startup Diagnostics (`app/main.py`, `app/ui/main_window.py`, `assets/icons/aegis.ico`):**
+  - Added `--diagnostic` (`DEBUG` logging + diagnostic banner), `--self-check` (headless verification JSON written cleanly to `logs/self_check.json` and stdout), and `--version` CLI flags, Windows `AppUserModelID`, multi-resolution `aegis.ico`, and friendly `QMessageBox.critical` + `logs/startup_error.log` crash handling.
+- **PyInstaller & Inno Setup 6 Release Pipeline (`packaging/`):**
+  - Added `packaging/AEGIS.spec` (`PyInstaller 6.22.3` `--onedir` GUI `AEGIS.exe`), `packaging/aegis_installer.iss` (`Inno Setup 6.7.3` per-user `PrivilegesRequired=lowest` installer `AEGIS_Setup_0.8.3.exe` preserving `%LOCALAPPDATA%\AEGIS` across upgrades & uninstalls), `packaging/build_release.ps1`, and `packaging/requirements-packaging.txt`.
+- **Validation, Checksums & Release Guides (`tests/test_phase8_packaging.py`, `scripts/validate_installer_lifecycle.ps1`, `docs/`):**
+  - Added 3 packaging/seeding/CLI tests (`108` total passing pytest tests, `ruff check .` & `compileall` & `pip check` clean).
+  - Verified full clean-Windows installer lifecycle without `.venv`/repo on `PATH` (fresh silent install -> first-launch `--self-check` `7/7` validated models -> live GUI boot -> upgrade install preserving data -> silent uninstall preserving DB & reports -> reinstall -> clean uninstall), real CICIDS2017/PCAP E2E orchestration + PDF/JSON exports, and SHA-256 checksums (`dist/installer/SHA256SUMS.txt`).
+  - Published [WINDOWS_INSTALL_GUIDE.md](docs/WINDOWS_INSTALL_GUIDE.md), [USER_GUIDE.md](docs/USER_GUIDE.md), and [RELEASE_NOTES_v0.8.3.md](docs/RELEASE_NOTES_v0.8.3.md).
+
 ## [0.8.2-perf] - 2026-12-23 — Phase 8.2: Performance & Reliability Optimization (`feat/phase8-performance-optimization`)
 
 ### Optimized
