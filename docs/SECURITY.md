@@ -108,3 +108,10 @@ AEGIS is designed as an offline-first, defensive cybersecurity desktop workstati
 
 - **Public Feed Ingestion & Zero-Upload Guarantee (`app/intel/feeds.py`, `threat_intel_service.py`):** All public feed URLs (`CISA KEV`, `URLhaus`, `ThreatFox`, `Feodo Tracker`) are validated via `validate_http_url(allow_private_hosts=False)`, disallow HTTP redirects (`NoRedirectHandler`), enforce a strict `15 MB` response cap, reject binary NUL payloads and `javascript:`/`data:` URLs or URLs containing embedded userinfo (`user:pass@`), and execute **only** on explicit analyst opt-in without transmitting any local telemetry or flow IPs outbound.
 - **Non-Causal Correlation & Feedback Integrity (`app/correlation/engine.py`, `app/ml/advanced_evaluation.py`):** Every correlation cluster carries an explicit non-causal disclaimer, tracks `correlation_confidence` independently of `ml_confidence`, deduplicates evidence by immutable `(source_type, source_ref, source_hash)`, preserves `IsolationForest` scores as non-probabilistic outlier metrics, and gates production model promotion behind analyst review and SHA-256 verification.
+
+---
+
+## 11. Phase 10 SOC Monitoring, Rule, Asset & Curation Security Boundaries
+
+- **Authorized Live Capture & Filter Validation (`app/telemetry/live_monitor.py`, `live_monitor_service.py`):** `LiveMonitorService` enforces `ALLOW_AUTOMATIC_CAPTURE = False` and `ALLOW_DEFAULT_PROMISCUOUS = False`, validates optional BPF strings strictly against an explicit token/character allowlist (`validate_capture_filter()`), reads L3/L4 header metadata only, bounds memory via `queue.Queue(maxsize=...)` with drop accounting, and probes Npcap honestly without elevated/hidden capture threads.
+- **Controlled Curation & Redacted Case Packages (`app/services/ml_service.py`, `incident_service.py`):** `queue_curation_sample()` and `export_approved_curation_dataset()` require explicit `approved_for_training` status, verify paths inside `data/datasets/processed/`, and **never** automatically retrain or overwrite SHA-256 verified models; `export_investigation_package()` redacts nested secrets and checks containment inside `data/reports/`.

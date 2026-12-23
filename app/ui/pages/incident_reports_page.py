@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, time
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QDate, Qt, Signal
@@ -39,6 +40,7 @@ from app.incidents.schemas import (
 from app.services.incident_service import IncidentService
 from app.services.orchestration_service import OrchestrationService
 from app.services.report_service import ReportService
+from app.services.risk_service import RiskScoringService
 from app.services.system_status import SystemStatusSnapshot
 from app.ui.components.empty_state import EmptyStateWidget
 from app.ui.components.glass import (
@@ -117,6 +119,8 @@ class IncidentReportsPage(BasePage):
         report_service: ReportService,
         orchestration_service: OrchestrationService,
         worker_coordinator: WorkerCoordinator,
+        risk_service: RiskScoringService | None = None,
+        reports_dir: Path | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -124,6 +128,8 @@ class IncidentReportsPage(BasePage):
         self._reports = report_service
         self._orchestration = orchestration_service
         self._workers = worker_coordinator
+        self._risk = risk_service
+        self._reports_dir = reports_dir
 
         self._active_worker: ReportExportWorker | None = None
         self._current_incident_id: int | None = None
@@ -364,6 +370,21 @@ class IncidentReportsPage(BasePage):
         layout.addLayout(ctrl_row1)
         layout.addLayout(ctrl_row2)
 
+        case_bar = QHBoxLayout()
+        case_bar.setSpacing(8)
+        self._risk_badge = GlassBadge("RISK: N/A", "standby")
+        case_bar.addWidget(self._risk_badge)
+        self._case_action_lbl = QLabel("Checklist & Milestones ready.")
+        self._case_action_lbl.setObjectName("MonoText")
+        case_bar.addWidget(self._case_action_lbl, 1)
+        self._seed_checklist_btn = GlassButton("Init Checklist", variant="secondary")
+        self._seed_checklist_btn.clicked.connect(self._on_seed_checklist_clicked)
+        case_bar.addWidget(self._seed_checklist_btn)
+        self._add_milestone_btn = GlassButton("Add Handoff Milestone", variant="secondary")
+        self._add_milestone_btn.clicked.connect(self._on_add_milestone_clicked)
+        case_bar.addWidget(self._add_milestone_btn)
+        layout.addLayout(case_bar)
+
         self._overview_summary = QPlainTextEdit()
         self._overview_summary.setReadOnly(True)
         self._overview_summary.setMaximumHeight(110)
@@ -403,6 +424,12 @@ class IncidentReportsPage(BasePage):
         top_row.addWidget(QLabel("Link Investigation:"))
         top_row.addWidget(self._link_inv_combo, 1)
         top_row.addWidget(self._link_inv_btn)
+        self._verify_ev_btn = GlassButton("Verify Evidence", variant="secondary")
+        self._verify_ev_btn.clicked.connect(lambda: self._on_review_evidence_clicked("verified"))
+        self._dispute_ev_btn = GlassButton("Dispute", variant="secondary")
+        self._dispute_ev_btn.clicked.connect(lambda: self._on_review_evidence_clicked("disputed"))
+        top_row.addWidget(self._verify_ev_btn)
+        top_row.addWidget(self._dispute_ev_btn)
         layout.addLayout(top_row)
 
         self._evidence_table = GlassTable(
@@ -508,11 +535,16 @@ class IncidentReportsPage(BasePage):
             "Export JSON Report", variant="secondary", icon_name="export"
         )
         self._export_json_btn.clicked.connect(lambda: self._start_export("JSON"))
+        self._export_pkg_btn = GlassButton(
+            "Export Case Package", variant="secondary", icon_name="export"
+        )
+        self._export_pkg_btn.clicked.connect(self._on_export_case_package_clicked)
         self._cancel_export_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
         self._cancel_export_btn.setEnabled(False)
         self._cancel_export_btn.clicked.connect(self._on_cancel_export_clicked)
         btn_row.addWidget(self._export_pdf_btn)
         btn_row.addWidget(self._export_json_btn)
+        btn_row.addWidget(self._export_pkg_btn)
         btn_row.addWidget(self._cancel_export_btn)
         btn_row.addStretch(1)
         layout.addLayout(btn_row)
@@ -675,9 +707,7 @@ class IncidentReportsPage(BasePage):
                 continue
             if use_date and inc.updated_at is not None:
                 upd = (
-                    inc.updated_at
-                    if inc.updated_at.tzinfo
-                    else inc.updated_at.replace(tzinfo=UTC)
+                    inc.updated_at if inc.updated_at.tzinfo else inc.updated_at.replace(tzinfo=UTC)
                 )
                 if d_from and upd < d_from:
                     continue
@@ -796,10 +826,37 @@ class IncidentReportsPage(BasePage):
         )
 
         inv_uids = ", ".join(i.investigation_uid for i in invs) or "None (Manual Case)"
+        checklist = self._incidents.list_checklist_items(
+            target_type="incident", target_id=incident_id
+        )
+        milestones = self._incidents.list_milestones(target_type="incident", target_id=incident_id)
+        done_chk = sum(1 for c in checklist if c.status == "completed")
+        self._case_action_lbl.setText(
+            f"Checklist: {done_chk}/{len(checklist)} done · Milestones: {len(milestones)}"
+        )
+        risk_line = ""
+        if self._risk is not None:
+            try:
+                risk_res = self._risk.assess_incident(incident_id, persist=False)
+                self._risk_badge.set_state(
+                    f"RISK {risk_res.risk_score:.1f}/100",
+                    "error"
+                    if risk_res.risk_score >= 70
+                    else ("info" if risk_res.risk_score >= 40 else "standby"),
+                )
+                risk_line = (
+                    f"\nExplainable Risk: {risk_res.risk_score:.1f}/100 | "
+                    f"ML Conf: {risk_res.ml_confidence:.2f} | "
+                    f"Corr Conf: {risk_res.correlation_confidence:.2f} "
+                    f"(separate from Severity={inc.severity} & State={inc.confirmation_state})"
+                )
+            except Exception:
+                self._risk_badge.set_state("RISK: N/A", "standby")
+
         self._overview_summary.setPlainText(
             f"UID: {inc.incident_uid} | Title: {inc.title} | Category: {inc.category}\n"
             f"Linked Investigations: {inv_uids}\n"
-            f"Description: {inc.description or 'No description recorded.'}"
+            f"Description: {inc.description or 'No description recorded.'}" + risk_line
         )
 
         # History table
@@ -970,6 +1027,52 @@ class IncidentReportsPage(BasePage):
         self.reload_incidents(focus_incident_id=self._current_incident_id)
         self.incidents_updated.emit()
 
+    def _on_seed_checklist_clicked(self) -> None:
+        if self._current_incident_id is None:
+            return
+        items = self._incidents.ensure_default_checklist(
+            target_type="incident", target_id=self._current_incident_id
+        )
+        self._case_action_lbl.setText(f"Checklist initialized ({len(items)} steps).")
+        self._load_incident_detail(self._current_incident_id)
+
+    def _on_add_milestone_clicked(self) -> None:
+        if self._current_incident_id is None:
+            return
+        self._incidents.add_milestone(
+            target_type="incident",
+            target_id=self._current_incident_id,
+            milestone_type="handoff",
+            title="Analyst Handoff Checkpoint",
+            detail="Recorded shift handoff summary for next reviewer.",
+        )
+        self._load_incident_detail(self._current_incident_id)
+
+    def _on_review_evidence_clicked(self, status: str) -> None:
+        sel = self._evidence_table.selectionModel().selectedRows()
+        if not sel or self._current_incident_id is None:
+            return
+        cell = self._evidence_table.item(sel[0].row(), 0)
+        ev = cell.data(Qt.ItemDataRole.UserRole) if cell else None
+        if ev is not None:
+            self._incidents.set_evidence_review_status(ev.id, review_status=status)
+            self._load_incident_detail(self._current_incident_id)
+
+    def _on_export_case_package_clicked(self) -> None:
+        if self._current_incident_id is None or self._reports_dir is None:
+            return
+        try:
+            out = self._incidents.export_investigation_package(
+                incident_id=self._current_incident_id,
+                reports_dir=self._reports_dir,
+            )
+            self._export_status_lbl.setText(
+                f"Case package saved: {Path(out['file_path']).name} "
+                f"(SHA-256: {out['manifest_sha256'][:12]}...)"
+            )
+        except Exception as exc:
+            self._export_status_lbl.setText(f"Case package error: {exc}")
+
     def _on_link_investigation_clicked(self) -> None:
         if self._current_incident_id is None:
             return
@@ -987,6 +1090,37 @@ class IncidentReportsPage(BasePage):
             return
         self.reload_incidents(focus_incident_id=self._current_incident_id)
         self.incidents_updated.emit()
+
+    def _on_seed_checklist_clicked(self) -> None:
+        if self._current_incident_id is None:
+            return
+        items = self._incidents.ensure_default_checklist(
+            target_type="incident", target_id=self._current_incident_id
+        )
+        self._case_action_lbl.setText(f"Checklist initialized ({len(items)} steps).")
+        self._load_incident_detail(self._current_incident_id)
+
+    def _on_add_milestone_clicked(self) -> None:
+        if self._current_incident_id is None:
+            return
+        self._incidents.add_milestone(
+            target_type="incident",
+            target_id=self._current_incident_id,
+            milestone_type="handoff",
+            title="Analyst Handoff Checkpoint",
+            detail="Recorded shift handoff summary for next reviewer.",
+        )
+        self._load_incident_detail(self._current_incident_id)
+
+    def _on_review_evidence_clicked(self, status: str) -> None:
+        sel = self._evidence_table.selectionModel().selectedRows()
+        if not sel or self._current_incident_id is None:
+            return
+        cell = self._evidence_table.item(sel[0].row(), 0)
+        ev = cell.data(Qt.ItemDataRole.UserRole) if cell else None
+        if ev is not None:
+            self._incidents.set_evidence_review_status(ev.id, review_status=status)
+            self._load_incident_detail(self._current_incident_id)
 
     def _on_add_note_clicked(self) -> None:
         if self._current_incident_id is None:

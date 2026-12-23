@@ -29,10 +29,12 @@ from PySide6.QtWidgets import (
 from app.config.logging_config import get_logger
 from app.incidents.schemas import IncidentFromInvestigationRequest
 from app.orchestration.schemas import InvestigationRequest
+from app.services.asset_service import AssetInventoryService
 from app.services.correlation_service import CorrelationService
 from app.services.incident_service import IncidentService
 from app.services.ml_service import MLService
 from app.services.orchestration_service import OrchestrationService
+from app.services.risk_service import RiskScoringService
 from app.services.system_status import SystemStatusSnapshot
 from app.ui.components.empty_state import EmptyStateWidget
 from app.ui.components.glass import (
@@ -90,7 +92,9 @@ class _EvidenceItemDialog(GlassDialog):
             epistemic_hint = (
                 "ML Predictions (Hypothesis)"
                 if "ml" in st
-                else "Threat Intelligence" if "threat_intel" in st else "Agent / Telemetry Evidence"
+                else "Threat Intelligence"
+                if "threat_intel" in st
+                else "Agent / Telemetry Evidence"
             )
         lines = [
             f"Evidence ID: {ev_id}",
@@ -125,6 +129,8 @@ class InvestigationLabPage(BasePage):
         ml_service: MLService | None = None,
         incident_service: IncidentService | None = None,
         correlation_service: CorrelationService | None = None,
+        asset_service: AssetInventoryService | None = None,
+        risk_service: RiskScoringService | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -132,6 +138,8 @@ class InvestigationLabPage(BasePage):
         self._ml_service = ml_service
         self._incident_service = incident_service
         self._correlation_service = correlation_service
+        self._asset_service = asset_service
+        self._risk_service = risk_service
         self._workers = worker_coordinator
         self._active_worker: OrchestrationWorker | None = None
         self._corr_worker: CorrelationWorker | None = None
@@ -227,9 +235,7 @@ class InvestigationLabPage(BasePage):
         self._mode_combo.addItem("Custom Investigation", "custom")
         self._mode_combo.currentIndexChanged.connect(self._on_mode_changed)
 
-        self._focus_edit = GlassInput(
-            "Optional target IPs / focus indicator (comma-separated)..."
-        )
+        self._focus_edit = GlassInput("Optional target IPs / focus indicator (comma-separated)...")
 
         self._max_steps_spin = QSpinBox()
         self._max_steps_spin.setRange(3, 25)
@@ -1029,11 +1035,7 @@ class InvestigationLabPage(BasePage):
                 self._timeline_table.setItem(idx, col, QTableWidgetItem(val))
 
         comp_steps = sum(1 for s in sequence if str(s.get("status", "")).lower() == "completed")
-        skip_steps = sum(
-            1
-            for d in decisions
-            if "skip" in str(d.get("rationale", "")).lower()
-        )
+        skip_steps = sum(1 for d in decisions if "skip" in str(d.get("rationale", "")).lower())
         fail_steps = sum(
             1 for s in sequence if str(s.get("status", "")).lower() in ("failed", "error")
         )
@@ -1479,8 +1481,14 @@ class InvestigationLabPage(BasePage):
             lambda: self._corr_worker.request_cancel() if self._corr_worker else None
         )
         ctrl.addWidget(self._cancel_corr_btn)
+
+        self._sync_assets_btn = GlassButton("Sync Asset Graph", variant="secondary")
+        self._sync_assets_btn.setEnabled(self._asset_service is not None)
+        self._sync_assets_btn.clicked.connect(self._on_sync_assets_clicked)
+        ctrl.addWidget(self._sync_assets_btn)
+
         self._corr_status_lbl = QLabel(
-            "Ready — run correlation across all local telemetry & intel."
+            "Ready — run correlation & asset inventory across local telemetry."
         )
         self._corr_status_lbl.setObjectName("MutedText")
         ctrl.addWidget(self._corr_status_lbl, 1)
@@ -1509,6 +1517,23 @@ class InvestigationLabPage(BasePage):
         splitter.addWidget(self._corr_timeline_table)
         layout.addWidget(splitter, 1)
         return tab
+
+    def _on_sync_assets_clicked(self) -> None:
+        if self._asset_service is None:
+            return
+        res = self._asset_service.sync_inventory_from_telemetry(
+            flow_limit=400, investigation_id=self._selected_investigation_id
+        )
+        graph = self._asset_service.get_entity_graph_payload(limit=35)
+        nodes = graph.get("nodes") or []
+        edges = [(e["source"], e["target"], e["label"]) for e in (graph.get("edges") or [])]
+        if nodes:
+            self._rel_graph.set_graph(nodes, edges)
+        self._corr_status_lbl.setText(
+            f"Asset inventory synced: +{res['entities_created']} new, "
+            f"{res['entities_updated']} updated, {res['relations_added']} edges."
+        )
+        self.investigation_updated.emit()
 
     def _on_run_correlation(self) -> None:
         if self._correlation_service is None or self._corr_worker is not None:
@@ -1581,9 +1606,7 @@ class InvestigationLabPage(BasePage):
             for c_idx, txt in enumerate(vals):
                 self._corr_timeline_table.setItem(idx, c_idx, QTableWidgetItem(txt))
 
-    def _update_relationship_graph(
-        self, rec: Any, corr_entities: list[dict[str, Any]]
-    ) -> None:
+    def _update_relationship_graph(self, rec: Any, corr_entities: list[dict[str, Any]]) -> None:
         if not hasattr(self, "_rel_graph"):
             return
         nodes: list[dict[str, Any]] = [

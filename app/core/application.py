@@ -11,12 +11,16 @@ from app.core.exceptions import InitializationError
 from app.core.paths import AppPaths
 from app.database.database import DatabaseManager
 from app.services.agent_service import AgentService
+from app.services.asset_service import AssetInventoryService
 from app.services.correlation_service import CorrelationService
 from app.services.dataset_service import DatasetService
 from app.services.incident_service import IncidentService
+from app.services.live_monitor_service import LiveMonitorService
 from app.services.ml_service import MLService
 from app.services.orchestration_service import OrchestrationService
 from app.services.report_service import ReportService
+from app.services.risk_service import RiskScoringService
+from app.services.rules_service import DetectionRulesService
 from app.services.system_status import SystemStatusService
 from app.services.telemetry_service import TelemetryService
 from app.services.threat_intel_service import ThreatIntelService
@@ -39,6 +43,10 @@ class ApplicationContext:
     report_service: ReportService
     threat_intel_service: ThreatIntelService
     correlation_service: CorrelationService
+    live_monitor_service: LiveMonitorService
+    rules_service: DetectionRulesService
+    risk_service: RiskScoringService
+    asset_service: AssetInventoryService
     log_file: Path
 
 
@@ -150,6 +158,11 @@ def bootstrap_application(
         database=database,
         incident_service=incident_service,
     )
+    live_monitor_service = LiveMonitorService(database=database, workspace_root=paths.root_dir)
+    rules_service = DetectionRulesService(database=database)
+    rules_service.ensure_builtin_rules()
+    risk_service = RiskScoringService(database=database)
+    asset_service = AssetInventoryService(database=database)
     logger.info("AEGIS core services ready")
 
     return ApplicationContext(
@@ -166,12 +179,20 @@ def bootstrap_application(
         report_service=report_service,
         threat_intel_service=threat_intel_service,
         correlation_service=correlation_service,
+        live_monitor_service=live_monitor_service,
+        rules_service=rules_service,
+        risk_service=risk_service,
+        asset_service=asset_service,
         log_file=log_file,
     )
 
 
 def shutdown_application(context: ApplicationContext) -> None:
-    """Gracefully dispose database connections and log application shutdown."""
+    """Gracefully stop active monitors, dispose DB connections, and log shutdown."""
     logger = get_logger("core.application")
     logger.info("Shutting down AEGIS workstation")
+    try:
+        context.live_monitor_service.stop_session()
+    except Exception as exc:
+        logger.debug("Live monitor stop on shutdown skipped: %s", exc)
     context.database.dispose()

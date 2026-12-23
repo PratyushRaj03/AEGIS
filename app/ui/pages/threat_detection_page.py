@@ -41,6 +41,7 @@ from app.core.exceptions import ModelCompatibilityError
 from app.incidents.schemas import IncidentCreateRequest, ManualEvidenceRequest
 from app.services.incident_service import IncidentService
 from app.services.ml_service import MLService
+from app.services.rules_service import DetectionRulesService
 from app.services.system_status import SystemStatusSnapshot
 from app.ui.components.chart_theme import style_plot_widget
 from app.ui.components.empty_state import EmptyStateWidget
@@ -237,12 +238,14 @@ class ThreatDetectionPage(BasePage):
         ml_service: MLService,
         incident_service: IncidentService,
         worker_coordinator: WorkerCoordinator,
+        rules_service: DetectionRulesService | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
         self._ml = ml_service
         self._incidents = incident_service
         self._workers = worker_coordinator
+        self._rules = rules_service
         self._active_worker: MLInferenceWorker | None = None
 
         self._rows: list[dict[str, Any]] = []
@@ -310,9 +313,7 @@ class ThreatDetectionPage(BasePage):
         row2.setSpacing(10)
         self._status_label = QLabel("Validating model registry & flow predictions...")
         self._status_label.setObjectName("MutedText")
-        self._status_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-        )
+        self._status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row2.addWidget(self._status_label, 1)
 
         self._progress_bar = QProgressBar()
@@ -329,6 +330,13 @@ class ThreatDetectionPage(BasePage):
         )
         self._score_btn.clicked.connect(self._run_scoring_worker)
         row2.addWidget(self._score_btn)
+
+        self._eval_rules_btn = GlassButton(
+            "Evaluate Rules", variant="secondary", icon_name="threat"
+        )
+        self._eval_rules_btn.setEnabled(self._rules is not None)
+        self._eval_rules_btn.clicked.connect(self._run_behavioral_rules)
+        row2.addWidget(self._eval_rules_btn)
 
         self._cancel_btn = GlassButton("Cancel", variant="danger", icon_name="cancel")
         self._cancel_btn.setVisible(False)
@@ -540,9 +548,7 @@ class ThreatDetectionPage(BasePage):
         self._investigate_btn.clicked.connect(self._launch_investigation_from_detection)
         action_bar.addWidget(self._investigate_btn)
 
-        self._incident_btn = GlassButton(
-            "Incident", variant="secondary", icon_name="reports"
-        )
+        self._incident_btn = GlassButton("Incident", variant="secondary", icon_name="reports")
         self._incident_btn.setEnabled(False)
         self._incident_btn.clicked.connect(self._create_or_link_incident)
         action_bar.addWidget(self._incident_btn)
@@ -619,6 +625,32 @@ class ThreatDetectionPage(BasePage):
         fb_lay.addWidget(self._feedback_history_view, 1)
         self._detail_tabs.addTab(fb_tab, "Feedback · Threshold")
 
+        # Phase 10.2 & 10.6 Full Explainability, Behavioral Rules & Controlled Curation
+        exp_tab = QWidget()
+        exp_lay = QVBoxLayout(exp_tab)
+        exp_lay.setContentsMargins(6, 8, 6, 6)
+        exp_lay.setSpacing(6)
+
+        cur_row = QHBoxLayout()
+        self._curation_label_edit = GlassInput("Proposed label (e.g. BENIGN / DDoS)...")
+        self._queue_curation_btn = GlassButton("Queue for Training Curation", variant="secondary")
+        self._queue_curation_btn.setEnabled(False)
+        self._queue_curation_btn.clicked.connect(self._on_queue_curation_clicked)
+        self._export_curation_btn = GlassButton("Export Approved Curation", variant="secondary")
+        self._export_curation_btn.clicked.connect(self._on_export_curation_clicked)
+        cur_row.addWidget(self._curation_label_edit, 1)
+        cur_row.addWidget(self._queue_curation_btn)
+        cur_row.addWidget(self._export_curation_btn)
+        exp_lay.addLayout(cur_row)
+
+        self._explain_view = QPlainTextEdit()
+        self._explain_view.setReadOnly(True)
+        self._explain_view.setPlainText(
+            "Select a detection to inspect complete ML/Rule/IOC explainability & uncertainty notes."
+        )
+        exp_lay.addWidget(self._explain_view, 1)
+        self._detail_tabs.addTab(exp_tab, "Explainability · Curation")
+
         self._detail_tabs.setMinimumHeight(310)
         right_panel.add_widget(self._detail_tabs)
 
@@ -656,9 +688,8 @@ class ThreatDetectionPage(BasePage):
                 label = f"#{m.id} {m.model_name} {m.model_version} ({m.algorithm})"
                 self._header_model_combo.addItem(label, m.id)
                 self._model_filter_combo.addItem(f"{m.model_name} {m.model_version}", m.id)
-                if (
-                    (current_header_id is not None and m.id == current_header_id)
-                    or (current_header_id is None and m.is_active)
+                if (current_header_id is not None and m.id == current_header_id) or (
+                    current_header_id is None and m.is_active
                 ):
                     default_idx = idx
 
@@ -675,9 +706,7 @@ class ThreatDetectionPage(BasePage):
         if not self._is_populating_combos:
             self._verify_selected_model(quiet=True)
 
-    def _verify_selected_model(
-        self, *, quiet: bool = False, preserve_status: bool = False
-    ) -> None:
+    def _verify_selected_model(self, *, quiet: bool = False, preserve_status: bool = False) -> None:
         model_id = self._header_model_combo.currentData()
         if model_id is None:
             self._model_status_badge.set_state("NO MODEL", "standby")
@@ -822,9 +851,7 @@ class ThreatDetectionPage(BasePage):
             self._dist_plot.getPlotItem().getAxis("bottom").setTicks(
                 [[(i, lbl[:12]) for i, lbl in enumerate(labels)]]
             )
-            self._dist_legend.setText(
-                " · ".join(f"{k}: {class_dist[k]:,}" for k in labels[:6])
-            )
+            self._dist_legend.setText(" · ".join(f"{k}: {class_dist[k]:,}" for k in labels[:6]))
 
         self._timeline_plot.clear()
         if not timeline:
@@ -937,9 +964,11 @@ class ThreatDetectionPage(BasePage):
         self._investigate_btn.setEnabled(self._selected_row is not None)
         self._incident_btn.setEnabled(self._selected_row is not None)
         self._submit_feedback_btn.setEnabled(True)
+        self._queue_curation_btn.setEnabled(True)
         self._render_detail_panel(bundle)
         self._update_threshold_preview()
         self._refresh_feedback_panel(int(pred_id))
+        self._refresh_explainability_panel(int(pred_id))
 
     def _render_detail_panel(self, bundle: dict[str, Any]) -> None:
         pred = bundle["prediction"]
@@ -966,11 +995,7 @@ class ThreatDetectionPage(BasePage):
             f"{pred.anomaly_score:.4f} (Uncalibrated IsolationForest outlier score — "
             "NOT an attack probability)"
             if is_anomaly and pred.anomaly_score is not None
-            else (
-                "N/A — Supervised Classification Model"
-                if not is_anomaly
-                else "Unavailable"
-            )
+            else ("N/A — Supervised Classification Model" if not is_anomaly else "Unavailable")
         )
         probs_map = _safe_json(pred.probabilities_json, {})
         confirmed_inc = [i for i in incidents if i.confirmation_state == "Confirmed"]
@@ -1307,3 +1332,87 @@ class ThreatDetectionPage(BasePage):
             )
         except Exception as exc:
             QMessageBox.warning(self, "Feedback Error", str(exc))
+
+    def _run_behavioral_rules(self) -> None:
+        if self._rules is None:
+            return
+        try:
+            hits = self._rules.evaluate_stored_flows(limit=500, persist_matches=True)
+            self._status_label.setText(
+                f"Deterministic rule engine evaluated flows: {len(hits)} hit(s) recorded."
+            )
+            if self._selected_bundle:
+                self._refresh_explainability_panel(int(self._selected_bundle["prediction"].id))
+            self.detections_updated.emit()
+        except Exception as exc:
+            QMessageBox.warning(self, "Rules Engine Error", str(exc))
+
+    def _refresh_explainability_panel(self, prediction_id: int) -> None:
+        try:
+            exp = self._ml.get_full_detection_explainability(prediction_id)
+            curation_items = self._ml.list_curation_samples(limit=15)
+            lines = [
+                f"Endpoint: {exp['endpoint']}",
+                f"Model: {exp['model_attribution']['model_name']} "
+                f"{exp['model_attribution']['model_version']} "
+                f"({exp['model_attribution']['promotion_stage']})",
+                f"Calibration: {exp['calibration_and_threshold']['calibration_method']} | "
+                f"Decision: {exp['calibration_and_threshold']['threshold_decision']} "
+                f"(threshold={exp['calibration_and_threshold']['decision_threshold']})",
+                f"Matched Behavioral Rules ({len(exp['matched_rules'])}):",
+                *[
+                    f"  • [{r['rule_uid']}] {r['severity']}: {r['explanation']}"
+                    for r in exp["matched_rules"][:4]
+                ],
+                f"Matched Local IOCs ({len(exp['matched_iocs'])}):",
+                *[
+                    f"  • {i['indicator']} ({i['source']} · {i['threat_type']})"
+                    for i in exp["matched_iocs"][:4]
+                ],
+                f"Top Canonical Features: {json.dumps(exp['canonical_feature_values'])}",
+                "Uncertainty Notes:",
+                *[f"  - {u}" for u in exp["uncertainty_notes"]],
+                f"Controlled Curation Queue ({len(curation_items)} sample(s), "
+                "manual approval required):",
+                *[
+                    f"  • [{c.review_status.upper()}] pred#{c.prediction_id} -> "
+                    f"{c.proposed_label} ({c.analyst_verdict})"
+                    for c in curation_items[:5]
+                ],
+                f"Guardrail: {exp['non_causal_warning']}",
+            ]
+            self._explain_view.setPlainText("\n".join(lines))
+        except Exception as exc:
+            self._explain_view.setPlainText(f"Explainability unavailable: {exc}")
+
+    def _on_queue_curation_clicked(self) -> None:
+        if not self._selected_bundle:
+            return
+        pred = self._selected_bundle["prediction"]
+        proposed = self._curation_label_edit.text().strip() or pred.predicted_class
+        verdict = str(self._feedback_verdict.currentData() or "needs_review")
+        try:
+            rec = self._ml.queue_curation_sample(
+                prediction_id=pred.id,
+                proposed_label=proposed,
+                analyst_verdict=verdict,
+                notes=self._feedback_notes.text().strip(),
+            )
+            self._curation_label_edit.clear()
+            self._refresh_explainability_panel(pred.id)
+            self._status_label.setText(
+                f"Queued sample {rec.sample_uid[:8]} ({rec.review_status}) — models unchanged."
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Curation Error", str(exc))
+
+    def _on_export_curation_clicked(self) -> None:
+        try:
+            out = self._ml.export_approved_curation_dataset()
+            QMessageBox.information(
+                self,
+                "Curated Dataset Exported",
+                f"Exported {out['exported_count']} approved sample(s) to:\n{out['file_path']}",
+            )
+        except Exception as exc:
+            QMessageBox.information(self, "Curated Export", str(exc))

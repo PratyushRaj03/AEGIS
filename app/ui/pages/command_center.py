@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import numpy as np
+import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.services.system_status import SystemStatusSnapshot
+from app.ui.components.chart_theme import style_plot_widget
 from app.ui.components.empty_state import EmptyStateWidget
 from app.ui.components.glass import GlassButton, GlassTable
 from app.ui.components.metric_card import GlassCard
@@ -115,6 +118,7 @@ class CommandCenterPage(BasePage):
         self._build_status_strip()
         self._build_metric_row()
         self._build_summary_bento_row()
+        self._build_soc_analytics_row()
         self._build_cases_row()
         self._build_operations_row()
         self._build_activity_panel()
@@ -155,9 +159,7 @@ class CommandCenterPage(BasePage):
             ("model_status", "ML Runtime", "0 MODELS", "Registry ready", False),
         )
         for col, (key, label, value, detail, is_demo) in enumerate(defaults):
-            card = GlassCard(
-                label, value, detail, state="planned", is_demo=is_demo, clickable=True
-            )
+            card = GlassCard(label, value, detail, state="planned", is_demo=is_demo, clickable=True)
             card.clicked.connect(lambda target=key: self._on_metric_clicked(target))
             self._metric_cards[key] = card
             grid.addWidget(card, 0, col)
@@ -242,6 +244,49 @@ class CommandCenterPage(BasePage):
             grid.setColumnStretch(col, 1)
         self._main_layout.addLayout(grid)
 
+    def _build_soc_analytics_row(self) -> None:
+        panel = GlassPanel(
+            "Autonomous SOC Analytics & Telemetry Trends",
+            badge_text="PHASE 10 SOC",
+            badge_variant="live",
+        )
+        self._soc_kpi_lbl = QLabel(
+            "Monitoring: Idle · TI Feeds: 0 · Rules: 0 · Assets: 0 · Review Backlog: 0"
+        )
+        self._soc_kpi_lbl.setObjectName("MonoText")
+        self._soc_kpi_lbl.setWordWrap(True)
+        panel.body_layout.addWidget(self._soc_kpi_lbl)
+
+        charts_grid = QGridLayout()
+        charts_grid.setSpacing(10)
+
+        self._risk_trend_plot = pg.PlotWidget()
+        style_plot_widget(
+            self._risk_trend_plot,
+            title="Case Risk Score Trajectory (0-100)",
+            x_label="Assessment Order",
+            y_label="Risk Score",
+        )
+        self._risk_trend_plot.setMinimumHeight(185)
+        self._risk_trend_plot.setMaximumHeight(210)
+        charts_grid.addWidget(self._risk_trend_plot, 0, 0)
+
+        self._cat_dist_plot = pg.PlotWidget()
+        style_plot_widget(
+            self._cat_dist_plot,
+            title="ML Detection Category Distribution",
+            x_label="Predicted Class",
+            y_label="Flows",
+        )
+        self._cat_dist_plot.setMinimumHeight(185)
+        self._cat_dist_plot.setMaximumHeight(210)
+        charts_grid.addWidget(self._cat_dist_plot, 0, 1)
+        charts_grid.setColumnStretch(0, 1)
+        charts_grid.setColumnStretch(1, 1)
+
+        panel.body_layout.addLayout(charts_grid)
+        self._main_layout.addWidget(panel)
+
     def _build_cases_row(self) -> None:
         grid = QGridLayout()
         grid.setSpacing(12)
@@ -302,9 +347,7 @@ class CommandCenterPage(BasePage):
             badge_text="CLEAR",
             badge_variant="planned",
         )
-        self._inc_table = GlassTable(
-            0, 5, headers=["UID", "Title", "Severity", "State", "Status"]
-        )
+        self._inc_table = GlassTable(0, 5, headers=["UID", "Title", "Severity", "State", "Status"])
         self._inc_table.setMinimumHeight(185)
         self._inc_table.itemDoubleClicked.connect(
             lambda _item: self.open_module_requested.emit("incident_reports")
@@ -502,9 +545,7 @@ class CommandCenterPage(BasePage):
             "latest_run", self._elide(str(ag.get("latest_run_label", "None")), 24)
         )
         self._agent_kv.set_value("llm_mode", "Deterministic / Ollama")
-        self._agent_kv.set_value(
-            "guardrail", "Advisory Only", color=COLORS["accent_cyan"]
-        )
+        self._agent_kv.set_value("guardrail", "Advisory Only", color=COLORS["accent_cyan"])
 
         # Populate Recent Investigations
         invs = snapshot.recent_investigations
@@ -595,7 +636,9 @@ class CommandCenterPage(BasePage):
                 QColor(
                     COLORS["accent_emerald"]
                     if st_txt == "COMPLETED"
-                    else COLORS["accent_red"] if st_txt == "FAILED" else COLORS["accent_amber"]
+                    else COLORS["accent_red"]
+                    if st_txt == "FAILED"
+                    else COLORS["accent_amber"]
                 )
             )
             self._jobs_table.setItem(row, 2, st_item)
@@ -625,6 +668,58 @@ class CommandCenterPage(BasePage):
                 QColor(COLORS["accent_cyan"] if not entry.is_demo else COLORS["accent_amber"])
             )
             self._activity_table.setItem(row, 4, origin_item)
+
+        # Phase 10 SOC Analytics KPIs & Charts
+        soc = snapshot.soc_analytics or {}
+        mon = soc.get("monitoring") or {}
+        fh = soc.get("feed_health") or {}
+        bl = soc.get("backlog") or {}
+        rl = soc.get("rules") or {}
+        ast = soc.get("assets") or {}
+        self._soc_kpi_lbl.setText(
+            f"Live Monitoring: {mon.get('active_sessions', 0)} active / "
+            f"{mon.get('total_sessions', 0)} sessions (drops: {mon.get('packets_dropped', 0)})  ·  "
+            f"TI Feeds: {fh.get('enabled_feeds', 0)} enabled ({fh.get('total_iocs', 0)} IOCs)  ·  "
+            f"Rules: {rl.get('enabled_rules', 0)}/{rl.get('total_rules', 0)} "
+            f"({rl.get('rule_matches', 0)} hits)  ·  "
+            f"Assets: {ast.get('total_assets', 0)} ({ast.get('unknown_assets', 0)} unknown)  ·  "
+            f"Backlog: {bl.get('unreviewed_evidence', 0)} evidence / "
+            f"{bl.get('pending_curation', 0)} curation"
+        )
+
+        self._risk_trend_plot.clear()
+        rt_points = soc.get("risk_trend") or []
+        if rt_points:
+            xs = np.arange(len(rt_points), dtype=float)
+            ys = np.array([float(p.get("score", 0.0)) for p in rt_points], dtype=float)
+            self._risk_trend_plot.plot(
+                xs, ys, pen=pg.mkPen(COLORS["accent_amber"], width=2), symbol="o", symbolSize=5
+            )
+            ticks = [
+                (i, str(rt_points[i].get("label", ""))[:10])
+                for i in range(0, len(rt_points), max(1, len(rt_points) // 5))
+            ]
+            self._risk_trend_plot.getPlotItem().getAxis("bottom").setTicks([ticks])
+
+        self._cat_dist_plot.clear()
+        cats = soc.get("detection_categories") or {}
+        if cats:
+            labels = list(cats.keys())[:6]
+            counts = [float(cats[k]) for k in labels]
+            xs = np.arange(len(labels), dtype=float)
+            brushes = [
+                QColor(
+                    COLORS["accent_blue"]
+                    if k.upper() in ("BENIGN", "NORMAL")
+                    else COLORS["accent_red"]
+                )
+                for k in labels
+            ]
+            bar_item = pg.BarGraphItem(x=xs, height=counts, width=0.55, brushes=brushes)
+            self._cat_dist_plot.addItem(bar_item)
+            self._cat_dist_plot.getPlotItem().getAxis("bottom").setTicks(
+                [[(i, lbl[:10]) for i, lbl in enumerate(labels)]]
+            )
 
     @staticmethod
     def _elide(text: str, max_chars: int = 24) -> str:

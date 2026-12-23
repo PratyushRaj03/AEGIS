@@ -5,10 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+
+from sqlalchemy import select
 
 from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.core.exceptions import IncidentError
+from app.core.paths import ensure_within_directory
 from app.database.database import DatabaseManager
 from app.database.models.incident import (
     IncidentEvidenceRecord,
@@ -18,6 +23,7 @@ from app.database.models.incident import (
     IncidentReportRecord,
 )
 from app.database.models.investigation import InvestigationRecord
+from app.database.models.phase10 import CaseChecklistItemRecord, CaseMilestoneRecord
 from app.incidents.schemas import (
     IncidentCreateRequest,
     IncidentFromInvestigationRequest,
@@ -157,14 +163,10 @@ class IncidentService:
         epistemic = _safe_json(getattr(inv, "epistemic_sections_json", "{}"), {})
         ti_hits = epistemic.get("threat_intelligence_matches") or []
         severities = {
-            str(item.get("severity", "")).lower()
-            for item in findings
-            if isinstance(item, dict)
+            str(item.get("severity", "")).lower() for item in findings if isinstance(item, dict)
         }
         if any(
-            str(t.get("severity", "")).lower() == "critical"
-            for t in ti_hits
-            if isinstance(t, dict)
+            str(t.get("severity", "")).lower() == "critical" for t in ti_hits if isinstance(t, dict)
         ):
             return "High"
         if "critical" in severities or "high" in severities:
@@ -272,9 +274,7 @@ class IncidentService:
             "evidence_added": added_ev,
         }
 
-    def _ingest_investigation_evidence(
-        self, incident_id: int, inv: InvestigationRecord
-    ) -> int:
+    def _ingest_investigation_evidence(self, incident_id: int, inv: InvestigationRecord) -> int:
         """Extract immutable evidence artifacts from an InvestigationRecord cleanly."""
         epistemic = _safe_json(getattr(inv, "epistemic_sections_json", "{}"), {})
         raw_ev_refs = _safe_json(inv.evidence_refs_json, [])
@@ -343,9 +343,7 @@ class IncidentService:
         for src_tier, ev_type in tier_specs:
             items = epistemic.get(src_tier) or []
             target_tier = (
-                "defensive_recommendations"
-                if src_tier == "analyst_recommendations"
-                else src_tier
+                "defensive_recommendations" if src_tier == "analyst_recommendations" else src_tier
             )
             for idx, finding in enumerate(items if isinstance(items, list) else [], start=1):
                 if not isinstance(finding, dict):
@@ -568,8 +566,326 @@ class IncidentService:
             )
         else:
             logger.info(
-                "Skipped duplicate manual evidence for incident #%d (ref=%s).",
+                "failed to preserve duplicate check for incident #%d (ref=%s).",
                 incident_id,
                 safe_ref,
             )
         return added
+
+    # ------------------------------------------------------------------
+    # Phase 10.5 — Case Management Checklists, Milestones & Packages
+    # ------------------------------------------------------------------
+
+    _DEFAULT_CHECKLIST_STEPS: tuple[str, ...] = (
+        "Validate source telemetry / flow provenance",
+        "Verify ML predictions & rule evidence artifacts",
+        "Correlate endpoint IOCs and asset context",
+        "Document containment recommendation (advisory only)",
+        "Complete analyst handoff & confirmation decision",
+    )
+
+    def ensure_default_checklist(
+        self, *, target_type: str, target_id: int
+    ) -> list[CaseChecklistItemRecord]:
+        """Seed standard SOC triage checklist steps if none exist yet for the target."""
+        if target_type not in {"incident", "investigation"}:
+            raise IncidentError(f"Unsupported case target_type '{target_type}'.")
+        with self._database.session_scope() as session:
+            existing = list(
+                session.scalars(
+                    select(CaseChecklistItemRecord)
+                    .where(
+                        CaseChecklistItemRecord.target_type == target_type,
+                        CaseChecklistItemRecord.target_id == target_id,
+                    )
+                    .order_by(CaseChecklistItemRecord.step_order.asc())
+                ).all()
+            )
+            if not existing:
+                for idx, title in enumerate(self._DEFAULT_CHECKLIST_STEPS, start=1):
+                    session.add(
+                        CaseChecklistItemRecord(
+                            target_type=target_type,
+                            target_id=target_id,
+                            step_order=idx,
+                            title=title,
+                            status="pending",
+                            assigned_analyst="Unassigned",
+                        )
+                    )
+        return self.list_checklist_items(target_type=target_type, target_id=target_id)
+
+    def list_checklist_items(
+        self, *, target_type: str, target_id: int
+    ) -> list[CaseChecklistItemRecord]:
+        with self._database.session_scope() as session:
+            return list(
+                session.scalars(
+                    select(CaseChecklistItemRecord)
+                    .where(
+                        CaseChecklistItemRecord.target_type == target_type,
+                        CaseChecklistItemRecord.target_id == target_id,
+                    )
+                    .order_by(
+                        CaseChecklistItemRecord.step_order.asc(), CaseChecklistItemRecord.id.asc()
+                    )
+                ).all()
+            )
+
+    def add_checklist_item(
+        self,
+        *,
+        target_type: str,
+        target_id: int,
+        title: str,
+        assigned_analyst: str = "Unassigned",
+    ) -> CaseChecklistItemRecord:
+        clean_title = redact_sensitive_text(title.strip())
+        if not clean_title:
+            raise IncidentError("Checklist item title must not be empty.")
+        with self._database.session_scope() as session:
+            current = list(
+                session.scalars(
+                    select(CaseChecklistItemRecord).where(
+                        CaseChecklistItemRecord.target_type == target_type,
+                        CaseChecklistItemRecord.target_id == target_id,
+                    )
+                ).all()
+            )
+            next_order = max((c.step_order for c in current), default=0) + 1
+            rec = CaseChecklistItemRecord(
+                target_type=target_type,
+                target_id=target_id,
+                step_order=next_order,
+                title=clean_title[:192],
+                status="pending",
+                assigned_analyst=redact_sensitive_text(assigned_analyst)[:64] or "Unassigned",
+            )
+            session.add(rec)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def update_checklist_item(
+        self,
+        item_id: int,
+        *,
+        status: str | None = None,
+        assigned_analyst: str | None = None,
+        notes: str | None = None,
+    ) -> CaseChecklistItemRecord | None:
+        allowed_statuses = {"pending", "in_progress", "completed", "skipped"}
+        with self._database.session_scope() as session:
+            rec = session.get(CaseChecklistItemRecord, item_id)
+            if rec is None:
+                return None
+            if status is not None:
+                if status not in allowed_statuses:
+                    raise IncidentError(f"Unsupported checklist status '{status}'.")
+                rec.status = status
+            if assigned_analyst is not None:
+                rec.assigned_analyst = redact_sensitive_text(assigned_analyst)[:64] or "Unassigned"
+            if notes is not None:
+                rec.notes = redact_sensitive_text(notes)
+            rec.updated_at = datetime.now(UTC)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def add_milestone(
+        self,
+        *,
+        target_type: str,
+        target_id: int,
+        milestone_type: str = "annotation",
+        title: str,
+        detail: str = "",
+        actor: str = "Local Analyst",
+    ) -> CaseMilestoneRecord:
+        clean_title = redact_sensitive_text(title.strip())
+        if not clean_title:
+            raise IncidentError("Milestone title must not be empty.")
+        with self._database.session_scope() as session:
+            rec = CaseMilestoneRecord(
+                target_type=target_type,
+                target_id=target_id,
+                milestone_type=milestone_type.strip()[:48] or "annotation",
+                title=clean_title[:192],
+                detail=redact_sensitive_text(detail),
+                actor=redact_sensitive_text(actor)[:64] or "Local Analyst",
+            )
+            session.add(rec)
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def list_milestones(
+        self, *, target_type: str, target_id: int, limit: int = 100
+    ) -> list[CaseMilestoneRecord]:
+        with self._database.session_scope() as session:
+            return list(
+                session.scalars(
+                    select(CaseMilestoneRecord)
+                    .where(
+                        CaseMilestoneRecord.target_type == target_type,
+                        CaseMilestoneRecord.target_id == target_id,
+                    )
+                    .order_by(CaseMilestoneRecord.id.asc())
+                    .limit(limit)
+                ).all()
+            )
+
+    def set_evidence_review_status(
+        self,
+        evidence_id: int,
+        *,
+        review_status: str,
+        reviewer: str = "Local Analyst",
+    ) -> IncidentEvidenceRecord | None:
+        allowed = {"unreviewed", "verified", "disputed", "excluded"}
+        clean_state = review_status.strip().lower()
+        if clean_state not in allowed:
+            raise IncidentError(f"Unsupported evidence review_status '{review_status}'.")
+        with self._database.session_scope() as session:
+            rec = session.get(IncidentEvidenceRecord, evidence_id)
+            if rec is None:
+                return None
+            prior = getattr(rec, "review_status", "unreviewed")
+            rec.review_status = clean_state
+            rec.reviewer = redact_sensitive_text(reviewer)[:64]
+            self._database.add_incident_history(
+                incident_id=rec.incident_id,
+                event_type="evidence_review_updated",
+                actor=rec.reviewer or "Local Analyst",
+                previous_value=prior,
+                new_value=clean_state,
+                detail=f"Evidence #{evidence_id} ({rec.evidence_uid}) marked '{clean_state}'.",
+            )
+            session.flush()
+            session.refresh(rec)
+            return rec
+
+    def build_handoff_summary(self, incident_id: int) -> dict[str, Any]:
+        """Generate structured shift-handoff summary keeping facts and hypotheses separate."""
+        bundle = self.get_incident_bundle(incident_id)
+        if bundle is None:
+            raise IncidentError(f"Incident #{incident_id} was not found.")
+        inc = bundle["incident"]
+        ev_items = bundle.get("evidence_items") or []
+        checklist = self.list_checklist_items(target_type="incident", target_id=incident_id)
+        milestones = self.list_milestones(target_type="incident", target_id=incident_id)
+
+        unreviewed_cnt = sum(
+            1 for e in ev_items if getattr(e, "review_status", "unreviewed") == "unreviewed"
+        )
+        verified_cnt = sum(
+            1 for e in ev_items if getattr(e, "review_status", "unreviewed") == "verified"
+        )
+        open_steps = [c.title for c in checklist if c.status in {"pending", "in_progress"}]
+        return redact_nested_value(
+            {
+                "incident_uid": inc.incident_uid,
+                "title": inc.title,
+                "severity": inc.severity,
+                "confirmation_state": inc.confirmation_state,
+                "status": inc.status,
+                "assigned_analyst": inc.assigned_analyst,
+                "evidence_counts": {
+                    "total": len(ev_items),
+                    "verified": verified_cnt,
+                    "unreviewed": unreviewed_cnt,
+                },
+                "checklist_progress": {
+                    "total": len(checklist),
+                    "completed": sum(1 for c in checklist if c.status == "completed"),
+                    "remaining_steps": open_steps,
+                },
+                "recent_milestones": [
+                    {
+                        "type": m.milestone_type,
+                        "title": m.title,
+                        "actor": m.actor,
+                        "created_at": m.created_at.isoformat() if m.created_at else "",
+                    }
+                    for m in milestones[-5:]
+                ],
+                "advisory_note": (
+                    "Shift handoff summary preserves epistemic distinction; "
+                    "automated remediation is disabled."
+                ),
+            }
+        )
+
+    def export_investigation_package(
+        self,
+        *,
+        incident_id: int,
+        reports_dir: Path,
+    ) -> dict[str, Any]:
+        """Export an auditable, redacted JSON case package + SHA-256 manifest within reports_dir."""
+        bundle = self.get_incident_bundle(incident_id)
+        if bundle is None:
+            raise IncidentError(f"Incident #{incident_id} was not found.")
+        inc = bundle["incident"]
+        checklist = self.list_checklist_items(target_type="incident", target_id=incident_id)
+        milestones = self.list_milestones(target_type="incident", target_id=incident_id)
+        handoff = self.build_handoff_summary(incident_id)
+
+        pkg = redact_nested_value(
+            {
+                "package_schema": "aegis.case_package.v1",
+                "exported_at_utc": datetime.now(UTC).isoformat(),
+                "incident": {
+                    "id": inc.id,
+                    "incident_uid": inc.incident_uid,
+                    "title": inc.title,
+                    "severity": inc.severity,
+                    "confirmation_state": inc.confirmation_state,
+                    "status": inc.status,
+                    "assigned_analyst": inc.assigned_analyst,
+                },
+                "handoff_summary": handoff,
+                "checklist": [
+                    {
+                        "step_order": c.step_order,
+                        "title": c.title,
+                        "status": c.status,
+                        "assigned_analyst": c.assigned_analyst,
+                        "notes": c.notes,
+                    }
+                    for c in checklist
+                ],
+                "milestones": [
+                    {
+                        "milestone_type": m.milestone_type,
+                        "title": m.title,
+                        "detail": m.detail,
+                        "actor": m.actor,
+                        "created_at": m.created_at.isoformat() if m.created_at else "",
+                    }
+                    for m in milestones
+                ],
+                "evidence_summary": [
+                    {
+                        "evidence_uid": e.evidence_uid,
+                        "evidence_type": e.evidence_type,
+                        "epistemic_tier": e.epistemic_tier,
+                        "review_status": getattr(e, "review_status", "unreviewed"),
+                        "reviewer": getattr(e, "reviewer", None),
+                        "sha256_hash": e.sha256_hash,
+                        "description": e.description,
+                    }
+                    for e in (bundle.get("evidence_items") or [])
+                ],
+            }
+        )
+        pkg_sha256 = compute_canonical_sha256(pkg)
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        out_path = ensure_within_directory(
+            reports_dir / f"case_package_{inc.incident_uid}.json",
+            reports_dir,
+            label="investigation case package export",
+        )
+        full_doc = {**pkg, "manifest_sha256": pkg_sha256}
+        out_path.write_text(json.dumps(full_doc, indent=2, default=str), encoding="utf-8")
+        return {"file_path": str(out_path), "manifest_sha256": pkg_sha256}

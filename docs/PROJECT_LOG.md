@@ -4,6 +4,20 @@ Chronological engineering log of implemented features, modifications, and bug fi
 
 ---
 
+## 2026-12-23 — Phase 10: Complete Autonomous SOC Intelligence (`feat/phase10-autonomous-soc-intelligence`)
+
+### Summary of Changes
+1. **Database Schema `10.0.0-phase10` & Safe Rollback (`app/database/models/phase10.py`, `incident.py`, `database.py`, `settings.py`):**
+   - Added ORM models for `LiveCaptureSessionRecord`, `DetectionRuleRecord`, `RuleMatchRecord`, `AssetEntityRecord`, `EntityRelationRecord`, `IncidentRiskAssessmentRecord`, `CaseChecklistItemRecord`, `CaseMilestoneRecord`, and `CuratedTrainingSampleRecord`; bumped `app_version="0.10.0"`, `SCHEMA_VERSION="10.0.0-phase10"`, and implemented `rollback_phase10_schema()`.
+2. **Authorized Live Telemetry & Deterministic Rules (`app/telemetry/live_monitor.py`, `live_monitor_service.py`, `app/rules/engine.py`, `rules_service.py`):**
+   - Implemented Npcap driver detection, strict BPF validation, explicit authorization & non-promiscuous policy checks, bounded queue backpressure drop counters, pause/resume/stop lifecycle, 7 built-in behavioral detection rules, custom rule versioning, and sample replay.
+3. **Explainable Risk, Asset Inventory, Case Management & Curation (`app/risk/`, `risk_service.py`, `asset_service.py`, `incident_service.py`, `ml_service.py`):**
+   - Added transparent 0–100 priority risk scoring separating `severity`/`ml_confidence`/`correlation_confidence`/`confirmation_state`, private/unknown endpoint inventory & entity graph construction, case checklists/milestones/evidence review/case packages, and full explainability + controlled curation CSV export.
+4. **Liquid Glass SOC UI, Docs & Verification (`app/ui/`, `tests/test_phase10.py`, `docs/PHASE10_IMPLEMENTATION.md`):**
+   - Integrated Phase 10 controls across Command Center, Network Monitor, Threat Detection, Investigation Lab, and Incident Reports (`122` passing pytest tests, `ruff`/`compileall`/`pip check` clean, staged `dist/staging_v0.10.0/` bundle verified).
+
+---
+
 ## 2026-12-23 — Phase 9: Complete Advanced Threat Intelligence & Correlation (`feat/phase9-advanced-threat-intelligence`)
 
 ### Summary of Changes

@@ -122,3 +122,11 @@ powershell -ExecutionPolicy Bypass -File scripts\validate_installer_lifecycle.ps
 - **Schema `9.0.0-phase9`:** Opening an existing Phase 1–8 database (`data/aegis.db`) automatically creates a consistent SQLite snapshot in `data/backups/pre_upgrade_<prior>_<timestamp>.db` before applying additive Phase 9 tables and `trained_models` governance columns (`promotion_stage`, `is_calibrated`, `calibration_method`, `custom_threshold`).
 - **Safe Rollback:** `DatabaseManager.rollback_phase9_schema(target_version="7.0.0-phase7")` drops Phase 9 additive tables cleanly while preserving all Phase 1–8 incidents, investigations, evidence, reports, flows, and trained models.
 - **Public Threat Feeds Offline Testing:** Use `ThreatIntelService.ingest_local_feed_snapshot(feed_key, path)` to load local KEV/URLhaus/ThreatFox/Feodo JSON/CSV files completely offline; live external feed sync remains blocked unless `opt_in_external=True` is passed explicitly.
+
+---
+
+## 8. Phase 10 Autonomous SOC Intelligence (`10.0.0-phase10`)
+
+- **Schema & Safe Rollback:** `DatabaseManager` automatically upgrades Phase 1–9 SQLite stores to `10.0.0-phase10` with pre-upgrade snapshots and provides `rollback_phase10_schema(target_version="9.0.0-phase9")`.
+- **Staging Build Isolation:** When building `v0.10.0` verification executables, output solely to `dist/staging_v0.10.0/` (`--distpath dist\staging_v0.10.0 --workpath build\staging_v0.10.0`) so released `v0.8.3` artifacts (`dist/AEGIS/`, `dist/installer/`) and `v0.9.0` staging (`dist/staging_v0.9.0/`) remain untouched.
+- **Live Monitoring & Controlled Curation Policy:** Live sniffing uses non-promiscuous header-only extraction with explicit operator consent (`operator_authorized=True`), and `MLService.export_approved_curation_dataset()` exports human-approved samples only without altering registered `.joblib` models automatically. See [PHASE10_IMPLEMENTATION.md](PHASE10_IMPLEMENTATION.md).

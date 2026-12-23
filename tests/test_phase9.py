@@ -148,7 +148,7 @@ def test_phase9_db_migration_upgrade_backup_and_rollback(tmp_path: Path) -> None
     upgraded.initialize(workspace_name="Phase9Test", app_version="0.9.0")
     try:
         meta = upgraded.get_metadata_map()
-        assert meta["schema_version"] == "9.0.0-phase9"
+        assert meta["schema_version"] == DatabaseManager.SCHEMA_VERSION
         backups = list((tmp_path / "data" / "backups").glob("pre_upgrade_7.0.0-phase7_*.db"))
         assert len(backups) == 1
         assert len(upgraded.list_incidents(limit=10)) == 1

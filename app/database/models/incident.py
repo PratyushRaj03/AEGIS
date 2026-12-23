@@ -130,6 +130,8 @@ class IncidentEvidenceRecord(Base):
     payload_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     is_analyst_generated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    review_status: Mapped[str] = mapped_column(String(32), nullable=False, default="unreviewed")
+    reviewer: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utc_now
     )

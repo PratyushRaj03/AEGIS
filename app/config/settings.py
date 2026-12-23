@@ -31,9 +31,9 @@ class AppSettings(BaseSettings):
         min_length=1,
         max_length=128,
     )
-    app_version: str = Field(default="0.9.0", min_length=1, max_length=32)
+    app_version: str = Field(default="0.10.0", min_length=1, max_length=32)
     phase_label: str = Field(
-        default="Phase 9 — Advanced Intelligence & Correlation", min_length=1, max_length=64
+        default="Phase 10 — Autonomous SOC Intelligence", min_length=1, max_length=64
     )
     environment: EnvironmentName = "development"
     debug: bool = False

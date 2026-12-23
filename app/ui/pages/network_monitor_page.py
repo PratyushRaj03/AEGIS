@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QScrollArea,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from app.config.logging_config import get_logger
 from app.services.dataset_service import DatasetService
+from app.services.live_monitor_service import LiveMonitorService
 from app.services.ml_service import MLService
 from app.services.system_status import SystemStatusSnapshot
 from app.services.telemetry_service import TelemetryService
@@ -36,8 +38,10 @@ from app.ui.components.chart_theme import style_plot_widget
 from app.ui.components.empty_state import EmptyStateWidget
 from app.ui.components.glass import (
     GlassButton,
+    GlassInput,
     GlassSearchBar,
     GlassTable,
+    GlassToggle,
     apply_glass_tabs,
 )
 from app.ui.components.metric_card import GlassCard
@@ -77,6 +81,7 @@ class NetworkMonitorPage(BasePage):
         dataset_service: DatasetService,
         worker_coordinator: WorkerCoordinator,
         ml_service: MLService | None = None,
+        live_monitor_service: LiveMonitorService | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -84,6 +89,10 @@ class NetworkMonitorPage(BasePage):
         self._datasets = dataset_service
         self._workers = worker_coordinator
         self._ml = ml_service
+        self._live_monitor = live_monitor_service
+        self._monitor_timer = QTimer(self)
+        self._monitor_timer.setInterval(750)
+        self._monitor_timer.timeout.connect(self._poll_live_monitor_stats)
         self._ml_model_ids: list[int] = []
         self._active_worker = None
         self._metric_cards: dict[str, GlassCard] = {}
@@ -218,7 +227,171 @@ class NetworkMonitorPage(BasePage):
         self._tabs.addTab(self._build_visualization_tab(), "Traffic Visualization")
         self._tabs.addTab(self._build_flow_explorer_tab(), "Flow Explorer")
         self._tabs.addTab(self._build_dataset_tab(), "Datasets / Import History")
+        self._tabs.addTab(self._build_live_monitor_tab(), "Live Telemetry Monitor")
         self._root_layout.addWidget(self._tabs, 1)
+
+    def _build_live_monitor_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(10)
+
+        banner = QLabel(
+            "Privacy Guardrail: Automatic background capture & promiscuous sniffing are DISABLED. "
+            "Explicit analyst authorization is required before starting live monitor or replay."
+        )
+        banner.setObjectName("MutedText")
+        banner.setWordWrap(True)
+        layout.addWidget(banner)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+        self._mon_npcap_badge = GlassBadge("PROBING DRIVER", "standby")
+        row1.addWidget(self._mon_npcap_badge)
+
+        self._mon_auth_toggle = GlassToggle("Explicit Operator Authorization (Required)")
+        row1.addWidget(self._mon_auth_toggle)
+
+        self._mon_mode_combo = QComboBox()
+        self._mon_mode_combo.addItem("Controlled Loopback/PCAP Replay", "pcap_replay")
+        self._mon_mode_combo.addItem("Authorized Npcap Live Sniff", "npcap_live")
+        row1.addWidget(self._mon_mode_combo)
+
+        self._mon_iface_combo = QComboBox()
+        row1.addWidget(self._mon_iface_combo, 1)
+
+        self._mon_filter_edit = GlassInput("Optional safe BPF filter (e.g. tcp or port 443)...")
+        row1.addWidget(self._mon_filter_edit, 1)
+        layout.addLayout(row1)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self._mon_start_btn = GlassButton("Start Monitor", variant="primary", icon_name="play")
+        self._mon_start_btn.clicked.connect(self._on_start_monitor_clicked)
+        self._mon_pause_btn = GlassButton("Pause", variant="secondary")
+        self._mon_pause_btn.clicked.connect(self._on_pause_monitor_clicked)
+        self._mon_resume_btn = GlassButton("Resume", variant="secondary")
+        self._mon_resume_btn.clicked.connect(self._on_resume_monitor_clicked)
+        self._mon_stop_btn = GlassButton("Stop", variant="danger", icon_name="cancel")
+        self._mon_stop_btn.clicked.connect(self._on_stop_monitor_clicked)
+        btn_row.addWidget(self._mon_start_btn)
+        btn_row.addWidget(self._mon_pause_btn)
+        btn_row.addWidget(self._mon_resume_btn)
+        btn_row.addWidget(self._mon_stop_btn)
+
+        self._mon_live_lbl = QLabel("Session: Idle · Packets: 0 · Dropped: 0 · Flows: 0")
+        self._mon_live_lbl.setObjectName("MonoText")
+        btn_row.addWidget(self._mon_live_lbl, 1)
+        layout.addLayout(btn_row)
+
+        self._mon_sessions_table = GlassTable(
+            0,
+            7,
+            headers=[
+                "Session UID",
+                "Mode",
+                "Interface",
+                "Filter",
+                "Status",
+                "Packets / Drops",
+                "Flows",
+            ],
+        )
+        hdr = self._mon_sessions_table.horizontalHeader()
+        for col in (0, 1, 3, 4, 5, 6):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self._mon_sessions_table, 1)
+        self._refresh_live_monitor_panel()
+        return tab
+
+    def _refresh_live_monitor_panel(self) -> None:
+        if self._live_monitor is None:
+            self._mon_npcap_badge.set_state("UNAVAILABLE", "standby")
+            return
+        caps = self._live_monitor.get_capabilities()
+        if caps.npcap_available:
+            self._mon_npcap_badge.set_state("NPCAP READY", "live")
+        else:
+            self._mon_npcap_badge.set_state("NPCAP MISSING · REPLAY OK", "info")
+        cur_iface = self._mon_iface_combo.currentText()
+        self._mon_iface_combo.clear()
+        for iface in caps.interfaces:
+            self._mon_iface_combo.addItem(iface, iface)
+        if cur_iface:
+            idx = self._mon_iface_combo.findText(cur_iface)
+            if idx >= 0:
+                self._mon_iface_combo.setCurrentIndex(idx)
+        self._refresh_monitor_sessions_table()
+
+    def _refresh_monitor_sessions_table(self) -> None:
+        if self._live_monitor is None:
+            return
+        sessions = self._live_monitor.list_sessions(limit=25)
+        self._mon_sessions_table.setRowCount(len(sessions))
+        for row, s in enumerate(sessions):
+            self._mon_sessions_table.setItem(row, 0, QTableWidgetItem(s.session_uid[:12]))
+            self._mon_sessions_table.setItem(row, 1, QTableWidgetItem(s.mode))
+            self._mon_sessions_table.setItem(row, 2, QTableWidgetItem(s.interface_name))
+            self._mon_sessions_table.setItem(row, 3, QTableWidgetItem(s.capture_filter or "none"))
+            self._mon_sessions_table.setItem(row, 4, QTableWidgetItem(s.status.upper()))
+            self._mon_sessions_table.setItem(
+                row, 5, QTableWidgetItem(f"{s.packets_received} / {s.packets_dropped} drop")
+            )
+            self._mon_sessions_table.setItem(row, 6, QTableWidgetItem(str(s.flows_emitted)))
+
+    def _poll_live_monitor_stats(self) -> None:
+        if self._live_monitor is None:
+            self._monitor_timer.stop()
+            return
+        st = self._live_monitor.get_active_stats()
+        if st is None:
+            self._monitor_timer.stop()
+            self._refresh_monitor_sessions_table()
+            self.reload_all_views()
+            return
+        self._mon_live_lbl.setText(
+            f"Session {st['session_uid'][:8]} [{st['status'].upper()}] · "
+            f"Packets: {st['packets_received']} · Dropped: {st['packets_dropped']} · "
+            f"Flows: {st['flows_emitted']} · Queue: {st['queue_size']}/{st['queue_maxsize']}"
+        )
+        if st["status"] in {"stopped", "failed"}:
+            self._monitor_timer.stop()
+            self._refresh_monitor_sessions_table()
+            self.reload_all_views()
+            self.telemetry_updated.emit()
+
+    def _on_start_monitor_clicked(self) -> None:
+        if self._live_monitor is None:
+            return
+        try:
+            self._live_monitor.start_session(
+                interface_name=self._mon_iface_combo.currentText() or "loopback-replay",
+                operator_authorized=self._mon_auth_toggle.isChecked(),
+                capture_filter=self._mon_filter_edit.text(),
+                mode=str(self._mon_mode_combo.currentData() or "pcap_replay"),
+                packet_delay_sec=0.01,
+            )
+            self._monitor_timer.start()
+            self._poll_live_monitor_stats()
+        except Exception as exc:
+            QMessageBox.warning(self, "Monitor Authorization / Driver Notice", str(exc))
+
+    def _on_pause_monitor_clicked(self) -> None:
+        if self._live_monitor is not None:
+            self._live_monitor.pause_session()
+            self._poll_live_monitor_stats()
+
+    def _on_resume_monitor_clicked(self) -> None:
+        if self._live_monitor is not None:
+            self._live_monitor.resume_session()
+            self._poll_live_monitor_stats()
+
+    def _on_stop_monitor_clicked(self) -> None:
+        if self._live_monitor is not None:
+            self._live_monitor.stop_session()
+            self._poll_live_monitor_stats()
+            self.telemetry_updated.emit()
 
     def _create_plot_widget(self, title: str, y_label: str) -> pg.PlotWidget:
         plot = pg.PlotWidget()
@@ -249,9 +422,7 @@ class NetworkMonitorPage(BasePage):
         grid.setSpacing(10)
 
         self._volume_plot = self._create_plot_widget("Traffic Volume Over Time", "Bytes")
-        self._packet_flow_plot = self._create_plot_widget(
-            "Packets & Flows Over Time", "Count"
-        )
+        self._packet_flow_plot = self._create_plot_widget("Packets & Flows Over Time", "Count")
         self._packet_flow_plot.addLegend(offset=(10, 10))
         self._protocol_plot = self._create_plot_widget("Protocol Distribution", "Flows")
         self._protocol_plot.setLabel("bottom", "Protocol", color=COLORS["text_secondary"])
@@ -514,9 +685,7 @@ class NetworkMonitorPage(BasePage):
             ]
         self.start_flow_evaluation(model_id, flow_ids=flow_ids)
 
-    def start_flow_evaluation(
-        self, model_id: int, *, flow_ids: list[int] | None = None
-    ) -> None:
+    def start_flow_evaluation(self, model_id: int, *, flow_ids: list[int] | None = None) -> None:
         """Run compatible ML inference on captured flows via background QThread worker."""
         if self._ml is None:
             return
@@ -617,10 +786,7 @@ class NetworkMonitorPage(BasePage):
             self._ml_model_combo.addItem("ML service unavailable")
             self._eval_flows_btn.setEnabled(False)
             return
-        models = [
-            m for m in self._ml.list_models(limit=50)
-            if m.validation_status == "validated"
-        ]
+        models = [m for m in self._ml.list_models(limit=50) if m.validation_status == "validated"]
         if not models:
             self._ml_model_combo.addItem("No validated model available")
             self._eval_flows_btn.setEnabled(False)
@@ -628,9 +794,7 @@ class NetworkMonitorPage(BasePage):
         for m in models:
             self._ml_model_ids.append(m.id)
             tag = " [ACTIVE]" if m.is_active else ""
-            self._ml_model_combo.addItem(
-                f"{m.model_name} {m.model_version} ({m.algorithm}){tag}"
-            )
+            self._ml_model_combo.addItem(f"{m.model_name} {m.model_version} ({m.algorithm}){tag}")
         self._eval_flows_btn.setEnabled(True)
 
     def _refresh_overview(self) -> None:

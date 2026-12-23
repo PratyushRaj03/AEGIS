@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config.logging_config import get_logger, redact_nested_value, redact_sensitive_text
 from app.core.exceptions import DatabaseError
+from app.database.models import phase10 as _phase10_models  # noqa: F401
 from app.database.models.agent import AgentRunRecord
 from app.database.models.base import Base
 from app.database.models.dataset import DatasetImport, DatasetMetadata
@@ -60,7 +61,7 @@ logger = get_logger("database")
 class DatabaseManager:
     """Manages local SQLite lifecycle, schema upgrades, and batch telemetry/ML persistence."""
 
-    SCHEMA_VERSION = "9.0.0-phase9"
+    SCHEMA_VERSION = "10.0.0-phase10"
     BATCH_SIZE = 1000
 
     def __init__(self, database_path: Path) -> None:
@@ -119,7 +120,7 @@ class DatabaseManager:
         workspace_name: str,
         app_version: str,
         *,
-        active_phase: str = "Phase 9 — Advanced Intelligence & Correlation",
+        active_phase: str = "Phase 10 — Autonomous SOC Intelligence",
     ) -> None:
         """Create/upgrade tables, seed catalog metadata, and update runtime metadata."""
         try:
@@ -236,6 +237,14 @@ class DatabaseManager:
                     "is_calibrated": "BOOLEAN NOT NULL DEFAULT 0",
                     "calibration_method": "VARCHAR(32)",
                     "custom_threshold": "REAL",
+                },
+            )
+            self._ensure_table_columns(
+                conn,
+                "incident_evidence",
+                {
+                    "review_status": "VARCHAR(32) NOT NULL DEFAULT 'unreviewed'",
+                    "reviewer": "VARCHAR(64)",
                 },
             )
             for idx_ddl in (
@@ -2294,6 +2303,25 @@ class DatabaseManager:
         )
         with self._engine.begin() as conn:
             for tbl in phase9_tables:
+                conn.execute(text(f"DROP TABLE IF EXISTS {tbl}"))
+        with self.session_scope() as session:
+            self._upsert_metadata(session, "schema_version", target_version, "system")
+
+    def rollback_phase10_schema(self, *, target_version: str = "9.0.0-phase9") -> None:
+        """Cleanly roll back Phase 10 additive tables without touching Phase 1-9 records."""
+        phase10_tables = (
+            "curated_training_samples",
+            "case_milestones",
+            "case_checklist_items",
+            "incident_risk_assessments",
+            "entity_relations",
+            "asset_entities",
+            "rule_matches",
+            "detection_rules",
+            "live_capture_sessions",
+        )
+        with self._engine.begin() as conn:
+            for tbl in phase10_tables:
                 conn.execute(text(f"DROP TABLE IF EXISTS {tbl}"))
         with self.session_scope() as session:
             self._upsert_metadata(session, "schema_version", target_version, "system")

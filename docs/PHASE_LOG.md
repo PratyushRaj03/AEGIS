@@ -4,6 +4,20 @@ Tracks phase completion status, verification results, commit history, and pendin
 
 ---
 
+## Phase 10: Autonomous SOC Intelligence, Live Telemetry, Risk & Case Automation
+
+- **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase10-autonomous-soc-intelligence`)**
+- **Completion Date:** 2026-12-23
+- **Baseline:** Branched from audited Phase 9 HEAD `d28bb6ced489b690208ffed9a2c08a94267ed42d` (`main` untouched at `83e93da503547722f4ad98440130b868d0125e9f`)
+
+### Workstreams Implemented & Verified
+- **DB Schema v10 (`10.0.0-phase10`):** Added 9 Phase 10 tables plus additive `incident_evidence` review columns (`review_status`, `reviewer`) and non-destructive `rollback_phase10_schema()`.
+- **Phase 10.1 & 10.2:** Built authorized live/replay monitor (`LiveMonitorSession`/`LiveMonitorService` with Npcap probe, strict BPF allowlist, bounded queue drops, pause/resume/stop) and 7 deterministic defensive detection rules (`DetectionRuleEngine`/`DetectionRulesService`) with versioning and dry-run replay.
+- **Phase 10.3–10.6:** Implemented `RiskScoringEngine` (0–100 explainable risk strictly separated from severity/confidence/confirmation), `AssetInventoryService` (deduplication, RFC 1918 vs unknown classification, entity graph), `IncidentService` checklists/milestones/evidence review/case packages, and `MLService` full explainability + controlled curation export without auto-retraining.
+- **Phase 10.7–10.9:** Upgraded Command Center PyQtGraph risk/category visualizations, Network Monitor Live Monitor tab, Threat Detection Explainability/Curation tab, Investigation Lab Asset Graph sync, and Incident Reports checklist/milestone/package controls; passed `122` tests (`tests/test_phase10.py`), `ruff check .`, `compileall`, `pip check`, and isolated `dist/staging_v0.10.0/AEGIS/AEGIS.exe --self-check`. See `docs/PHASE10_IMPLEMENTATION.md`.
+
+---
+
 ## Phase 9: Advanced Threat Intelligence, Correlation, Evaluation & Analyst UX
 
 - **Status:** **COMPLETE ON FEATURE BRANCH (`feat/phase9-advanced-threat-intelligence`)**
