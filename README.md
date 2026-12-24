@@ -17,6 +17,8 @@
   &nbsp;&middot;&nbsp;
   <a href="https://github.com/PratyushRaj03/AEGIS/releases/download/v0.10.1/AEGIS_Setup_0.10.1.exe"><strong>Download for Windows (v0.10.1)</strong></a>
   &nbsp;&middot;&nbsp;
+  <a href="https://github.com/PratyushRaj03/AEGIS/releases/tag/v0.10.1"><strong>Release Notes (v0.10.1)</strong></a>
+  &nbsp;&middot;&nbsp;
   <a href="#screenshots"><strong>Screenshots</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="./CHECKSUMS.txt"><strong>Checksums</strong></a>
@@ -102,6 +104,7 @@ Modern security investigations often require juggling disconnected packet script
 | **Version** | `0.10.1` (Windows 10 / 11 x64 Per-User Inno Setup 6) |
 | **Size** | `106.41 MB` (`111,577,075` bytes) |
 | **Direct Download** | [Download AEGIS_Setup_0.10.1.exe](https://github.com/PratyushRaj03/AEGIS/releases/download/v0.10.1/AEGIS_Setup_0.10.1.exe) |
+| **Release Notes** | [GitHub Release v0.10.1](https://github.com/PratyushRaj03/AEGIS/releases/tag/v0.10.1) · [CHANGELOG.md](./CHANGELOG.md) |
 | **SHA-256** | `bf5da21d790003ecb511b9957ec82918d1bbab4580dcffdcbbe89453fba5f9fc` |
 
 ### Verifying Installer Checksum
