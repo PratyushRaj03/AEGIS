@@ -1,2 +1,0 @@
-# Build-only dependencies for standalone Windows packaging (Phase 8.3)
-pyinstaller==6.22.3

@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="AEGIS Logo">
-  <rect width="64" height="64" rx="12" fill="#0B0F16"/>
-  <rect x="2" y="2" width="60" height="60" rx="10" stroke="#0A84FF" stroke-width="2.5"/>
-  <path d="M32 10L50 17.8V31C50 42.8 42.2 51.3 32 54.4C21.8 51.3 14 42.8 14 31V17.8L32 10Z" fill="#121A26" stroke="#38BDF8" stroke-width="2.2" stroke-linejoin="round"/>
-  <path d="M24.5 34.5L32 23L39.5 34.5M27.3 31.2H36.7" stroke="#F1F5F9" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter"/>
-</svg>
