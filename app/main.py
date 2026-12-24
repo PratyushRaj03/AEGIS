@@ -214,9 +214,9 @@ def run_desktop_app(argv: Sequence[str] | None = None) -> int:
     if args.diagnostic:
         snapshot = context.status_service.build_snapshot()
         schema_ver = snapshot.metadata_map.get("schema_version", "unknown")
-        window.toast.show_message(
-            f"Diagnostic Mode active | Schema {schema_ver} | Log: {context.log_file.name}",
-            level="info",
+        window.show_toast(
+            "Diagnostic Mode Active",
+            f"Schema {schema_ver} | Log: {context.log_file.name}",
             duration_ms=5200,
         )
 

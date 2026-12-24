@@ -111,3 +111,36 @@ def test_main_window_resizing_and_dark_theme(
         assert "#10B981" in stylesheet
     finally:
         window.close()
+
+
+def test_run_desktop_app_diagnostic_shows_toast(
+    qapp,
+    isolated_context: ApplicationContext,
+    monkeypatch,
+) -> None:
+    """Launching in --diagnostic mode must show the startup toast without TypeError."""
+    import app.main as app_main
+
+    captured: dict[str, object] = {}
+
+    class _RecordingMainWindow(MainWindow):
+        def __init__(self, context: ApplicationContext) -> None:
+            super().__init__(context)
+            captured["window"] = self
+
+    monkeypatch.setattr(app_main, "MainWindow", _RecordingMainWindow)
+    monkeypatch.setattr(app_main, "bootstrap_application", lambda **_kwargs: isolated_context)
+    monkeypatch.setattr(app_main, "shutdown_application", lambda _ctx: None)
+    monkeypatch.setattr(app_main, "apply_windows_dark_frame", lambda _win: None)
+    monkeypatch.setattr(qapp, "exec", lambda: 0)
+
+    exit_code = app_main.run_desktop_app(["--diagnostic"])
+    assert exit_code == 0
+
+    window = captured["window"]
+    assert isinstance(window, MainWindow)
+    try:
+        assert window.toast._title.text() == "Diagnostic Mode Active"
+        assert isolated_context.log_file.name in window.toast._body.text()
+    finally:
+        window.close()
