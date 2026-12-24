@@ -17,6 +17,8 @@
   &nbsp;&middot;&nbsp;
   <a href="https://github.com/PratyushRaj03/AEGIS/releases/download/v0.10.1/AEGIS_Setup_0.10.1.exe"><strong>Download for Windows (v0.10.1)</strong></a>
   &nbsp;&middot;&nbsp;
+  <a href="https://github.com/PratyushRaj03/AEGIS/releases/download/v0.10.1/AEGIS-v0.10.1-source.zip"><strong>Source Code (.zip)</strong></a>
+  &nbsp;&middot;&nbsp;
   <a href="https://github.com/PratyushRaj03/AEGIS/releases/tag/v0.10.1"><strong>Release Notes (v0.10.1)</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="#screenshots"><strong>Screenshots</strong></a>
@@ -104,8 +106,10 @@ Modern security investigations often require juggling disconnected packet script
 | **Version** | `0.10.1` (Windows 10 / 11 x64 Per-User Inno Setup 6) |
 | **Size** | `106.41 MB` (`111,577,075` bytes) |
 | **Direct Download** | [Download AEGIS_Setup_0.10.1.exe](https://github.com/PratyushRaj03/AEGIS/releases/download/v0.10.1/AEGIS_Setup_0.10.1.exe) |
+| **Source Code Archive** | [Download AEGIS-v0.10.1-source.zip](https://github.com/PratyushRaj03/AEGIS/releases/download/v0.10.1/AEGIS-v0.10.1-source.zip) (`3.84 MB` / `4,026,356` bytes) |
 | **Release Notes** | [GitHub Release v0.10.1](https://github.com/PratyushRaj03/AEGIS/releases/tag/v0.10.1) · [CHANGELOG.md](./CHANGELOG.md) |
-| **SHA-256** | `bf5da21d790003ecb511b9957ec82918d1bbab4580dcffdcbbe89453fba5f9fc` |
+| **Installer SHA-256** | `bf5da21d790003ecb511b9957ec82918d1bbab4580dcffdcbbe89453fba5f9fc` |
+| **Source ZIP SHA-256** | `e50e06f77b4c8039b910cc79111317fa5ef74853c65ac14b749ccb5d0e3614b4` |
 
 ### Verifying Installer Checksum
 
@@ -120,16 +124,19 @@ Get-FileHash .\AEGIS_Setup_0.10.1.exe -Algorithm SHA256
 
 ---
 
-## Technology Stack & Local Development
+## Technology Stack & Source Archive
 
 - **Desktop & UI:** Python `3.13`, PySide6 `6.12`, PyQtGraph `0.14` (Liquid Glass dark theme)
 - **Telemetry & ML:** Scapy `2.8`, Pandas `3.1`, NumPy `2.5`, Scikit-learn `1.10`, SciPy `1.18`
 - **Orchestration & Persistence:** LangGraph `1.3`, SQLite WAL + SQLAlchemy `2.1`, ReportLab `5.1`, Pydantic `2.14`
 - **Testing & Build:** Pytest `9.2`, Ruff `0.17`, PyInstaller `6.22`, Inno Setup 6
 
+Download the complete source archive from the `v0.10.1` release to inspect or run locally from source:
+
 ```powershell
-git clone https://github.com/PratyushRaj03/AEGIS.git
-cd AEGIS
+# Download https://github.com/PratyushRaj03/AEGIS/releases/download/v0.10.1/AEGIS-v0.10.1-source.zip
+Expand-Archive .\AEGIS-v0.10.1-source.zip -DestinationPath .\AEGIS-src
+cd .\AEGIS-src\AEGIS-0.10.1
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -137,4 +144,4 @@ python run.py
 ```
 
 - **Official Website:** https://aegis-website-blush.vercel.app
-- **Documentation:** [Windows Install Guide](docs/WINDOWS_INSTALL_GUIDE.md) · [Release Notes v0.10.0](docs/RELEASE_NOTES_v0.10.0.md) · [Live Capture Report v0.10.1](docs/LIVE_CAPTURE_DIAGNOSTIC_REPORT.md) · [Architecture](docs/ARCHITECTURE.md) · [Security](docs/SECURITY.md)
+- **Releases & Notes:** [GitHub Release v0.10.1](https://github.com/PratyushRaj03/AEGIS/releases/tag/v0.10.1) · [CHANGELOG.md](./CHANGELOG.md) · [CHECKSUMS.txt](./CHECKSUMS.txt) · [Issue Tracker](https://github.com/PratyushRaj03/AEGIS/issues)
